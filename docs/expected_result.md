@@ -5,14 +5,14 @@ Numbers marked *(target)* are our proposed pass levels. They are fixed in the ev
 
 # Demo scenario
 - One indoor room (or room + corridor) that was mapped beforehand with slam_toolbox
-- 3–5 everyday objects from the YOLO26 (COCO) classes placed around the room, e.g. a bottle, a cup, a backpack, a chair; some out of sight from the start position
+- The 5 demo objects (COCO classes `bottle`, `cup`, `backpack`, `laptop`, `chair`, see [issues.md](issues.md#fixed-values)) placed around the room; some out of sight from the start position
 - The user stands next to the robot at a start position and speaks an English command
 - Nothing on the robot is remote-controlled during the run; a team member holds the emergency stop
 
 # What happens, step by step
 
 ## 1. Command
-**User sees:** they say *"Find a water bottle"*. The robot confirms with a sound or voice and shows the recognized target, e.g. `bottle` (terminal or RViz2).
+**User sees:** they say *"Find a water bottle"*. The recognized target (`bottle`) appears on `/mission/target_class` and the robot starts moving.
 
 **Robot does:**
 - Moonshine Streaming Tiny transcribes the speech on the Jetson
@@ -29,9 +29,9 @@ Numbers marked *(target)* are our proposed pass levels. They are fixed in the ev
 **User sees:** the robot drives off on its own, stops at points in the room and turns to look around.
 
 **Robot does:**
-- Nav2 drives the robot through pre-set search points on the map
-- At each point the robot rotates while YOLO26 scans the camera image for the target class
-- The search stops as soon as the target is detected with enough confidence over several frames
+- Nav2 drives the robot at 0.5 m/s through 6–10 pre-set search points on the map
+- At each point the robot spins 360° at 0.5 rad/s while YOLO26 scans the camera image for the target class
+- The search stops as soon as the target is confirmed: confidence ≥ 0.5 in ≥ 5 of the last 10 frames
 
 **Pass when:**
 - The target is found in ≥ 80 % of runs where it is in the room *(target)*
@@ -61,7 +61,7 @@ Numbers marked *(target)* are our proposed pass levels. They are fixed in the ev
 - No collisions
 
 ## 5. Alert
-**User sees and hears:** the robot signals that it found the object, e.g. a sound or *"I found the bottle, follow me"*.
+**User sees and hears:** the robot plays `found.wav`: *"I found it, follow me"*.
 
 **Pass when:**
 - The alert is given every time the robot arrives back with a found target
@@ -70,9 +70,9 @@ Numbers marked *(target)* are our proposed pass levels. They are fixed in the ev
 **User sees:** the robot drives toward the object at walking pace and the user follows it.
 
 **Robot does:**
-- Nav2 drives toward the stored object position at a reduced guiding speed (comfortable to follow, below normal driving speed)
-- For the last metres, LightNav-0 (fine-tuned, quantized, on the Jetson) takes the instruction and camera images and drives the final approach to the object
-- The robot stops in front of the object and signals that it has arrived
+- Nav2 drives at 0.35 m/s to a point 1.5 m in front of the stored object position, facing it
+- For the last 1.5 m, the fine-tuned LightNav-0 gets `Go to the bottle in front and stop.` and the camera images, and drives the final approach at ≤ 0.3 m/s (LightNav-0 runs on the Jetson or on a GPU host, decided in M4)
+- The robot stops in front of the object and plays `arrived.wav`
 
 **Pass when:**
 - Robot ends within 0.5 m of the object, facing it *(target)*
@@ -83,10 +83,10 @@ Numbers marked *(target)* are our proposed pass levels. They are fixed in the ev
 **User sees:** if they stop or fall behind, the robot stops and waits; when they catch up, it continues.
 
 **Robot does:**
-- While guiding, it tracks the user's distance (user tracking, O5)
-- If the user is further than the keep-up distance (e.g. 1.5 m *(target)*), the robot stops and waits
-- When the user is back within range, guiding resumes
-- If the user does not come back within a time limit, the robot alerts again
+- While guiding, it tracks the user's distance on `/user/distance` (O5)
+- If the user is more than 1.5 m behind or not seen, the robot stops and waits
+- When the user is back within 1.0 m, guiding resumes
+- While waiting, it plays `follow.wav` every 10 s
 
 **Pass when:**
 - The robot stops within 2 s of the user falling behind *(target)*
@@ -96,24 +96,24 @@ Numbers marked *(target)* are our proposed pass levels. They are fixed in the ev
 # Failure behaviour
 | Situation | Expected behaviour |
 | --------- | ------------------ |
-| Speech not understood | Robot asks the user to repeat |
-| Target word not a known class | Robot says the object is not supported; stays idle |
-| Target not found after all search points | Robot returns to the start pose and reports "not found" |
+| Speech not understood | Robot plays `repeat.wav` and keeps listening |
+| Target word not a known class | Robot plays `unknown.wav`; stays idle |
+| Target not found after all search points | Robot returns to the start pose and plays `failed.wav` |
 | Path blocked | Nav2 recovers or re-plans; if it cannot, the robot returns and reports |
 | Obstacle or person too close | LiDAR safety layer slows or stops the robot, logs an intervention, then continues when clear |
-| User lost for too long during guiding | Robot stops, alerts again and waits |
+| User lost during guiding | Robot stops, plays `follow.wav` every 10 s and waits |
 | Emergency stop pressed | Robot stops at once and does nothing until released |
 
 # On-robot performance
-All models run on the Jetson Orin Nano, together with ROS 2 and Nav2.
+Moonshine and YOLO26 run on the Jetson Orin Nano together with ROS 2 and Nav2. LightNav-0 runs on the Jetson if it fits after quantization (M4); otherwise on a GPU host on the robot's Wi-Fi, connected through `vln_client`.
 
 | Item | Expected *(target)* |
 | ---- | ------------------- |
 | YOLO26 detection rate | ≥ 10 Hz |
 | Speech: end of command → target ready | ≤ 2 s |
 | LightNav-0 waypoint rate during final approach | ≥ 1 Hz |
-| Total memory of all nodes | fits in the Jetson memory without swapping |
-| Optimization | FP16 or quantized versions faster than the baseline, with the accuracy loss measured |
+| Total memory of all on-board nodes | < 7 GB, no swapping |
+| Optimization | YOLO26 TensorRT FP16/INT8 and Moonshine FP16 faster than their FP32 baselines, with the accuracy loss measured (M7) |
 
 # Results we hand in
 - Video of complete runs: command → search → localize → return → alert → guide → keep-up → arrival

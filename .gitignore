@@ -223,3 +223,6 @@ AMENT_IGNORE
 .ionide
 
 # End of https://www.toptal.com/developers/gitignore/api/ros2,python,visualstudiocode
+
+# Local git worktrees (one per branch, see docs/worktrees.md)
+.worktrees/

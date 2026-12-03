@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "limo-server"
+version = "0.1.0"
+description = "Function server on the AgileX LIMO Pro: drive it and read its sensors over HTTP/WebSocket"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["fastapi>=0.100", "uvicorn[standard]>=0.23"]
+
+[project.optional-dependencies]
+test = ["pytest", "httpx"]
+
+[project.scripts]
+limo-server = "limo_server.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["limo_server*"]

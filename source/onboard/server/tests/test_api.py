@@ -1,0 +1,111 @@
+import base64
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from limo_server.api import create_app
+from limo_server.backends.mock import MockBackend
+from limo_server.funcs import LimoFuncs
+from limo_server.registry import Registry
+
+
+def make_client(token=None):
+    funcs = LimoFuncs(MockBackend())
+    return TestClient(create_app(Registry(funcs), on_shutdown=funcs.close, token=token))
+
+
+@pytest.fixture
+def client():
+    with make_client() as c:
+        yield c
+
+
+def call(client, name, **kwargs):
+    r = client.post(f"/call/{name}", json=kwargs)
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def test_lists_funcs_with_params(client):
+    funcs = {f["name"]: f for f in client.get("/funcs").json()}
+    assert {"info", "topics", "echo", "drive", "stop", "odom", "scan", "snapshot"} <= set(funcs)
+    assert [p["name"] for p in funcs["drive"]["params"]] == ["linear", "angular", "duration"]
+    assert funcs["drive"]["params"][2] == {"name": "duration", "type": "float", "default": 0.5, "required": False}
+    assert funcs["odom"]["readonly"] and not funcs["drive"]["readonly"]
+
+
+def test_info_without_robot(client):
+    info = call(client, "info")
+    assert info["backend"] == "mock" and info["connected"] is False
+
+
+def test_drive_moves_then_stops_by_itself(client):
+    assert call(client, "drive", linear=0.5, duration=0.3)["linear"] == 0.5
+    time.sleep(0.5)
+    first = call(client, "odom")
+    time.sleep(0.2)
+    second = call(client, "odom")
+    assert first["x"] > 0.1
+    assert second["x"] == pytest.approx(first["x"], abs=1e-6)
+    assert call(client, "info")["driving"] is False
+
+
+def test_stop_ends_drive_early(client):
+    call(client, "drive", linear=0.5, duration=5)
+    call(client, "stop")
+    time.sleep(0.1)
+    assert call(client, "odom")["linear"] == 0.0
+
+
+def test_speeds_clamped_and_strings_coerced(client):
+    result = call(client, "drive", linear=5, angular="-3", duration=100)
+    assert result == {"linear": 0.5, "angular": -1.0, "duration": 5.0}
+    call(client, "stop")
+
+
+@pytest.mark.parametrize("name,body,status", [
+    ("fly", {}, 404),
+    ("drive", {"speed": 1}, 422),
+    ("drive", {"linear": "fast"}, 422),
+    ("drive", {"duration": 0}, 422),
+    ("echo", {}, 422),
+    ("echo", {"topic": "/camera/depth/image_raw"}, 503),
+])
+def test_errors(client, name, body, status):
+    assert client.post(f"/call/{name}", json=body).status_code == status
+
+
+def test_scan_is_json_safe_and_downsampled(client):
+    scan = call(client, "scan", step=4)
+    assert len(scan["ranges"]) == 90
+    assert all(r is None or 0.1 <= r <= 12 for r in scan["ranges"])
+
+
+def test_snapshot_is_png(client):
+    snap = call(client, "snapshot")
+    assert snap["format"] == "png"
+    assert base64.b64decode(snap["data"]).startswith(b"\x89PNG")
+
+
+def test_topics_and_echo(client):
+    assert "/scan" in {t["name"] for t in call(client, "topics")}
+    assert "x" in call(client, "echo", topic="/odom")
+
+
+def test_token_required():
+    with make_client(token="s3cret") as c:
+        assert c.get("/health").status_code == 200
+        assert c.get("/funcs").status_code == 401
+        assert c.get("/funcs", headers={"Authorization": "Bearer s3cret"}).status_code == 200
+
+
+def test_stream_readonly(client):
+    with client.websocket_connect("/stream/odom?rate=20") as ws:
+        msgs = [ws.receive_json() for _ in range(3)]
+    assert all("x" in m["result"] for m in msgs)
+
+
+def test_stream_refuses_motion(client):
+    with client.websocket_connect("/stream/drive") as ws:
+        assert ws.receive_json()["fatal"] is True

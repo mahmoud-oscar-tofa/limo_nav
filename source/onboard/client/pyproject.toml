@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "limo-client"
+version = "0.1.0"
+description = "Client and CLI for the LIMO function server: list the robot's functions and call them"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["httpx>=0.24", "websockets>=12"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+limo = "limo_client.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["limo_client*"]

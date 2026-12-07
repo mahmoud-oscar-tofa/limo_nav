@@ -117,7 +117,7 @@ Anything that runs on the robot can run against the sim unchanged, since the top
 
 ### limo_server against the sim
 
-`limo_server` (`source/onboard/server`) with its `ros2` backend. `rclpy` comes from ROS 2, not pip, so this runs in WSL next to the sim, not in a Windows venv.
+`limo_server` (`source/connector/server`) with its `ros2` backend. `rclpy` comes from ROS 2, not pip, so this runs in WSL next to the sim, not in a Windows venv.
 
 Once: a venv in the WSL home that can see the ROS 2 Python packages:
 
@@ -125,7 +125,7 @@ Once: a venv in the WSL home that can see the ROS 2 Python packages:
 source /opt/ros/jazzy/setup.bash
 python3 -m venv --system-site-packages ~/venvs/limo_server
 source ~/venvs/limo_server/bin/activate
-pip install -e <path to source/onboard/server>
+pip install -e <path to source/connector/server>
 ```
 
 Every time, with the sim running:
@@ -136,7 +136,7 @@ source ~/venvs/limo_server/bin/activate
 python -m limo_server --backend ros2
 ```
 
-From Windows, `http://127.0.0.1:8000/docs` works directly (WSL forwards `localhost`), as do the `limo` client and `source/onboard/server/limo_server.http`.
+From Windows, `http://127.0.0.1:8000/docs` works directly (WSL forwards `localhost`), as do the `limo` client and `source/connector/server/limo_server.http`.
 
 ### Expose the server to other devices
 

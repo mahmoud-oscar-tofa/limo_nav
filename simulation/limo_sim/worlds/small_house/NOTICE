@@ -1,0 +1,19 @@
+Small house world for Gazebo Harmonic
+
+Copied from https://github.com/EasyNavigation/easynav_playground_kobuki
+Branch rolling, commit cf9e7493a4da1d4da8eaecf83000aa2d980e4703 (2026-10-08)
+
+Files taken:
+- small_house.world (was worlds/small_house.world)
+- models/ (65 house models)
+- photos/ (18 pictures used by the Portrait and DeskPortrait models)
+- maps/home2.yaml, maps/home2.pgm
+
+Licences:
+- small_house.world, models/ and photos/ come from the AWS RoboMaker small house world
+  (https://github.com/IntelligentRoboticsLabs/aws-robomaker-small-house-world, ros2 branch),
+  Copyright 2019 Amazon.com, Inc. or its affiliates, MIT No Attribution licence (see models/LICENSE).
+- maps/ comes from easynav_playground_kobuki, Copyright Intelligent Robotics Lab,
+  Apache License 2.0 (see LICENSE).
+
+The file contents were not changed; only small_house.world was moved up one folder.

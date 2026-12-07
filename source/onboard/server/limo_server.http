@@ -1,0 +1,99 @@
+# limo_server requests: open in VS Code with the REST Client extension (humao.rest-client)
+# and click "Send Request" above a request. Start the server first:
+#   python -m limo_server --backend mock      (or --backend ros2 with the sim / robot)
+# Set token to the server's --token / LIMO_TOKEN; leave it empty when the server has none.
+
+@host = http://127.0.0.1:8000
+@token =
+
+### Health (no token needed)
+GET {{host}}/health
+
+### List every function with its parameters
+GET {{host}}/funcs
+Authorization: Bearer {{token}}
+
+# ---------- system ----------
+
+### info: version, backend, connected, limits, driving
+POST {{host}}/call/info
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{}
+
+### topics: ROS 2 topics and their types
+POST {{host}}/call/topics
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{}
+
+### echo: one message from any topic
+POST {{host}}/call/echo
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "topic": "/odom",
+  "timeout": 2.0
+}
+
+# ---------- motion ----------
+
+### drive: forward 0.2 m/s for 2 s, then stop
+POST {{host}}/call/drive
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "linear": 1,
+  "angular": 0.0,
+  "duration": 2.0
+}
+
+### drive: turn left in place at 0.5 rad/s for 2 s
+POST {{host}}/call/drive
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "linear": 0.0,
+  "angular": 1,
+  "duration": 2.0
+}
+
+### stop
+POST {{host}}/call/stop
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{}
+
+# ---------- sensors ----------
+
+### odom: x, y, yaw in the odom frame and current speed
+POST {{host}}/call/odom
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{}
+
+### scan: every 10th LiDAR beam
+POST {{host}}/call/scan
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "step": 10
+}
+
+### snapshot: latest color image as base64
+POST {{host}}/call/snapshot
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{}
+
+# Streaming (WS /stream/{name}?rate=5&args={...}) is not supported by REST Client;
+# use the limo client or a WebSocket tool, e.g. ws://127.0.0.1:8000/stream/odom?rate=5

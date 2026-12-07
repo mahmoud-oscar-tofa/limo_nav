@@ -1,4 +1,4 @@
-# onboard
+# connector
 Access to the LIMO Pro: a server on the robot exposes its functions, a client lists and calls them.
 
 ```
@@ -9,8 +9,8 @@ limo_client  ──HTTP /funcs, /call/{name}──►  limo_server ──rclpy�
 
 | Folder | Branch | What |
 | ------ | ------ | ---- |
-| [server/](server/) | `source-onboard-server` | runs on the robot; `mock` backend works without it |
-| [client/](client/) | `source-onboard-client` | CLI and Python library |
+| [server/](server/) | `source-connector-server` | runs on the robot; `mock` backend works without it |
+| [client/](client/) | `source-connector-client` | CLI and Python library |
 
 # Try it without the robot
 ```bash

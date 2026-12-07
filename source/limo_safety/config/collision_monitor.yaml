@@ -1,0 +1,66 @@
+# Last check before the wheels: /cmd_vel_mux in, /cmd_vel out, using /scan.
+# Footprint 0.322 x 0.22 m, base_link in its centre, so the front edge is at x = 0.161.
+# The LiDAR only sees the front 180°: the zones are ahead of the robot only.
+collision_monitor:
+  ros__parameters:
+    base_frame_id: base_link
+    odom_frame_id: odom
+    cmd_vel_in_topic: /cmd_vel_mux
+    cmd_vel_out_topic: /cmd_vel
+    state_topic: /safety/collision_monitor_state
+    enable_stamped_cmd_vel: false
+    transform_tolerance: 0.2
+    # Scan older than this counts as missing and the robot is stopped (LiDAR unplugged, driver crash)
+    source_timeout: 1.0
+    base_shift_correction: true
+    stop_pub_timeout: 2.0
+    use_realtime_priority: false
+    polygons: [stop_zone, slowdown_zone]
+    # Velocity polygons: the zone depends on the commanded motion. A fixed zone would also block
+    # turning and backing away once something is inside it, so the robot could never get free.
+    # Reversing has no zone (the LiDAR cannot see behind); only the joystick ever reverses.
+    stop_zone:
+      type: velocity_polygon
+      action_type: stop
+      min_points: 3
+      visualize: true
+      polygon_pub_topic: /safety/stop_zone
+      enabled: true
+      holonomic: false
+      velocity_polygons: [forward, turning]
+      forward:
+        # 0.20 m ahead of the front edge, footprint width + 2 cm each side
+        points: "[[0.361, 0.13], [0.361, -0.13], [0.161, -0.13], [0.161, 0.13]]"
+        linear_min: 0.01
+        linear_max: 2.0
+        theta_min: -3.0
+        theta_max: 3.0
+      turning:
+        # turning in place: the corners sweep a 0.195 m circle; stop for anything within 0.21 m
+        points: "[[0.21, 0.0], [0.148, 0.148], [0.0, 0.21], [0.0, -0.21], [0.148, -0.148]]"
+        linear_min: -0.01
+        linear_max: 0.01
+        theta_min: -3.0
+        theta_max: 3.0
+    slowdown_zone:
+      type: velocity_polygon
+      action_type: slowdown
+      slowdown_ratio: 0.4
+      min_points: 3
+      visualize: true
+      polygon_pub_topic: /safety/slowdown_zone
+      enabled: true
+      holonomic: false
+      velocity_polygons: [forward]
+      forward:
+        # 0.50 m ahead of the front edge, a bit wider; 40 % speed inside
+        points: "[[0.661, 0.16], [0.661, -0.16], [0.161, -0.16], [0.161, 0.16]]"
+        linear_min: 0.01
+        linear_max: 2.0
+        theta_min: -3.0
+        theta_max: 3.0
+    observation_sources: [scan]
+    scan:
+      type: scan
+      topic: /scan
+      enabled: true

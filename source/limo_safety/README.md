@@ -1,0 +1,41 @@
+# limo_safety (T6)
+
+The last layer before the motors: picks one velocity source, stops the robot in front of obstacles,
+and logs every intervention.
+
+```
+/nav/teleop_cmd_vel (100) ┐
+/nav/vla_cmd_vel     (50) ├─ twist_mux ─ /cmd_vel_mux ─ collision_monitor ─ /cmd_vel ─ LIMO base
+/nav/nav2_cmd_vel    (10) ┘     ▲ lock /safety/estop (255)
+```
+
+| Node | Does |
+| --- | --- |
+| `twist_mux` | highest-priority source that published in the last 0.5 s wins; `true` on `/safety/estop` blocks everything |
+| `collision_monitor` | stop zone 0.20 m, slowdown zone 0.50 m (40 % speed) ahead of the front edge, from `/scan` |
+| `intervention_logger` | JSON on `/safety/intervention` for every stop, slowdown, e-stop and teleop takeover during a mission |
+| `cmd_vel_watchdog` | publishes one zero command when every source went silent after moving |
+
+The LiDAR only sees the front 180°, so nothing protects the robot when it drives backwards. No node
+in the stack reverses (Nav2 has no BackUp recovery, RPP `allow_reversing: false`).
+
+## Run
+
+```bash
+ros2 launch limo_safety safety.launch.py                  # robot
+ros2 launch limo_safety safety.launch.py use_sim_time:=true
+```
+
+## Config
+
+- `config/twist_mux.yaml`: sources, priorities, timeouts, e-stop lock.
+- `config/collision_monitor.yaml`: zones are polygons in `base_link`. The front edge is x = 0.161 m:
+  change it there (and in `limo_nav2` footprint) once T1 measured the real robot.
+
+## Test
+
+```bash
+python3 -m pytest test        # intervention classification
+```
+
+Stop distances: `testing/limo_navigation/scripts/safety_stop.py` (T13).

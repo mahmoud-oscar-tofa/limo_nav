@@ -78,8 +78,8 @@ def test_errors(client, name, body, status):
 
 def test_scan_is_json_safe_and_downsampled(client):
     scan = call(client, "scan", step=4)
-    assert len(scan["ranges"]) == 90
-    assert all(r is None or 0.1 <= r <= 12 for r in scan["ranges"])
+    assert len(scan["ranges"]) == 66                          # 263 beams like the real LiDAR, every 4th
+    assert all(r is None or 0.03 <= r <= 12 for r in scan["ranges"])
 
 
 def test_snapshot_is_png(client):

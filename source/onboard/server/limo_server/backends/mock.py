@@ -14,8 +14,10 @@ from ..registry import Unavailable
 from .base import Backend
 
 ROOM = (-1.0, 5.0, -2.0, 2.0)  # x_min, x_max, y_min, y_max of the walls (m); robot starts at 0, 0
-BEAMS = 360
-RANGE_MIN, RANGE_MAX = 0.1, 12.0
+# The real LIMO's LiDAR as its driver publishes it: -110° to +110°, 263 beams, 0.03-12 m
+BEAMS = 263
+ANGLE_MIN = -1.919862
+RANGE_MIN, RANGE_MAX = 0.03, 12.0
 
 # Planned interface from docs/project.md, so clients can explore names and types before the robot is connected
 TOPICS = [
@@ -76,13 +78,13 @@ class MockBackend(Backend):
         with self._lock:
             self._advance()
             x, y, yaw = self._x, self._y, self._yaw
-        inc = 2 * math.pi / BEAMS
+        inc = -2 * ANGLE_MIN / (BEAMS - 1)
         ranges = []
         for i in range(BEAMS):
-            r = _ray_to_walls(x, y, yaw - math.pi + i * inc)
+            r = _ray_to_walls(x, y, yaw + ANGLE_MIN + i * inc)
             ranges.append(r + self._rng.gauss(0, 0.01) if RANGE_MIN <= r <= RANGE_MAX else math.inf)
-        return {"angle_min": -math.pi, "angle_increment": inc, "range_min": RANGE_MIN, "range_max": RANGE_MAX,
-                "ranges": ranges, "stamp": time.time(), "frame_id": "laser"}
+        return {"angle_min": ANGLE_MIN, "angle_increment": inc, "range_min": RANGE_MIN, "range_max": RANGE_MAX,
+                "ranges": ranges, "stamp": time.time(), "frame_id": "laser_link"}
 
     def image(self) -> tuple:
         with self._lock:

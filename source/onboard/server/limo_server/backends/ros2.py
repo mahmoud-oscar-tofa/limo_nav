@@ -117,8 +117,11 @@ class Ros2Backend(Backend):
 
     def scan(self) -> dict:
         m = self._latest("scan")
+        # The real LIMO's LiDAR driver sends 0.0 for a beam without a return: make it inf like
+        # every other "no return", so it is never read as an obstacle at 0 m
+        ranges = [r if r >= m.range_min else math.inf for r in m.ranges]
         return {"angle_min": m.angle_min, "angle_increment": m.angle_increment, "range_min": m.range_min,
-                "range_max": m.range_max, "ranges": list(m.ranges), "stamp": _stamp(m.header),
+                "range_max": m.range_max, "ranges": ranges, "stamp": _stamp(m.header),
                 "frame_id": m.header.frame_id}
 
     def image(self) -> tuple:

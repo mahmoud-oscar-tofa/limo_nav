@@ -19,6 +19,10 @@ collision_monitor:
     # Velocity polygons: the zone depends on the commanded motion. A fixed zone would also block
     # turning and backing away once something is inside it, so the robot could never get free.
     # Reversing has no zone (the LiDAR cannot see behind); only the joystick ever reverses.
+    # Every zone ends with "other", which matches any motion the ones before it do not (the first
+    # match wins). Without it the monitor keeps the last zone it used: backing away right after a
+    # forward stop would still be checked against the forward box, and be slowed or blocked.
+    # Its shape is a tiny square at the robot's centre, where the LiDAR never sees a point: no zone.
     stop_zone:
       type: velocity_polygon
       action_type: stop
@@ -27,7 +31,7 @@ collision_monitor:
       polygon_pub_topic: /safety/stop_zone
       enabled: true
       holonomic: false
-      velocity_polygons: [forward, turning]
+      velocity_polygons: [forward, turning, other]
       forward:
         # 0.20 m ahead of the front edge, footprint width + 2 cm each side
         points: "[[0.361, 0.13], [0.361, -0.13], [0.161, -0.13], [0.161, 0.13]]"
@@ -42,6 +46,13 @@ collision_monitor:
         linear_max: 0.01
         theta_min: -3.0
         theta_max: 3.0
+      other:
+        # reversing (and anything faster than the ones above): no zone, see the top
+        points: "[[0.01, 0.01], [0.01, -0.01], [-0.01, -0.01], [-0.01, 0.01]]"
+        linear_min: -10.0
+        linear_max: 10.0
+        theta_min: -10.0
+        theta_max: 10.0
     slowdown_zone:
       type: velocity_polygon
       action_type: slowdown
@@ -51,7 +62,7 @@ collision_monitor:
       polygon_pub_topic: /safety/slowdown_zone
       enabled: true
       holonomic: false
-      velocity_polygons: [forward]
+      velocity_polygons: [forward, other]
       forward:
         # 0.50 m ahead of the front edge, a bit wider; 40 % speed inside
         points: "[[0.661, 0.16], [0.661, -0.16], [0.161, -0.16], [0.161, 0.16]]"
@@ -59,6 +70,13 @@ collision_monitor:
         linear_max: 2.0
         theta_min: -3.0
         theta_max: 3.0
+      other:
+        # standing, turning on the spot, reversing: no slowdown
+        points: "[[0.01, 0.01], [0.01, -0.01], [-0.01, -0.01], [-0.01, 0.01]]"
+        linear_min: -10.0
+        linear_max: 10.0
+        theta_min: -10.0
+        theta_max: 10.0
     observation_sources: [scan]
     scan:
       type: scan

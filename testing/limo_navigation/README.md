@@ -6,6 +6,7 @@ simulation until the robot sessions (S5) are done.
 
 Step-by-step instructions for every test in the simulation: [HOW_TO_TEST.md](HOW_TO_TEST.md).
 To run them all automatically: `bash scripts/run_sim.sh test all` (see [One command](HOW_TO_TEST.md#one-command)).
+On the real robot: `python3 scripts/run_irl.py` (below).
 
 | Script | Measures | Pass (issues.md) |
 | --- | --- | --- |
@@ -20,6 +21,21 @@ Results are written as CSV to `results/`.
 ## Procedure
 
 ### Robot
+
+The robot runs everything in the container from `source/limo_docker` (setup in its README). From the
+laptop, on the robot's Wi-Fi:
+
+```bash
+python3 scripts/run_irl.py        # finds the robots, asks which one, then starts / stops jobs
+```
+
+It lists the jobs (safety, mapping, save_map, localization, test_safety, test_nav, test_return,
+mission, find, test_keepup) and shows their output live. **SPACE, `s`, Enter or Ctrl+C = STOP** at any
+moment: e-stop on, goals and mission cancelled, tests halted; `r` releases it. If the laptop goes
+quiet for 3 s the robot stops by itself. Phone STOP button: `http://<robot-ip>:8000/stop`. Results are
+written on the robot to `source/limo_docker/data/results/`.
+
+The steps below are what the jobs do; by hand (ROS 2 on the robot) they are:
 
 1. Bring up the robot, `limo_safety` and the joystick (`limo_teleop`). For the Nav2 and keep-up tests
    also `limo_mapping` localization on the test-area map and `limo_nav2` (or the whole system with

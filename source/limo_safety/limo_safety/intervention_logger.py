@@ -49,9 +49,10 @@ def active_source(last_seen, priorities, now, timeout):
 class InterventionLogger(Node):
     def __init__(self):
         super().__init__('intervention_logger')
-        self.declare_parameter('source_names', ['teleop', 'vla', 'navigation'])
-        self.declare_parameter('source_topics', ['/nav/teleop_cmd_vel', '/nav/vla_cmd_vel', '/nav/nav2_cmd_vel'])
-        self.declare_parameter('source_priorities', [100, 50, 10])
+        self.declare_parameter('source_names', ['teleop', 'recovery', 'vla', 'navigation'])
+        self.declare_parameter('source_topics', ['/nav/teleop_cmd_vel', '/nav/recovery_cmd_vel', '/nav/vla_cmd_vel',
+                                                 '/nav/nav2_cmd_vel'])
+        self.declare_parameter('source_priorities', [100, 90, 50, 10])
         self.declare_parameter('source_timeout', 0.5)
         self.declare_parameter('teleop_source', 'teleop')
         names = self.get_parameter('source_names').value

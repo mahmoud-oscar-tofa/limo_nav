@@ -4,9 +4,10 @@ The last layer before the motors: picks one velocity source, stops the robot in 
 and logs every intervention.
 
 ```
-/nav/teleop_cmd_vel (100) ┐
-/nav/vla_cmd_vel     (50) ├─ twist_mux ─ /cmd_vel_mux ─ collision_monitor ─ /cmd_vel ─ LIMO base
-/nav/nav2_cmd_vel    (10) ┘     ▲ locks /safety/estop and /safety/remote_estop (255)
+/nav/teleop_cmd_vel  (100) ┐
+/nav/recovery_cmd_vel (90) │
+/nav/vla_cmd_vel      (50) ├─ twist_mux ─ /cmd_vel_mux ─ collision_monitor ─ /cmd_vel ─ LIMO base
+/nav/nav2_cmd_vel     (10) ┘     ▲ locks /safety/estop and /safety/remote_estop (255)
 ```
 
 | Node | Does |
@@ -16,8 +17,11 @@ and logs every intervention.
 | `intervention_logger` | JSON on `/safety/intervention` for every stop, slowdown, e-stop and teleop takeover during a mission |
 | `cmd_vel_watchdog` | publishes one zero command when every source went silent after moving |
 
-The LiDAR only sees the front 180°, so nothing protects the robot when it drives backwards. No node
-in the stack reverses (Nav2 has no BackUp recovery, RPP `allow_reversing: false`).
+The LiDAR only sees the front 180°, so nothing protects the robot when it drives backwards. Nav2
+never reverses (no BackUp recovery, RPP `allow_reversing: false`). The one exception is
+`bump_guard` (limo_nav2, `/nav/recovery_cmd_vel`): after running into something lower than the
+LiDAR it backs up at most 0.15 m at 0.1 m/s, and never further than it just drove forward, so only
+along its own track. The e-stop blocks it like every other source.
 
 ## Run
 

@@ -1,0 +1,4 @@
+variation,move,cmd_dist_m,true_dist_m,odom_dist_m,cmd_turn_deg,true_turn_deg,odom_turn_deg
+mass3_noise0.03,straight,1.2,1.192,1.197,0.0,-0.0,-0.0
+mass3_noise0.03,turn,0.0,0.0,0.0,360.0,285.3,360.0
+mass3_noise0.03,arc,1.0,1.011,0.999,114.6,90.7,114.5

@@ -1,0 +1,13 @@
+# Nav2 test goals in the simulation's small house (map frame = world when the robot spawns at 0,0,0).
+# x, y, yaw (rad). Spread over rooms; each one needs a turn or a doorway.
+goals:
+  - [2.0, 2.0, 0.0]
+  - [-1.0, 2.5, 3.14]
+  - [-4.5, 0.5, 3.14]
+  - [-6.0, -3.0, -1.57]
+  - [1.5, -3.8, 0.0]
+  - [5.0, -3.0, 0.0]
+  - [6.5, -0.8, 1.57]
+  - [3.0, 0.0, 3.14]
+  - [-2.0, -1.0, -1.57]
+  - [0.0, 0.0, 0.0]

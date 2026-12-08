@@ -1,0 +1,4 @@
+variation,move,cmd_dist_m,true_dist_m,odom_dist_m,cmd_turn_deg,true_turn_deg,odom_turn_deg
+mass6,straight,1.2,1.193,1.199,0.0,-0.0,0.0
+mass6,turn,0.0,0.0,0.0,360.0,285.4,360.1
+mass6,arc,1.0,1.012,1.0,114.6,90.7,114.6

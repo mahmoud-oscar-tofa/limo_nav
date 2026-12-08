@@ -1,0 +1,4 @@
+variation,move,cmd_dist_m,true_dist_m,odom_dist_m,cmd_turn_deg,true_turn_deg,odom_turn_deg
+track0.8,straight,1.2,1.192,1.197,0.0,0.0,0.0
+track0.8,turn,0.0,0.0,0.0,360.0,228.4,360.2
+track0.8,arc,1.0,1.008,1.001,114.6,72.6,114.7

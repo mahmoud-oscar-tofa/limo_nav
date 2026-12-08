@@ -1,0 +1,4 @@
+variation,move,cmd_dist_m,true_dist_m,odom_dist_m,cmd_turn_deg,true_turn_deg,odom_turn_deg
+friction0.0,straight,1.2,1.192,1.197,0.0,-0.0,0.0
+friction0.0,turn,0.0,0.0,0.0,360.0,285.4,360.1
+friction0.0,arc,1.0,1.433,0.999,114.6,89.1,114.5

@@ -1,0 +1,17 @@
+# Objects the stand-in perception can "see" in the small house, in Gazebo world coordinates (m).
+# chair: the real chairs of the world. The other demo classes are virtual objects (no geometry)
+# on free floor, so search, localization and approach can be tested for every demo class.
+# radius: half the object's size, used for the approach distance.
+objects:
+  - {name: chair_kitchen_1, class: chair, x: 7.12, y: 0.21, radius: 0.25}
+  - {name: chair_kitchen_2, class: chair, x: 6.26, y: 0.22, radius: 0.25}
+  - {name: chair_kitchen_3, class: chair, x: 6.07, y: 1.68, radius: 0.25}
+  - {name: chair_kitchen_4, class: chair, x: 7.00, y: 1.67, radius: 0.25}
+  - {name: chair_bedroom, class: chair, x: -8.27, y: 1.92, radius: 0.25}
+  - {name: chair_balcony_1, class: chair, x: -1.38, y: 4.10, radius: 0.25}
+  - {name: chair_balcony_2, class: chair, x: 0.33, y: 4.10, radius: 0.25}
+  - {name: chair_gym, class: chair, x: -8.27, y: -4.50, radius: 0.25}
+  - {name: bottle_hall, class: bottle, x: -3.5, y: -3.0, radius: 0.05}
+  - {name: cup_kitchen, class: cup, x: 4.0, y: -3.5, radius: 0.05}
+  - {name: backpack_gym, class: backpack, x: -6.0, y: -3.0, radius: 0.15}
+  - {name: laptop_living, class: laptop, x: 3.5, y: 1.0, radius: 0.15}

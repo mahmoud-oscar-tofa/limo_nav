@@ -19,6 +19,14 @@
   gz_type_name: gz.msgs.Odometry
   direction: GZ_TO_ROS
 
+# True pose in the world, for measuring test results. Only published with odom:=wheels;
+# with odom:=exact, /odom is the true pose
+- ros_topic_name: /sim/ground_truth
+  gz_topic_name: /model/limo/ground_truth
+  ros_type_name: nav_msgs/msg/Odometry
+  gz_type_name: gz.msgs.Odometry
+  direction: GZ_TO_ROS
+
 - ros_topic_name: /tf
   gz_topic_name: /model/limo/tf
   ros_type_name: tf2_msgs/msg/TFMessage

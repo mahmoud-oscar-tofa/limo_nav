@@ -1,4 +1,4 @@
-# What the laptop (testing/limo_navigation/scripts/run_irl.py) can start on the robot. Nothing else
+# What the laptop (testing/limo_navigation/scripts/run_tests.py, run_irl.py) can start on the robot. Nothing else
 # can run: a client picks a job by name and may only change the params listed here.
 # To change jobs on the robot without rebuilding: cp jobs.yaml data/, edit data/jobs.yaml,
 # docker compose restart. (Delete data/jobs.yaml to use this file again.)
@@ -32,7 +32,7 @@ jobs:
     needs: [safety]
     replaces: [localization]
     doc: build a new map (slam_toolbox + gyro odometry) with Nav2 for goals
-    params: {imu: /imu/data}
+    params: {imu: /imu}
     cmd:
       - ros2 launch limo_mapping mapping.launch.py imu_topic:={imu}
       - ros2 launch limo_nav2 nav2.launch.py
@@ -49,7 +49,7 @@ jobs:
     needs: [safety]
     replaces: [mapping]
     doc: localize on a saved map (start the robot where the map started, or set x y yaw) + Nav2
-    params: {map: test_area, x: "0.0", y: "0.0", yaw: "0.0", imu: /imu/data}
+    params: {map: test_area, x: "0.0", y: "0.0", yaw: "0.0", imu: /imu}
     cmd:
       - >-
         ros2 launch limo_mapping localization.launch.py map:=/data/maps/{map} x:={x} y:={y} yaw:={yaw}
@@ -80,6 +80,14 @@ jobs:
     cwd: /data
     cmd: python3 -u /opt/limo/testing/scripts/nav_goals.py return --goals {goals} --runs {runs}
 
+  test_obstacles:
+    kind: task
+    needs: [localization]
+    doc: "moving objects and walls lower than the LiDAR: part box, gone or low (box / low board on the spot)"
+    params: {part: box, spot: "1.5,0", goal: "3,0"}
+    cwd: /data
+    cmd: python3 -u /opt/limo/testing/scripts/obstacles.py {part} --spot {spot} --goal {goal}
+
   mission:
     kind: task
     replaces: [safety, teleop, mapping, localization]
@@ -92,7 +100,9 @@ jobs:
     needs: [mission]
     doc: give the running mission a target class to search for and guide to
     params: {target: bottle}
-    cmd: 'ros2 topic pub --once /mission/target_class std_msgs/String "data: {target}"'
+    # sent once, so it waits until every listener the graph shows is matched (mission_control, the
+    # sim's fake_perception, a bag recorder): with -w 1 it went to whichever matched first
+    cmd: 'w=$(ros2 topic info --no-daemon --spin-time 3 /mission/target_class | sed -n "s/^Subscription count: //p"); [ "${w:-0}" -ge 1 ] || w=1; timeout 30 ros2 topic pub --once -w "$w" /mission/target_class std_msgs/String "data: {target}"'
 
   test_keepup:
     kind: task

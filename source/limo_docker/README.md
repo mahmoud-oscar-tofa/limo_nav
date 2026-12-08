@@ -65,8 +65,12 @@ Maps, goals and results are in `data/` next to this file and survive updates.
 ## From the laptop
 
 ```bash
+python3 testing/limo_navigation/scripts/run_tests.py   # every test in one window: live view, charts, STOP
 python3 testing/limo_navigation/scripts/run_irl.py     # finds the robots, asks which one, then the jobs
 ```
+
+`run_tests.py` is the same client the simulation uses (`run_sim.sh connect` gives the sim the same
+jobs as this container); only the connector differs.
 
 Same Wi-Fi as the robot; Python 3 only, nothing to install. If the robot is not found (some networks
 block broadcasts): `n` in the list scans the local network, or `--url http://<robot-ip>:8000`.
@@ -109,6 +113,7 @@ by STOP and by the watchdog.
 | `localization` | stack | localizes on a saved map + Nav2 |
 | `test_safety` | task | T6 stop distance (box 2–3 m ahead, free space behind) |
 | `test_nav`, `test_return` | task | T5 goals and T9 returns from `data/goals.yaml` |
+| `test_obstacles` | task | a box that is taken away (the map must follow), a board lower than the LiDAR (marked, backed off) |
 | `mission` | task | the whole system (replaces safety, teleop, SLAM while it runs) |
 | `find` | task | sends a target class to the running mission |
 | `test_keepup` | task | T13 keep-up measurement during a mission |
@@ -126,8 +131,10 @@ To change a job without rebuilding: `cp jobs.yaml data/`, edit `data/jobs.yaml`,
 | `ROS_DOMAIN_ID` | 0 | must match the base driver |
 | `LIMO_PORT` | 8000 | HTTP; discovery is UDP 8001 |
 
-Check after the first start: the IMU topic in `jobs.yaml` (`imu: /imu/data`) is the draft name; set
-the real one once T2 has confirmed it (the gyro odometry falls back to the wheels without it).
+What the lab's driver (`limo_lab robot.launch.py`) publishes, checked on limo003523: `/odom`
+(`odom -> base_footprint`, heading from the base's gyro), `/imu`, `/scan` (`laser_link`, -110° to
++110°, 0.0 = no return), `/joint_states`, `/limo_status`. It does not start the camera, so `find`
+and the mission's object search get no images until a camera driver runs.
 
 ## Developers: updating what the robot runs
 

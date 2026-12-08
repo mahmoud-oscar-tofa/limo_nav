@@ -17,6 +17,12 @@ phone:  http://<robot>:8000/stop      limo_server ── jobs: safety, teleop, m
 Needs Docker with the compose plugin, and the LIMO base driver running on the robot as usual (T2;
 `ros2 topic list` on the robot shows `/odom`, `/scan`, `/cmd_vel`).
 
+If `docker compose version` fails ("unknown shorthand flag: 'd'"), add the compose plugin (one file, no root):
+
+```bash
+mkdir -p ~/.docker/cli-plugins && curl -fSL https://github.com/docker/compose/releases/latest/download/docker-compose-linux-$(uname -m) -o ~/.docker/cli-plugins/docker-compose && chmod +x ~/.docker/cli-plugins/docker-compose && docker compose version
+```
+
 Once (gets only this folder, shallow; works with the robot's older git, 2.19+):
 
 ```bash

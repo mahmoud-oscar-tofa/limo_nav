@@ -38,7 +38,7 @@ def yaw_of(q) -> float:
 class WorldView:
     """True robot pose and the latest scan.
 
-    The pose comes from /sim/ground_truth (sim started with odom:=wheels) or else from /odom,
+    The pose comes from /sim/ground_truth (sim started with odom:=limo or wheels) or else from /odom,
     which is the true pose when the sim runs with odom:=exact.
     """
 
@@ -83,7 +83,9 @@ class WorldView:
         i = round((bearing - s.angle_min) / s.angle_increment)
         if i < 0 or i >= len(s.ranges):
             return False
-        nearby = [r for r in s.ranges[max(0, i - 1):i + 2] if not math.isnan(r)]
+        # 0.0 (or anything below range_min) means no return, like on the real LIMO: nothing in the way
+        nearby = [r if r >= s.range_min else math.inf for r in s.ranges[max(0, i - 1):i + 2]
+                  if not math.isnan(r)]
         if not nearby:
             return False
         r = max(nearby)

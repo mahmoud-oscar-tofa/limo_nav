@@ -93,6 +93,11 @@ ros2 topic echo /odom --once
 | `gui` | `true` | `false` runs Gazebo without its window (faster) |
 | `x`, `y`, `yaw` | `0.0` | Spawn pose in the world (m, m, rad) |
 | `world` | small house | Path to another `.world` / `.sdf` file |
+| `odom` | `limo` | `limo`: `/odom` like the real base (heading from the gyro, distance from the wheels); `wheels`: from the wheel turns only (drifts much more in turns); `exact`: the true pose |
+| `lidar_dropout` | `0.12` | Share of LiDAR returns read as 0.0 in each scan (the real robot: 0.12) |
+| `lidar_noise` | `0.01` | LiDAR range noise std dev (m) |
+| `gyro_bias` | `0.0` | Gyro bias (rad/s), the heading drifts by this while driving |
+| `lateral_friction`, `body_mass`, `track_scale`, `radius_scale` | | Physics variations, see `testing/limo_navigation/HOW_TO_TEST.md` |
 
 Example: `ros2 launch limo_sim sim.launch.py rviz:=true gui:=false`
 
@@ -101,15 +106,33 @@ Example: `ros2 launch limo_sim sim.launch.py rviz:=true gui:=false`
 | ROS 2 topic | Type | Direction |
 | ----------- | ---- | --------- |
 | `/cmd_vel` | `geometry_msgs/Twist` | to the robot |
-| `/odom` | `nav_msgs/Odometry` | from the robot, 50 Hz, exact (no drift or wheel slip) |
-| `/scan` | `sensor_msgs/LaserScan` | front 180°, 200 points, 0.1–12 m, 10 Hz |
+| `/odom` | `nav_msgs/Odometry` | from the robot, 50 Hz, heading from the gyro, distance from the wheels (drifts) |
+| `/scan` | `sensor_msgs/LaserScan` | -110° to +110°, 263 beams, 0.03–12 m, 10 Hz; 0.0 = no return |
 | `/camera/color/image_raw`, `/camera/color/camera_info` | `Image`, `CameraInfo` | 640 × 480, 15 Hz |
 | `/camera/color/image_raw/compressed` | `sensor_msgs/CompressedImage` | JPEG copy of the color image |
 | `/camera/depth/image_raw` | `Image` (32-bit float, m) | aligned to color, 0.3–3 m |
-| `/imu/data` | `sensor_msgs/Imu` | 100 Hz |
+| `/imu` | `sensor_msgs/Imu` | 100 Hz, gyro in 0.1°/s steps, orientation = heading only |
+| `/sim/ground_truth` | `nav_msgs/Odometry` | sim only: the true pose (not with `odom:=exact`) |
 | `/tf`, `/tf_static`, `/joint_states`, `/clock` | | |
 
-TF tree: `odom → base_link → laser, camera_link → camera_color_optical_frame, imu_link, *_wheel`. `base_link` is on the floor, centred between the wheels. Every node must run with `use_sim_time:=true`.
+TF tree, the same frames as the real robot: `odom → base_footprint → base_link → laser_link, camera_link → camera_color_optical_frame`, and `base_footprint → imu_link, *_wheel_link`. `base_footprint` is on the floor, centred between the wheels; `base_link` is 0.15 m above it. Every node must run with `use_sim_time:=true`.
+
+### Sim and the real robot
+
+Checked against the real LIMO (limo003523, lab image `limo-lab:jazzy`) on 2026-12-08:
+
+| | Real robot | Sim |
+| --- | --- | --- |
+| Frames | `odom → base_footprint → base_link → laser_link` | same |
+| `/scan` | -110° to +110°, 263 beams, 10 Hz, 0.03–12 m; no return = 0.0; 12 % of the returns read 0.0 per scan; noise about 3 mm | same (`lidar_sim`); noise 1 cm |
+| `/odom` | limo_base: wheel speed + gyro heading, starts at 0, about 50 Hz | same (`limo_base_sim`, `odom:=limo`) |
+| `/imu` | gyro in 0.1°/s steps (exactly 0 standing still, so no drift then), heading only | same (`limo_base_sim`) |
+| Camera | not started by the lab's `robot.launch.py`: no image topics | color, depth, camera info |
+| `/limo_status` | battery, motion mode (`limo_msgs`) | not simulated |
+| `/joint_states` | wheel names, positions always 0 | real wheel angles |
+
+Not measured yet (needs the robot driving): acceleration, delay between `/cmd_vel` and motion, how
+much the real robot under-turns. The sim's skid steering turns about 79 % of the command.
 
 ## Develop against the sim
 
@@ -183,7 +206,9 @@ netsh interface portproxy delete v4tov4 listenaddress=0.0.0.0 listenport=8000
 
 ## Robot model
 
-[urdf/limo.urdf.xacro](limo_sim/urdf/limo.urdf.xacro): a LIMO Pro in four-wheel differential mode, made of simple shapes. Size, wheelbase (0.20 m), track (0.172 m) and wheel radius (0.045 m) match the real robot. The LiDAR and camera positions are estimates: update `laser_x/z` and `camera_x/z` once they are measured on the robot (issue T1).
+[urdf/limo.urdf.xacro](limo_sim/urdf/limo.urdf.xacro): a LIMO Pro in four-wheel differential mode, made of simple shapes. Size, wheelbase (0.20 m), track (0.172 m) and wheel radius (0.045 m) match the real robot. The LiDAR mount (0.103 m ahead, 0.116 m up) is the one in AgileX's `limo_four_diff.xacro`; the camera position is an estimate: update `camera_x/z` once it is measured on the robot (issue T1).
+
+Two small nodes stand in for the real drivers, so the stack gets the same data as on the robot: `lidar_sim.py` (`/sim/scan_raw` → `/scan`) and `limo_base_sim.py` (`/sim/imu_raw` → `/imu`, wheel speeds → `/odom`).
 
 The body has a gap between the lower chassis and the top deck at LiDAR height, so the scan never hits the robot itself.
 

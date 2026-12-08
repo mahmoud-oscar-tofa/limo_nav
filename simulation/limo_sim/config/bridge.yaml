@@ -13,13 +13,21 @@
   gz_type_name: gz.msgs.Twist
   direction: ROS_TO_GZ
 
+# /odom straight from Gazebo with odom:=exact or wheels; with odom:=limo, limo_base_sim publishes it
 - ros_topic_name: /odom
   gz_topic_name: /model/limo/odometry
   ros_type_name: nav_msgs/msg/Odometry
   gz_type_name: gz.msgs.Odometry
   direction: GZ_TO_ROS
 
-# True pose in the world, for measuring test results. Only published with odom:=wheels;
+# Wheel speeds for limo_base_sim (odom:=limo)
+- ros_topic_name: /sim/wheel_odom
+  gz_topic_name: /model/limo/wheel_odometry
+  ros_type_name: nav_msgs/msg/Odometry
+  gz_type_name: gz.msgs.Odometry
+  direction: GZ_TO_ROS
+
+# True pose in the world, for measuring test results. Published with odom:=limo or wheels;
 # with odom:=exact, /odom is the true pose
 - ros_topic_name: /sim/ground_truth
   gz_topic_name: /model/limo/ground_truth
@@ -39,13 +47,14 @@
   gz_type_name: gz.msgs.Model
   direction: GZ_TO_ROS
 
-- ros_topic_name: /scan
+# Raw scan and IMU: lidar_sim and limo_base_sim turn them into /scan and /imu like the real drivers
+- ros_topic_name: /sim/scan_raw
   gz_topic_name: /scan
   ros_type_name: sensor_msgs/msg/LaserScan
   gz_type_name: gz.msgs.LaserScan
   direction: GZ_TO_ROS
 
-- ros_topic_name: /imu/data
+- ros_topic_name: /sim/imu_raw
   gz_topic_name: /imu
   ros_type_name: sensor_msgs/msg/Imu
   gz_type_name: gz.msgs.IMU

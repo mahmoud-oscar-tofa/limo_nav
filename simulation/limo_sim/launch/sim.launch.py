@@ -5,7 +5,7 @@ from launch import LaunchDescription
 from launch.actions import AppendEnvironmentVariable, DeclareLaunchArgument, IncludeLaunchDescription
 from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import Command, LaunchConfiguration
+from launch.substitutions import Command, LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
@@ -18,7 +18,8 @@ def generate_launch_description():
     world = LaunchConfiguration('world')
     gui = LaunchConfiguration('gui')
 
-    variations = ['lateral_friction', 'body_mass', 'lidar_noise', 'odom', 'track_scale', 'radius_scale']
+    variations = ['lateral_friction', 'body_mass', 'lidar_noise', 'gyro_bias', 'odom', 'track_scale',
+                  'radius_scale']
     xacro_args = [part for name in variations for part in (f' {name}:=', LaunchConfiguration(name))]
     robot_description = ParameterValue(
         Command(['xacro ', os.path.join(pkg, 'urdf', 'limo.urdf.xacro')] + xacro_args), value_type=str)
@@ -44,8 +45,13 @@ def generate_launch_description():
                               description='Sideways wheel grip; lower slides more in curves'),
         DeclareLaunchArgument('body_mass', default_value='4.0', description='Body mass (kg)'),
         DeclareLaunchArgument('lidar_noise', default_value='0.01', description='LiDAR range noise std dev (m)'),
-        DeclareLaunchArgument('odom', default_value='exact',
-                              description='exact: /odom is the true pose; wheels: /odom from wheel turns (drifts)'),
+        DeclareLaunchArgument('lidar_dropout', default_value='0.12',
+                              description='Share of LiDAR returns read as 0.0 in a scan (real robot: 0.12)'),
+        DeclareLaunchArgument('gyro_bias', default_value='0.0',
+                              description='Gyro bias (rad/s); the heading drifts by this while driving'),
+        DeclareLaunchArgument('odom', default_value='limo', choices=['limo', 'wheels', 'exact'],
+                              description='limo: like the real base (gyro heading, wheel distance); '
+                                          'wheels: from wheel turns only (drifts more); exact: the true pose'),
         DeclareLaunchArgument('track_scale', default_value='1.0',
                               description='Drive calibration error: > 1 turns more than commanded'),
         DeclareLaunchArgument('radius_scale', default_value='1.0',
@@ -82,6 +88,21 @@ def generate_launch_description():
                 'config_file': os.path.join(pkg, 'config', 'bridge.yaml'),
                 'use_sim_time': True,
             }],
+        ),
+
+        # The real drivers' output: /scan with 0.0 for no return, /imu and (odom:=limo) /odom
+        Node(
+            package='limo_sim',
+            executable='lidar_sim.py',
+            parameters=[{'dropout': ParameterValue(LaunchConfiguration('lidar_dropout'), value_type=float),
+                         'use_sim_time': True}],
+        ),
+        Node(
+            package='limo_sim',
+            executable='limo_base_sim.py',
+            parameters=[{'publish_odom': ParameterValue(
+                PythonExpression(["'", LaunchConfiguration('odom'), "' == 'limo'"]), value_type=bool),
+                'use_sim_time': True}],
         ),
 
         # JPEG copy of the color image on /camera/color/image_raw/compressed, like the real camera driver

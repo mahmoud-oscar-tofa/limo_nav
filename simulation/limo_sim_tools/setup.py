@@ -21,6 +21,7 @@ setup(
             'fake_perception = limo_sim_tools.fake_perception:main',
             'fake_user = limo_sim_tools.fake_user:main',
             'fake_vln = limo_sim_tools.fake_vln:main',
+            'scene = limo_sim_tools.scene:main',
         ],
     },
 )

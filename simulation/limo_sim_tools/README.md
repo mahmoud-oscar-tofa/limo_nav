@@ -24,5 +24,22 @@ ros2 launch limo_sim_tools stand_ins.launch.py auto_pauses:="4,6;14,5"    # user
 ros2 topic pub --once /sim/user/pause std_msgs/Bool "data: true"           # or stop them by hand
 ```
 
-The stand-ins read the true pose from `/sim/ground_truth` (sim started with `odom:=wheels`), or else
-from `/odom` (which is the true pose with the default `odom:=exact`).
+The stand-ins read the true pose from `/sim/ground_truth` (the default `odom:=limo`, and
+`odom:=wheels`), or else from `/odom` (`odom:=exact`, where `/odom` is the true pose).
+
+## Setting the scene
+
+What a person does by hand at the real robot before a test, for the test client
+(`testing/limo_navigation/scripts/run_tests.py --sim`, through the `scene` job of `sim_jobs.yaml`):
+
+```bash
+ros2 run limo_sim_tools scene start     # robot on the start mark (0, 0, facing +x), test objects gone
+ros2 run limo_sim_tools scene safety    # robot 2.6 m in front of a wall, facing it
+ros2 run limo_sim_tools scene box       # a 0.4 m box on the spot (1.5, 0): the LiDAR sees it
+ros2 run limo_sim_tools scene gone      # the box taken away
+ros2 run limo_sim_tools scene low       # a 6 cm board across the way at the spot: below the LiDAR (0.116 m)
+```
+
+Moving the robot is like carrying it: the wheels do not turn, so `/odom` does not jump. Stop mapping
+or localization first and start it again afterwards, as on the real robot. It uses `gz service`, so
+it needs the sim's `GZ_PARTITION` (the sim connector passes it on).

@@ -5,7 +5,7 @@ goals:  drive to every goal of a goals file at each speed; final position / head
 return: N times: remember the start, drive to a goal, come back; error at the start pose.
 
 Errors are measured in the robot's own map (TF map -> base_link), and also against the true pose
-when the simulation publishes /sim/ground_truth (start the sim with odom:=wheels).
+when the simulation publishes /sim/ground_truth (the sim's default odom:=limo, or odom:=wheels).
 
   python3 scripts/nav_goals.py goals  --goals goals_small_house.yaml --speeds 0.5 0.35
   python3 scripts/nav_goals.py return --goals goals_small_house.yaml --runs 10
@@ -14,6 +14,7 @@ when the simulation publishes /sim/ground_truth (start the sim with odom:=wheels
 import argparse
 import math
 import sys
+import time
 
 import rclpy
 import yaml
@@ -22,7 +23,7 @@ from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
 from rcl_interfaces.msg import Parameter, ParameterType
 from rcl_interfaces.srv import SetParameters
 
-from common import Sensors, init, now, spin_for, summary, wait_for, write_csv
+from common import Sensors, init, now, result, spin_for, summary, wait_clock, wait_for, write_csv
 
 
 def pose_msg(nav, x, y, yaw):
@@ -49,13 +50,25 @@ def angle_diff(a, b):
     return abs(math.atan2(math.sin(a - b), math.cos(a - b)))
 
 
+GOAL_TIMEOUT = 300.0        # s of robot time for one goal; then it is cancelled and counts as not reached
+GOAL_WALL_TIMEOUT = 900.0   # s of wall time, in case the clock or Nav2's answer stops coming
+
+
 def go(nav, sensors, goal, truth_goal=None):
     """Drive to goal (x, y, yaw in map). Returns a result row: ok, time, map errors, true errors."""
+    wait_clock(nav)
     t0 = now(nav)
+    wall_end = time.monotonic() + GOAL_WALL_TIMEOUT
     nav.goToPose(pose_msg(nav, *goal))
+    timed_out = False
     while not nav.isTaskComplete():
-        pass
-    result = nav.getResult()
+        if now(nav) - t0 > GOAL_TIMEOUT or time.monotonic() > wall_end:
+            print(f'   no answer from Nav2 after {now(nav) - t0:.0f} s: cancelling the goal', flush=True)
+            if nav.goal_handle is not None:   # BasicNavigator.cancelTask() would wait without a limit
+                rclpy.spin_until_future_complete(nav, nav.goal_handle.cancel_goal_async(), timeout_sec=5.0)
+            timed_out = True
+            break
+    result = None if timed_out else nav.getResult()
     spin_for(nav, 1.0)  # let the robot settle
     mp = sensors.map_pose()
     pos_err = math.dist(mp[:2], goal[:2]) if mp else float('nan')
@@ -96,6 +109,8 @@ def main():
                 # true goal: the map starts at the robot's spawn, so map == world when spawned at 0,0,0
                 row = go(nav, sensors, g, g)
                 rows.append([speed, i, g[0], g[1], *row])
+                result('nav', speed=speed, goal=i, reached=row[0], time_s=row[1], pos_err_m=row[2],
+                       yaw_err_deg=row[3])
         set_speed(nav, 0.5)
     else:
         set_speed(nav, 0.5)
@@ -108,6 +123,7 @@ def main():
             print(f'return {run}/{args.runs}: back to the start ({start[0]:.2f}, {start[1]:.2f})', flush=True)
             row = go(nav, sensors, start, truth_start)
             rows.append([0.5, run, round(start[0], 3), round(start[1], 3), *row])
+            result('return', run=run, reached=row[0], time_s=row[1], pos_err_m=row[2], yaw_err_deg=row[3])
     write_csv(f'nav_{args.test}.csv', header, rows)
     for speed in sorted({r[0] for r in rows}):
         summary(f'{args.test} position error at {speed} m/s (map)', [r[6] for r in rows if r[0] == speed and r[4]])

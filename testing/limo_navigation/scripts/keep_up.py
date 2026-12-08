@@ -17,7 +17,7 @@ import rclpy
 from rclpy.node import Node
 from std_msgs.msg import Float32, String
 
-from common import Sensors, init, now, summary, write_csv
+from common import Sensors, init, now, result, summary, write_csv
 
 
 class Watcher(Node):
@@ -74,6 +74,7 @@ def record(run, e):
     stop = None if e['t_stopped'] is None else round(e['t_stopped'] - e['t_behind'], 2)
     resume = None if e['t_moving'] is None else round(e['t_moving'] - e['t_back'], 2)
     print(f'run {run}: stopped after {stop} s, resumed {resume} s after the user caught up')
+    result('keepup', run=run, stop_time_s=stop, resume_time_s=resume, resumed=e['t_moving'] is not None)
     return [run, stop, resume, e['t_moving'] is not None]
 
 

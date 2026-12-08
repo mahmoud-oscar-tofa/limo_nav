@@ -18,7 +18,7 @@ import rclpy
 from geometry_msgs.msg import Twist, Vector3
 from rclpy.node import Node
 
-from common import Sensors, init, now, spin_for, summary, wait_for, write_csv
+from common import Sensors, init, now, result, spin_for, summary, wait_for, write_csv
 
 
 def drive(node, pub, sensors, v, until, timeout):
@@ -66,6 +66,7 @@ def main():
             travelled = math.dist(start, sensors.odom_xy())
             rows.append([v, run, round(gap0, 3), round(gap, 3), round(travelled, 3), round(now(node) - t0, 1)])
             print(f'v={v} run {run}: stopped {gap:.3f} m from the obstacle (travelled {travelled:.2f} m)', flush=True)
+            result('safety', speed=v, run=run, stop_gap_m=round(gap, 3), travelled_m=round(travelled, 3))
             print(f'v={v} run {run}: backing up {travelled:.2f} m for the next run', flush=True)
             back = sensors.odom_xy()
             drive(node, pub, sensors, -0.2, lambda: math.dist(back, sensors.odom_xy()) >= travelled, timeout=30.0)

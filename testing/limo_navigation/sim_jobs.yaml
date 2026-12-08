@@ -1,0 +1,136 @@
+# The simulation's jobs for the connector server (limo_server), started by `scripts/run_sim.sh connect`.
+# Same job names and params as the robot's jobs.yaml (source/limo_docker), so the same test client
+# (scripts/run_tests.py) runs the same tests on both. Only here:
+#   sim      Gazebo with the LIMO and the real drivers' output (/scan with 0.0, /imu, /odom): the robot
+#            being switched on
+#   scene    what a person does by hand on the real robot: carry it to the start mark, put a box down
+#   explore  drives the house while mapping (on the real robot a person drives it with the gamepad)
+# The client runs scene and explore when the connector has them, and asks the person when not.
+#
+# run_sim.sh sets: LIMO_TESTS (testing/limo_navigation), LIMO_DATA (like /data on the robot: maps/,
+# goals.yaml, results/), LIMO_GAZEBO (true: Gazebo window), LIMO_SIM_ARGS (variations, e.g. mass:=4.5).
+# Every ROS node runs on sim time.
+
+watchdog: 3.0
+
+jobs:
+  sim:
+    kind: stack
+    autostart: true
+    doc: Gazebo, the LIMO and its drivers as on the real robot (the robot switched on)
+    cmd: ros2 launch limo_sim sim.launch.py gui:=$LIMO_GAZEBO rviz:=false odom:=limo $LIMO_SIM_ARGS
+
+  safety:
+    kind: stack
+    autostart: true
+    doc: twist_mux + collision monitor + e-stop locks. Nothing drives without it.
+    cmd: ros2 launch limo_safety safety.launch.py use_sim_time:=true
+
+  scene:
+    kind: task
+    needs: [sim]
+    doc: "set the scene: start (start mark), safety (in front of a wall), box, gone, low"
+    params: {name: start}
+    cmd: ros2 run limo_sim_tools scene {name}
+
+  mapping:
+    kind: stack
+    needs: [safety]
+    replaces: [localization]
+    doc: build a new map (slam_toolbox + gyro odometry) with Nav2 for goals
+    params: {imu: /imu}
+    cmd:
+      - ros2 launch limo_mapping mapping.launch.py imu_topic:={imu} use_sim_time:=true
+      - ros2 launch limo_nav2 nav2.launch.py use_sim_time:=true
+
+  explore:
+    kind: task
+    needs: [mapping]
+    doc: drive the house while mapping (a turn on the spot, then every goal of goals.yaml)
+    cmd: >-
+      cd "$LIMO_DATA" &&
+      timeout 180 ros2 action send_goal /spin nav2_msgs/action/Spin "{target_yaw: 6.28, time_allowance: {sec: 90}}" > /dev/null;
+      python3 -u "$LIMO_TESTS/scripts/nav_goals.py" goals --goals goals.yaml --speeds 0.5 --ros-args -p use_sim_time:=true
+
+  save_map:
+    kind: task
+    needs: [mapping]
+    doc: save the map being built to maps/<map>
+    params: {map: test_area}
+    cmd: ros2 run limo_mapping save_map {map} --dir "$LIMO_DATA/maps" --use-sim-time
+
+  localization:
+    kind: stack
+    needs: [safety]
+    replaces: [mapping]
+    doc: localize on a saved map (start the robot where the map started, or set x y yaw) + Nav2
+    params: {map: test_area, x: "0.0", y: "0.0", yaw: "0.0", imu: /imu}
+    cmd:
+      - >-
+        ros2 launch limo_mapping localization.launch.py map:="$LIMO_DATA/maps/{map}" x:={x} y:={y} yaw:={yaw}
+        imu_topic:={imu} use_sim_time:=true
+      - ros2 launch limo_nav2 nav2.launch.py use_sim_time:=true
+
+  test_safety:
+    kind: task
+    needs: [safety]
+    doc: "T6: drive at a box 2-3 m ahead (free space behind!), measure the stop gap"
+    params: {runs: "5", speeds: "0.2,0.35,0.5"}
+    cmd: >-
+      cd "$LIMO_DATA" && python3 -u "$LIMO_TESTS/scripts/safety_stop.py" --runs {runs} --speeds $(echo {speeds} | tr , ' ')
+      --ros-args -p use_sim_time:=true
+
+  test_nav:
+    kind: task
+    needs: [localization]
+    doc: "T5: drive to every goal in goals.yaml at each speed, log the errors"
+    params: {goals: goals.yaml, speeds: "0.5,0.35"}
+    cmd: >-
+      cd "$LIMO_DATA" && python3 -u "$LIMO_TESTS/scripts/nav_goals.py" goals --goals {goals} --speeds $(echo {speeds} | tr , ' ')
+      --ros-args -p use_sim_time:=true
+
+  test_return:
+    kind: task
+    needs: [localization]
+    doc: "T9: go to a goal and come back to the start, runs times"
+    params: {goals: goals.yaml, runs: "10"}
+    cmd: >-
+      cd "$LIMO_DATA" && python3 -u "$LIMO_TESTS/scripts/nav_goals.py" return --goals {goals} --runs {runs}
+      --ros-args -p use_sim_time:=true
+
+  test_obstacles:
+    kind: task
+    needs: [localization]
+    doc: "moving objects and walls lower than the LiDAR: part box, gone or low (scripts/obstacles.py)"
+    params: {part: box, spot: "1.5,0", goal: "3,0"}
+    cmd: >-
+      cd "$LIMO_DATA" && python3 -u "$LIMO_TESTS/scripts/obstacles.py" {part} --spot {spot} --goal {goal}
+      --ros-args -p use_sim_time:=true
+
+  mission:
+    kind: task
+    needs: [sim]
+    replaces: [safety, mapping, localization]
+    doc: the whole system (safety, SLAM, Nav2, mission control) and the stand-ins for detector, user, VLN
+    params: {map: test_area}
+    cmd:
+      - >-
+        ros2 launch mission_control limo_mission.launch.py use_sim_time:=true joy:=false map:="$LIMO_DATA/maps/{map}"
+        search_points:="$(ros2 pkg prefix target_search)/share/target_search/config/search_points_small_house.yaml"
+      - ros2 launch limo_sim_tools stand_ins.launch.py auto_pauses:="4,6;14,5;24,5"
+
+  find:
+    kind: task
+    needs: [mission]
+    doc: give the running mission a target class to search for and guide to
+    params: {target: bottle}
+    # sent once, so it waits until every listener the graph shows is matched (mission_control, the
+    # sim's fake_perception, a bag recorder): with -w 1 it went to whichever matched first
+    cmd: 'w=$(ros2 topic info --no-daemon --spin-time 3 /mission/target_class | sed -n "s/^Subscription count: //p"); [ "${w:-0}" -ge 1 ] || w=1; timeout 30 ros2 topic pub --once -w "$w" /mission/target_class std_msgs/String "data: {target}"'
+
+  test_keepup:
+    kind: task
+    needs: [mission]
+    doc: "T13: measure stop / resume while a person follows (start find first)"
+    params: {runs: "1"}
+    cmd: cd "$LIMO_DATA" && python3 -u "$LIMO_TESTS/scripts/keep_up.py" --runs {runs} --ros-args -p use_sim_time:=true

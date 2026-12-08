@@ -6,7 +6,9 @@ simulation until the robot sessions (S5) are done.
 
 Step-by-step instructions for every test in the simulation: [HOW_TO_TEST.md](HOW_TO_TEST.md).
 To run them all automatically: `bash scripts/run_sim.sh test all` (see [One command](HOW_TO_TEST.md#one-command)).
-On the real robot: `python3 scripts/run_irl.py` (below).
+All of them one after another in one window with charts, on the real robot or the simulation (the
+same client, only the connector differs): `python3 scripts/run_tests.py` ([below](#one-client-robot-or-simulation));
+single jobs on the robot: `python3 scripts/run_irl.py`.
 
 | Script | Measures | Pass (issues.md) |
 | --- | --- | --- |
@@ -14,6 +16,7 @@ On the real robot: `python3 scripts/run_irl.py` (below).
 | `scripts/nav_goals.py goals` | final position and heading error of Nav2 goals at 0.5 and 0.35 m/s | ≤ 0.15 m, ≤ 0.25 rad (T5) |
 | `scripts/nav_goals.py return` | error when coming back to the start pose | ≤ 0.3 m (T9) |
 | `scripts/keep_up.py` | time until the robot stops after the user falls behind, and that it resumes | stop ≤ 2 s |
+| `scripts/obstacles.py` | a box is seen and driven around; once it is gone the costmap is free there again; a board lower than the LiDAR is run into, marked (`bump_guard`) and passed | all three |
 | `scripts/sim_variations.py` | simulation only: how much the robot really moves for a command under a physics variation | — |
 
 Results are written as CSV to `results/`.
@@ -22,15 +25,54 @@ Results are written as CSV to `results/`.
 
 ### Robot
 
-The robot runs everything in the container from `source/limo_docker` (setup in its README). From the
-laptop, on the robot's Wi-Fi:
+#### One client, robot or simulation
+
+The robot runs everything in the container from `source/limo_docker` (setup in its README): the
+connector `limo_server` with the jobs in `jobs.yaml`. The simulation has the same connector with the
+same jobs, `sim_jobs.yaml`. So the test client is the same for both:
+
+```bash
+python3 scripts/run_tests.py                  # the real robot: finds it, on the robot's Wi-Fi
+python3 scripts/run_tests.py --only safety nav
+
+bash scripts/run_sim.sh connect               # WSL: the simulated robot behind its connector
+python3 scripts/run_tests.py --sim            # Windows or WSL: the same client on http://localhost:8010
+```
+
+Steps: check, safety, map, nav, obstacles, mission, keep-up. Each one says how to set up the scene
+and waits for **Start**. The simulation's connector has two jobs more: `scene` puts the robot on the
+start mark, puts a box down or takes it away (what you do by hand at the real robot), `explore` drives
+the house while mapping (on the robot you drive with the gamepad). Where the connector has them the
+client runs them, where not it asks you; with them **Run all** runs every step unattended.
+
+The window looks like urban-scout (light or dark like the system, `--theme` to choose): the tests on
+the left, the live LiDAR and path in the middle with the robot's log under it, a chart per test on the
+right (stop gaps, goal errors, return errors, obstacles, keep-up stop times, with the pass line) and a
+table of every measurement. Results go to `results/<robot>_<time>/`. **STOP is always on screen**: the
+red bar, and a small STOP window that stays above every other window and cannot be closed; Space or
+Esc, Ctrl+C and closing the window stop too. If the window freezes it stops the robot itself, and if
+the laptop goes quiet for 3 s the robot does. Needs tkinter (`sudo apt install python3-tk` on Ubuntu;
+included on Windows). The charts need the robot updated since the tests print `RESULT` lines
+(`git pull && bash setup.sh` on the robot).
+
+`run_sim.sh connect` needs `limo_server` once: `python3 -m venv --system-site-packages
+~/venvs/limo_server && ~/venvs/limo_server/bin/pip install -e <repo>/source/onboard/server`. Its maps,
+goals and results are in `~/limo_sim_data` (like `/data` on the robot); options `--port`, `--sim
+"<sim args>"`, `--gazebo`, `--headless` (no RViz). ROS discovery stays on this machine
+(`ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`, domain 42; `LIMO_DISCOVERY=SUBNET` to change it): with
+SUBNET, WSL2's networking lost part of the graph after a while. A terminal that should see the sim's
+topics needs `export ROS_DOMAIN_ID=42 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`. Fast DDS runs over UDP
+only (`FASTDDS_BUILTIN_TRANSPORTS=UDPv4`; `LIMO_DDS_TRANSPORTS=DEFAULT` for shared memory again): on a
+busy machine its shared-memory transport lost wake-ups, so Nav2 took a goal and sat on it.
+
+One job at a time, in the terminal:
 
 ```bash
 python3 scripts/run_irl.py        # finds the robots, asks which one, then starts / stops jobs
 ```
 
 It lists the jobs (safety, mapping, save_map, localization, test_safety, test_nav, test_return,
-mission, find, test_keepup) and shows their output live. **SPACE, `s`, Enter or Ctrl+C = STOP** at any
+test_obstacles, mission, find, test_keepup) and shows their output live. **SPACE, `s`, Enter or Ctrl+C = STOP** at any
 moment: e-stop on, goals and mission cancelled, tests halted; `r` releases it. If the laptop goes
 quiet for 3 s the robot stops by itself. Phone STOP button: `http://<robot-ip>:8000/stop`. Results are
 written on the robot to `source/limo_docker/data/results/`.
@@ -52,9 +94,10 @@ The steps below are what the jobs do; by hand (ROS 2 on the robot) they are:
 
 ### Simulation
 
-All scripts take `--ros-args -p use_sim_time:=true`. Start the sim with `odom:=wheels`, so `/odom`
-drifts like real wheel odometry and the true pose is on `/sim/ground_truth`; `nav_goals.py` then also
-reports the true error (`true_pos_err_m`), not only the error the robot believes.
+All scripts take `--ros-args -p use_sim_time:=true`. The sim's default `odom:=limo` makes `/odom` the
+way the real LIMO does (heading from the gyro, distance from the wheels, so it drifts) and puts the
+true pose on `/sim/ground_truth`; `nav_goals.py` then also reports the true error (`true_pos_err_m`),
+not only the error the robot believes.
 
 Physics variations (see `simulation/README.md`), to check nothing depends on one exact robot:
 
@@ -68,8 +111,13 @@ Physics variations (see `simulation/README.md`), to check nothing depends on one
 | `lateral_friction:=0.0` | slides outwards in curves |
 | `lateral_friction:=1.0` | cannot turn at all: not a realistic floor, not used |
 
-Wheel odometry always reports the commanded motion, so in every variation `/odom` is wrong by
-the amounts above; everything that steers must use the map pose (slam_toolbox), not `/odom` alone.
+`/odom` takes its distance from the wheels, so distance errors stay in it in every variation; its
+heading comes from the gyro, like on the real LIMO (`odom:=wheels`: from the wheels, wrong by the
+turn amounts above). Everything that steers must use the map pose (slam_toolbox), not `/odom` alone.
+
+The sim matches the real robot's frames and drivers (checked on the robot 2026-12-08): `/scan` covers
+-110° to +110° with 263 beams, a beam without a return is 0.0 and 12 % of the returns drop out per
+scan (`lidar_dropout`), `/imu` has the gyro in 0.1°/s steps, `odom -> base_footprint -> base_link`.
 
 ## Results (simulation)
 

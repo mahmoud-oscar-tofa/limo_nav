@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Run the whole navigation side in the simulation with one command.
 #
+#   scripts/run_sim.sh connect [--port 8010] [--sim "<sim args>"] [--gazebo] [--headless]
+#       The simulated robot behind the same connector as the real one: limo_server with sim_jobs.yaml
+#       (same jobs as the robot's), on http://localhost:<port>. Then, on the laptop:
+#         python scripts/run_tests.py --sim
+#       the same test client as for the real robot. Ctrl+C stops the server and the whole sim.
+#
 #   scripts/run_sim.sh mission [--target bottle] [--map <map>] [--sim "<sim args>"] [--gazebo] [--headless]
 #       Start the sim, the stand-ins (limo_sim_tools) and the full stack (limo_mission.launch.py),
 #       optionally send a target, and print the mission states. Ctrl+C stops everything.
@@ -30,7 +36,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)        # testing/limo_navi
 WS=${LIMO_WS:-$HOME/limo_ws}
 MAP=$HOME/limo_maps/small_house/small_house
 MODE=${1:-}; shift || true
-TESTS=() TARGET='' GAZEBO=false VIEW=true SIM_ARGS='' RUNS='' LABEL='' DOMAIN=''
+TESTS=() TARGET='' GAZEBO=false VIEW=true SIM_ARGS='' RUNS='' LABEL='' DOMAIN='' PORT=8010
 
 while [ $# -gt 0 ]; do
   case $1 in
@@ -42,12 +48,13 @@ while [ $# -gt 0 ]; do
     --runs) RUNS=$2; shift ;;
     --label) LABEL=$2; shift ;;
     --domain) DOMAIN=$2; shift ;;
+    --port) PORT=$2; shift ;;
     safety|map|nav|search|mission|keepup|all) TESTS+=("$1") ;;
     *) echo "unknown argument: $1"; sed -n '2,/^set -u/{/^#/p}' "$0"; exit 2 ;;
   esac
   shift
 done
-case $MODE in mission|test) ;; *) sed -n '2,/^set -u/{/^#/p}' "$0"; exit 2 ;; esac
+case $MODE in mission|test|connect) ;; *) sed -n '2,/^set -u/{/^#/p}' "$0"; exit 2 ;; esac
 
 # ---------------------------------------------------------------- environment
 
@@ -67,7 +74,20 @@ if ! ros2 pkg prefix nav2_bringup > /dev/null 2>&1; then
   fi
 fi
 export GZ_PARTITION=limo_run_$$
-if [ "$MODE" = test ]; then export ROS_DOMAIN_ID=${DOMAIN:-42}; elif [ -n "$DOMAIN" ]; then export ROS_DOMAIN_ID=$DOMAIN; fi
+# Gazebo's own transport only on this machine: under WSL2 it otherwise picks another network card and
+# service replies get lost ("Host unreachable"), e.g. a scene that put the box down reports it did not
+export GZ_IP=${GZ_IP:-127.0.0.1}
+# ROS discovery only on this machine (the client talks to the connector over HTTP). With SUBNET, WSL2
+# (mirrored networking, VPN / Wi-Fi adapters) lost part of the graph after a while: new nodes saw
+# no /tf, /clock or the mission's topics. LIMO_DISCOVERY=SUBNET to see the sim from another machine;
+# a terminal that should see the sim's topics needs the same ROS_AUTOMATIC_DISCOVERY_RANGE.
+export ROS_AUTOMATIC_DISCOVERY_RANGE=${LIMO_DISCOVERY:-LOCALHOST}
+# Fast DDS over UDP only, no shared memory: with the sim, Nav2 and the tests on one busy machine its
+# shared-memory transport lost wake-ups: bt_navigator took a goal and only acted on it (and on the
+# cancel) when the next message came in, and lifecycle services did not answer. LIMO_DDS_TRANSPORTS=DEFAULT
+# brings it back.
+export FASTDDS_BUILTIN_TRANSPORTS=${LIMO_DDS_TRANSPORTS:-UDPv4}
+if [ "$MODE" != mission ]; then export ROS_DOMAIN_ID=${DOMAIN:-42}; elif [ -n "$DOMAIN" ]; then export ROS_DOMAIN_ID=$DOMAIN; fi
 LOGS=$HOME/limo_sim_logs/$(date +%Y%m%d_%H%M%S)
 mkdir -p "$LOGS" "$HERE/results"
 SEARCH_POINTS=$(ros2 pkg prefix target_search)/share/target_search/config/search_points_small_house.yaml
@@ -122,7 +142,7 @@ wait_active() {  # wait_active <lifecycle node> <timeout s>
 }
 
 sim() {  # sim <x> <y> <yaw> [<RViz fixed frame>]: the sim, then RViz and the live log
-  start sim ros2 launch limo_sim sim.launch.py gui:=$GAZEBO rviz:=false odom:=wheels x:=$1 y:=$2 yaw:=$3 $SIM_ARGS
+  start sim ros2 launch limo_sim sim.launch.py gui:=$GAZEBO rviz:=false odom:=limo x:=$1 y:=$2 yaw:=$3 $SIM_ARGS
   wait_topic /scan 300 || return 1
   local frame=${4:-map}
   view "$frame"
@@ -138,7 +158,8 @@ live() {  # live <true-pose frame or ''>: scripts/live_log.py to the terminal an
     live "$HERE" "$1" "$LOGS/live.log" >&3 2>&1 < /dev/null &
   PIDS+=($!)
 }
-quiet() { grep --line-buffered -vE '^\[(INFO|DEBUG)\]'; }   # test output without ROS info lines (the live log has them)
+# test output without ROS info lines (the live log has them) and without the RESULT lines for run_tests.py
+quiet() { grep --line-buffered -vE '^\[(INFO|DEBUG)\]|^RESULT '; }
 safety() { start safety ros2 launch limo_safety safety.launch.py use_sim_time:=true; wait_active /collision_monitor 180; }
 nav2() { start nav2 ros2 launch limo_nav2 nav2.launch.py use_sim_time:=true; wait_active /bt_navigator 300; }
 localize() {
@@ -183,6 +204,33 @@ if [ "$MODE" = mission ]; then
     echo "Ctrl+C to stop"
   fi
   while true; do sleep 1; done
+fi
+
+# ---------------------------------------------------------------- connect mode
+
+if [ "$MODE" = connect ]; then
+  export LIMO_TESTS=$HERE LIMO_DATA=${LIMO_DATA:-$HOME/limo_sim_data} LIMO_GAZEBO=$GAZEBO LIMO_SIM_ARGS=$SIM_ARGS
+  mkdir -p "$LIMO_DATA/maps"
+  [ -f "$LIMO_DATA/goals.yaml" ] || cp "$HERE/goals_small_house.yaml" "$LIMO_DATA/goals.yaml"
+  PY=''
+  for p in "${LIMO_SERVER_PYTHON:-}" "$HOME/venvs/limo_server/bin/python" python3; do
+    [ -n "$p" ] && "$p" -c 'import limo_server, uvicorn, yaml' 2> /dev/null && { PY=$p; break; }
+  done
+  if [ -z "$PY" ]; then
+    echo "limo_server is not installed. Once (source/onboard/server of this repo, branch source-connector-server):"
+    echo "  python3 -m venv --system-site-packages ~/venvs/limo_server"
+    echo "  ~/venvs/limo_server/bin/pip install -e <repo>/source/onboard/server"
+    exit 1
+  fi
+  TOKEN=${LIMO_TOKEN:-sim}       # only this computer can connect (127.0.0.1)
+  echo "sim connector: http://localhost:$PORT  token: $TOKEN   data: $LIMO_DATA"
+  echo "test client:   python scripts/run_tests.py --sim   (Windows: py scripts\run_tests.py --sim)"
+  view map
+  # the server starts the sim and the safety layer itself (autostart jobs) and halts every job when
+  # it stops; stop_all then clears whatever of this partition is left
+  "$PY" -m limo_server --backend ros2 --host 127.0.0.1 --port "$PORT" --token "$TOKEN" --name limo-sim     --no-discovery --jobs "$HERE/sim_jobs.yaml" --topic cmd_vel=/nav/teleop_cmd_vel
+  stop_all
+  exit 0
 fi
 
 # ---------------------------------------------------------------- test mode

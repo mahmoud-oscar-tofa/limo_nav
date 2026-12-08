@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Simulation only: how far the robot really moves for a command, under one physics variation.
 
-Start the sim with the variation (e.g. lateral_friction:=0.4 body_mass:=6.0 odom:=wheels), with
+Start the sim with the variation (e.g. lateral_friction:=0.4 body_mass:=6.0), with
 nothing else driving the robot, then run this. It drives open loop on /cmd_vel:
   straight  0.3 m/s for 4 s
   turn      0.5 rad/s for one full turn
@@ -54,7 +54,7 @@ def main():
     s = Sensors(node)
     pub = node.create_publisher(Twist, '/cmd_vel', 10)
     if not wait_for(node, lambda: s.odom is not None and s.truth is not None, 30.0):
-        raise SystemExit('need /odom and /sim/ground_truth (start the sim with odom:=wheels)')
+        raise SystemExit('need /odom and /sim/ground_truth (start the sim with odom:=limo or wheels)')
     truth = Tracker(lambda: odom_pose(s.truth))
     odom = Tracker(lambda: odom_pose(s.odom))
     clock = node.get_clock()

@@ -44,7 +44,7 @@ RESERVED = set('srqlv?')                # job keys skip these letters
 JOB_KEYS = [k for k in '123456789abcdefghijkmnoptuwxyz' if k not in RESERVED]
 # ROS INFO lines from these nodes are shown; other INFO lines only with v (like live_log.py)
 INFO_FROM = ('mission', 'search', 'gyro_odom', 'activate', 'adapter', 'vln', 'nav_goals', 'keep_up',
-             'safety_stop', 'save_map', 'intervention')
+             'safety_stop', 'save_map', 'intervention', 'live_map', 'bump_guard', 'obstacles')
 ROS_LINE = re.compile(r'\[(DEBUG|INFO)\] \[[\d.]+\] \[([^\]]*)\]')
 
 if os.name == 'nt':
@@ -392,6 +392,8 @@ class Session:
             if m[1] == 'DEBUG' or not any(k in m[2] for k in INFO_FROM):
                 return
         if '[launch]' in line and '[INFO]' in line and not self.verbose:
+            return
+        if '] RESULT {' in line and not self.verbose:     # for run_tests.py's charts
             return
         if 'ERROR' in line or 'FATAL' in line or '[watchdog]' in line:
             line = red(line)

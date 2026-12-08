@@ -17,10 +17,10 @@ phone:  http://<robot>:8000/stop      limo_server ── jobs: safety, teleop, m
 Needs Docker with the compose plugin, and the LIMO base driver running on the robot as usual (T2;
 `ros2 topic list` on the robot shows `/odom`, `/scan`, `/cmd_vel`).
 
-Once (gets only this folder, shallow):
+Once (gets only this folder, shallow; works with the robot's older git, 2.19+):
 
 ```bash
-git clone --depth 1 --filter=blob:none --sparse -b source-limo_docker https://github.com/mahmoud-oscar-tofa/limo_nav.git ~/limo && git -C ~/limo sparse-checkout set source/limo_docker
+git clone --depth 1 --filter=blob:none --no-checkout -b source-limo_docker https://github.com/mahmoud-oscar-tofa/limo_nav.git ~/limo && cd ~/limo && git config core.sparseCheckout true && echo "source/limo_docker/" > .git/info/sparse-checkout && git checkout source-limo_docker
 cd ~/limo/source/limo_docker && cp env.example .env && nano .env      # set LIMO_TOKEN
 docker compose up -d --build        # the first build takes a while (ROS packages)
 ```

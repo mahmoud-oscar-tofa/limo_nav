@@ -21,7 +21,9 @@ IDLE → COMMAND → SEARCH → LOCALIZE → RETURN → ALERT → GUIDE → APPR
 | ARRIVED | stops LightNav-0, `arrived.wav`, 5 s | — |
 | FAILED | back to the start pose, `failed.wav`, 5 s | — |
 
-Every state is published on `/mission/state`. `/mission/cancel` (std_msgs/Empty) stops any mission.
+Every state is published on `/mission/state`, and how the last mission ended on `/mission/result`
+(`{"target": "bottle", "result": "ARRIVED"}`, also FAILED or CANCELLED; both latched and repeated every
+second). `/mission/cancel` (std_msgs/Empty) stops any mission.
 
 **Hand-over point.** The point 1.5 m in front of the object on the side the robot comes from. If
 that is inside an obstacle or has no clear view of the object on the global costmap, it tries

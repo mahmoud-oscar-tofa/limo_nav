@@ -64,10 +64,12 @@ class MissionControl:
         self.user = (None, 0.0)                # (distance, receive time)
         self.vln_stop = False
         self.search_index = 0
+        self.result = None                     # JSON {"target", "result"} of the last mission that ended
 
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.state_pub = n.create_publisher(String, '/mission/state', latched)
         self.start_pub = n.create_publisher(PoseStamped, '/mission/start_pose', latched)
+        self.result_pub = n.create_publisher(String, '/mission/result', latched)
         self.instr_pub = n.create_publisher(String, 'vln/instruction', 10)
         self.enable_pub = n.create_publisher(Bool, 'mpc/enable', 10)
         n.create_subscription(String, '/mission/target_class', self._on_target_class, 10)
@@ -98,6 +100,13 @@ class MissionControl:
 
     def _publish_state(self):
         self.state_pub.publish(String(data=self.state))
+        if self.result:     # every second too: ARRIVED lasts 5 s, a client that polls can miss it
+            self.result_pub.publish(String(data=self.result))
+
+    def _end(self, result):
+        """Remember how the mission ended (ARRIVED, FAILED or CANCELLED) on /mission/result."""
+        self.result = json.dumps({'target': self.target_class, 'result': result})
+        self.result_pub.publish(String(data=self.result))
 
     def _on_target_class(self, msg):
         cls = msg.data.strip()
@@ -228,6 +237,8 @@ class MissionControl:
             if nxt != self.state:
                 self.log(f'{self.state} -> {nxt}')
                 self.state = nxt
+                if nxt == 'ARRIVED':
+                    self._end(nxt)
                 self._publish_state()
 
     def state_idle(self):
@@ -429,6 +440,7 @@ class MissionControl:
         """Return to the start pose (unless asked not to), play failed.wav, end in FAILED."""
         self.nav.get_logger().error(f'mission failed: {reason}')
         self.state = 'FAILED'
+        self._end('FAILED')
         self._publish_state()
         self.stop_vln()
         if go_home and self.start_pose is not None:
@@ -440,6 +452,7 @@ class MissionControl:
 
     def on_cancel(self):
         self.nav.get_logger().warn('mission cancelled')
+        self._end('CANCELLED')
         self.cancel = False
         if not self.nav.isTaskComplete():
             self.nav.cancelTask()

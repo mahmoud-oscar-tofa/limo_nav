@@ -39,6 +39,7 @@ class MockBackend(Backend):
         self._rng = random.Random(seed)
         self._x = self._y = self._yaw = 0.0
         self._v = self._w = 0.0
+        self.estop = False
         self._t = time.monotonic()
 
     @property
@@ -61,6 +62,9 @@ class MockBackend(Backend):
         with self._lock:
             self._advance()
             self._v, self._w = linear, angular
+
+    def set_estop(self, on: bool) -> None:
+        self.estop = on
 
     def odom(self) -> dict:
         with self._lock:

@@ -1,10 +1,12 @@
 """Start the server: ``python -m limo_server --backend mock`` (laptop) or ``--backend ros2`` (robot)."""
 import argparse
 import os
+import socket
 import sys
 
 import uvicorn
 
+from . import __version__, discovery
 from .api import create_app
 from .backends import NAMES, make_backend
 from .funcs import LimoFuncs
@@ -20,7 +22,14 @@ def main(argv=None) -> int:
     p.add_argument("--max-linear", type=float, default=0.5, help="m/s")
     p.add_argument("--max-angular", type=float, default=1.0, help="rad/s")
     p.add_argument("--topic", action="append", default=[], metavar="KEY=NAME",
-                   help="ros2 topic override, KEY in cmd_vel, odom, scan, image; repeatable")
+                   help="ros2 topic override, KEY in cmd_vel, base, estop, odom, scan, image; repeatable")
+    p.add_argument("--name", default=os.environ.get("LIMO_NAME") or socket.gethostname(),
+                   help="name laptops see when they look for robots (env LIMO_NAME, default the hostname)")
+    p.add_argument("--jobs", metavar="FILE", help="jobs file: commands clients may start (see limo_server/jobs.py)")
+    p.add_argument("--watchdog", type=float, help="s without a client watching before running tasks are "
+                   "stopped and the e-stop goes on (default: from the jobs file, 3); 0 = off")
+    p.add_argument("--discovery-port", type=int, default=discovery.PORT, help="UDP port that answers 'limo?'")
+    p.add_argument("--no-discovery", action="store_true", help="do not answer discovery probes")
     a = p.parse_args(argv)
 
     try:
@@ -34,8 +43,39 @@ def main(argv=None) -> int:
     if a.host not in ("127.0.0.1", "localhost") and not a.token:
         print("warning: anyone on the network can drive the robot; set --token or LIMO_TOKEN", file=sys.stderr)
 
+    jobs = None
+    if a.jobs:
+        from .jobs import Jobs, load_jobs  # needs pyyaml
+        try:
+            specs, watchdog = load_jobs(a.jobs)
+        except (OSError, ValueError) as e:
+            p.error(f"--jobs {a.jobs}: {e}")
     funcs = LimoFuncs(backend, a.max_linear, a.max_angular)
-    uvicorn.run(create_app(Registry(funcs), on_shutdown=funcs.close, token=a.token), host=a.host, port=a.port)
+    if a.jobs:
+        jobs = Jobs(specs, state=funcs.state, on_lost=lambda: funcs.estop(True),
+                    watchdog=watchdog if a.watchdog is None else a.watchdog)
+
+    def public() -> dict:
+        return {"name": a.name, "port": a.port, "version": __version__, "backend": backend.name,
+                "auth": bool(a.token), "jobs": jobs is not None, **funcs.state()}
+
+    responder = None
+    if not a.no_discovery:
+        try:
+            responder = discovery.Responder(public, port=a.discovery_port)
+        except OSError as e:
+            print(f"warning: discovery off, UDP port {a.discovery_port}: {e}", file=sys.stderr)
+
+    def shutdown() -> None:
+        if responder:
+            responder.close()
+        if jobs:
+            jobs.close()
+        funcs.close()
+
+    providers = (funcs, jobs) if jobs else (funcs,)
+    uvicorn.run(create_app(Registry(*providers), on_shutdown=shutdown, token=a.token, public=public),
+                host=a.host, port=a.port)
     return 0
 
 

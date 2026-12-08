@@ -1,7 +1,11 @@
 """The real LIMO through ROS 2 (rclpy). Runs on the robot with ROS 2 sourced.
 
 Topic names default to the draft interface in docs/project.md; override them with
-``--topic key=/name`` once T2 has confirmed the real ones.
+``--topic key=/name`` once T2 has confirmed the real ones. With the safety layer (limo_safety)
+running, drive through twist_mux: ``--topic cmd_vel=/nav/teleop_cmd_vel``.
+
+E-stop: true on ``estop`` (a twist_mux lock of its own, see limo_safety), zero on ``base`` at 20 Hz,
+cancel every Nav2 motion goal and the mission (``/mission/cancel``).
 """
 import base64
 import math
@@ -9,23 +13,30 @@ import threading
 import time
 
 import rclpy
+from action_msgs.srv import CancelGoal
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage, LaserScan
+from std_msgs.msg import Bool, Empty
 
 from ..registry import Unavailable
 from .base import Backend
 
 DEFAULT_TOPICS = {
     "cmd_vel": "/cmd_vel",
+    "base": "/cmd_vel",                   # what the base listens to; zero goes here during the e-stop
+    "estop": "/safety/remote_estop",
     "odom": "/odom",
     "scan": "/scan",
     "image": "/camera/color/image_raw/compressed",
 }
 MAX_AGE = 1.0  # s; older sensor data counts as unavailable
+# Nav2 actions that move the robot: the e-stop cancels their goals
+MOTION_ACTIONS = ("navigate_to_pose", "navigate_through_poses", "follow_path", "spin", "drive_on_heading",
+                  "backup", "assisted_teleop", "wait")
 
 
 class Ros2Backend(Backend):
@@ -40,6 +51,16 @@ class Ros2Backend(Backend):
             rclpy.init()
         self._node = Node("limo_server")
         self._cmd = self._node.create_publisher(Twist, self.topic["cmd_vel"], 10)
+        self._base = (self._cmd if self.topic["base"] == self.topic["cmd_vel"]
+                      else self._node.create_publisher(Twist, self.topic["base"], 10))
+        # transient local: a twist_mux that starts later still gets the current state
+        self._estop_pub = self._node.create_publisher(
+            Bool, self.topic["estop"], QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self._estop = False
+        self._mission_cancel = self._node.create_publisher(Empty, "/mission/cancel", 10)
+        self._cancel = [self._node.create_client(CancelGoal, f"/{a}/_action/cancel_goal") for a in MOTION_ACTIONS]
+        # the only publisher on this topic: its state every second, for nodes that (re)start later
+        self._node.create_timer(1.0, lambda: self._estop_pub.publish(Bool(data=self._estop)))
         self._last = {}
         for key, msg_type in (("odom", Odometry), ("scan", LaserScan), ("image", CompressedImage)):
             self._node.create_subscription(msg_type, self.topic[key], self._keeper(key), qos_profile_sensor_data)
@@ -72,6 +93,19 @@ class Ros2Backend(Backend):
         msg.linear.x = float(linear)
         msg.angular.z = float(angular)
         self._cmd.publish(msg)
+
+    def hold_zero(self) -> None:
+        self._base.publish(Twist())
+
+    def set_estop(self, on: bool) -> None:
+        self._estop = on
+        self._estop_pub.publish(Bool(data=on))
+        if not on:
+            return
+        self._mission_cancel.publish(Empty())
+        for client in self._cancel:
+            if client.service_is_ready():
+                client.call_async(CancelGoal.Request())  # empty goal id and stamp = cancel every goal
 
     def odom(self) -> dict:
         m = self._latest("odom")

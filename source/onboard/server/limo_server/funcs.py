@@ -21,10 +21,13 @@ class MotionGuard:
     The robot never keeps driving on a stale command: if the client goes quiet
     the command expires. After stopping it publishes zero a few times and then
     stays silent, so other velocity sources (teleop, Nav2 via twist_mux) can take over.
+    While held (e-stop) it also calls ``hold`` every period: zero straight to the base.
     """
 
-    def __init__(self, send, rate: float = 20.0):
+    def __init__(self, send, rate: float = 20.0, hold=None):
         self._send = send
+        self._hold_send = hold
+        self._holding = False
         self._period = 1.0 / rate
         self._lock = threading.Lock()
         self._cmd = (0.0, 0.0)
@@ -47,6 +50,14 @@ class MotionGuard:
             self._stops_left = STOP_REPEATS - 1
             self._send(0.0, 0.0)
 
+    def hold(self, on: bool) -> None:
+        with self._lock:
+            self._holding = on
+            if on:
+                self._deadline = 0.0
+                self._stops_left = STOP_REPEATS - 1
+                self._send(0.0, 0.0)
+
     @property
     def active(self) -> bool:
         return time.monotonic() < self._deadline
@@ -59,6 +70,8 @@ class MotionGuard:
                 elif self._stops_left > 0:
                     self._send(0.0, 0.0)
                     self._stops_left -= 1
+                if self._holding and self._hold_send:
+                    self._hold_send()
 
     def close(self) -> None:
         self.stop()
@@ -73,11 +86,16 @@ class LimoFuncs:
         self._max_linear = max_linear
         self._max_angular = max_angular
         self._max_duration = max_duration
-        self._motion = MotionGuard(backend.set_velocity)
+        self._estop = False
+        self._motion = MotionGuard(backend.set_velocity, hold=backend.hold_zero)
 
     def close(self) -> None:
         self._motion.close()
         self._backend.close()
+
+    def state(self) -> dict:
+        """Short state for the job monitor and discovery (not a client function)."""
+        return {"estop": self._estop, "driving": self._motion.active, "connected": self._backend.connected}
 
     # system
 
@@ -85,7 +103,7 @@ class LimoFuncs:
     def info(self) -> dict:
         """Server version, backend, whether a real robot is connected, speed limits and whether it is driving."""
         return {"version": __version__, "backend": self._backend.name, "connected": self._backend.connected,
-                "driving": self._motion.active,
+                "driving": self._motion.active, "estop": self._estop,
                 "limits": {"linear": self._max_linear, "angular": self._max_angular, "duration": self._max_duration}}
 
     @expose("system", readonly=True)
@@ -108,6 +126,8 @@ class LimoFuncs:
         """
         if not duration > 0:
             raise ValueError("duration must be > 0")
+        if self._estop:
+            raise ValueError("the e-stop is on; release it first with estop(on=false)")
         v = _clamp(linear, self._max_linear)
         w = _clamp(angular, self._max_angular)
         d = min(duration, self._max_duration)
@@ -119,6 +139,20 @@ class LimoFuncs:
         """Stop the robot now."""
         self._motion.stop()
         return {"stopped": True}
+
+    # safety
+
+    @expose("safety")
+    def estop(self, on: bool = True) -> dict:
+        """Emergency stop. on: block every velocity source (gamepad, Nav2, missions, drive), cancel
+        the Nav2 goals and the mission, and keep sending zero to the base. on=false releases it.
+
+        Separate from the gamepad e-stop: each one is released only by itself.
+        """
+        self._estop = on
+        self._motion.hold(on)
+        self._backend.set_estop(on)
+        return {"estop": on}
 
     # sensors
 

@@ -1,6 +1,7 @@
 """HTTP and WebSocket API over the function registry.
 
-GET  /health             reachability check, no token needed
+GET  /health             reachability check and public state (name, e-stop), no token needed
+GET  /stop               a page with a big STOP button (phone or laptop browser)
 GET  /funcs              every function: name, category, doc, params, readonly
 POST /call/{name}        JSON body = keyword arguments, returns {"result": ...}
 WS   /stream/{name}      ?rate=Hz&args=<json>; readonly functions only, sends {"t", "result"|"error"}
@@ -14,6 +15,7 @@ import time
 from contextlib import asynccontextmanager
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse
 
 from . import __version__
 from .registry import BadArgs, Registry, Unavailable
@@ -32,7 +34,8 @@ def jsonable(value):
     return value
 
 
-def create_app(registry: Registry, on_shutdown=None, token: str = None) -> FastAPI:
+def create_app(registry: Registry, on_shutdown=None, token: str = None, public=None) -> FastAPI:
+    """public(): what /health shows without a token (name, backend, e-stop, ...)."""
     @asynccontextmanager
     async def lifespan(app):
         yield
@@ -58,7 +61,11 @@ def create_app(registry: Registry, on_shutdown=None, token: str = None) -> FastA
 
     @app.get("/health")
     def health():
-        return {"ok": True}
+        return {"ok": True, **(public() if public else {})}
+
+    @app.get("/stop", response_class=HTMLResponse)
+    def stop_page():
+        return STOP_PAGE
 
     @app.get("/funcs", dependencies=[Depends(check_token)])
     def funcs():
@@ -113,3 +120,47 @@ def create_app(registry: Registry, on_shutdown=None, token: str = None) -> FastA
             pass
 
     return app
+
+
+# The token is asked once and kept in the browser (localStorage); the page polls /health for the state.
+STOP_PAGE = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LIMO STOP</title>
+<style>
+body { margin: 0; font-family: sans-serif; background: #111; color: #eee; text-align: center; }
+#stop { width: 90vw; height: 60vh; margin: 4vh auto 2vh; display: block; border: 0; border-radius: 3vh;
+        background: #d00; color: #fff; font-size: 14vmin; font-weight: bold; }
+#stop:active { background: #900; }
+#release { font-size: 5vmin; padding: 1vh 4vw; border-radius: 1vh; }
+#state { font-size: 5vmin; margin: 2vh; }
+</style></head><body>
+<button id="stop">STOP</button>
+<div id="state">...</div>
+<button id="release">release e-stop</button>
+<script>
+function token() {
+  let t = localStorage.getItem("limo_token");
+  if (t === null) { t = prompt("LIMO token (empty if the server has none)") || ""; localStorage.setItem("limo_token", t); }
+  return t;
+}
+async function estop(on) {
+  const t = token();
+  const r = await fetch("/call/estop", {method: "POST", body: JSON.stringify({on: on}),
+    headers: Object.assign({"Content-Type": "application/json"}, t ? {"Authorization": "Bearer " + t} : {})});
+  if (r.status === 401) { localStorage.removeItem("limo_token"); alert("wrong token, try again"); }
+  else if (!r.ok) alert("failed: " + r.status + " " + await r.text());
+  poll();
+}
+async function poll() {
+  const el = document.getElementById("state");
+  try {
+    const h = await (await fetch("/health", {cache: "no-store"})).json();
+    el.textContent = (h.name || "LIMO") + ": " + (h.estop ? "E-STOP ON" : "e-stop off");
+    el.style.color = h.estop ? "#f55" : "#5d5";
+  } catch (e) { el.textContent = "robot not reachable"; el.style.color = "#fa0"; }
+}
+document.getElementById("stop").onclick = () => estop(true);
+document.getElementById("release").onclick = () => { if (confirm("Release the e-stop? The robot can move again.")) estop(false); };
+setInterval(poll, 1000); poll();
+</script></body></html>
+"""

@@ -23,12 +23,13 @@ Also a STOP button in any browser, e.g. a phone: http://<robot>:8000/stop
 Token: --token, else env LIMO_TOKEN, else asked. Only the standard library: runs on Windows or Linux.
 """
 import argparse
-import concurrent.futures
 import getpass
+import ipaddress
 import json
 import os
 import re
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -102,66 +103,84 @@ class Robot:
 
 # ---------------------------------------------------------------------- finding robots
 
-def local_ips():
-    ips = set()
+def networks():
+    """The laptop's IPv4 networks with their real masks (from ip / ipconfig / ifconfig), loopback left out."""
+    found = set()
     try:
-        ips.update(i[4][0] for i in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET))
-    except OSError:
+        if os.name == 'nt':
+            out = subprocess.run(['ipconfig'], capture_output=True, text=True, timeout=5).stdout
+            addr = None
+            for line in out.splitlines():     # an address line, then its mask line; labels depend on the language
+                m = re.search(r':\s*(\d+\.\d+\.\d+\.\d+)', line)
+                if not m:
+                    addr = None
+                elif m[1].startswith('255.') and addr:
+                    found.add(ipaddress.IPv4Interface(f'{addr}/{m[1]}'))
+                    addr = None
+                else:
+                    addr = m[1]
+        else:
+            out = subprocess.run(['ip', '-o', '-4', 'addr', 'show'], capture_output=True, text=True, timeout=5).stdout
+            found.update(ipaddress.IPv4Interface(a) for a in re.findall(r'inet (\d+\.\d+\.\d+\.\d+/\d+)', out))
+    except (OSError, ValueError, subprocess.SubprocessError):
         pass
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        s.connect(('10.255.255.255', 1))         # no packet is sent; picks the default interface
-        ips.add(s.getsockname()[0])
-    except OSError:
-        pass
-    finally:
-        s.close()
-    return sorted(ip for ip in ips if not ip.startswith('127.'))
+    if not found:                             # no tool: guess /24 around the addresses we have
+        ips = set()
+        try:
+            ips.update(i[4][0] for i in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET))
+        except OSError:
+            pass
+        found.update(ipaddress.IPv4Interface(f'{ip}/24') for ip in ips)
+    return sorted((n for n in found if not n.ip.is_loopback and not n.ip.is_link_local), key=str)
 
 
-def discover(timeout=1.5):
-    """UDP broadcast 'limo?'; every limo_server answers with its name, port and state."""
-    targets = {'255.255.255.255'} | {ip.rsplit('.', 1)[0] + '.255' for ip in local_ips()}
+def probe(targets, timeout=1.5):
+    """Send 'limo?' to every target (UDP 8001); every limo_server answers with its name, port and state."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    if hasattr(socket, 'SIO_UDP_CONNRESET'):  # Windows: an unreachable host must not break recvfrom
+        sock.ioctl(socket.SIO_UDP_CONNRESET, False)
     found = {}
-    try:
-        for target in targets:
-            try:
-                sock.sendto(PROBE, (target, DISCOVERY_PORT))
-            except OSError:
-                pass
-        end = time.monotonic() + timeout
+
+    def collect(wait):
+        end = time.monotonic() + wait
         while (left := end - time.monotonic()) > 0:
             sock.settimeout(left)
             try:
                 data, (host, _) = sock.recvfrom(4096)
                 info = json.loads(data)
             except socket.timeout:
-                break
+                return
             except (OSError, ValueError):
                 continue
             if isinstance(info, dict) and info.get('limo') == 1:
                 found[f'http://{host}:{info.get("port", 8000)}'] = info
+
+    try:
+        for i, target in enumerate(targets):
+            try:
+                sock.sendto(PROBE, (str(target), DISCOVERY_PORT))
+            except OSError:
+                time.sleep(0.01)            # send buffer full: let it drain
+            if i % 256 == 255:
+                collect(0.005)              # paced, and answers are read while sending
+        collect(timeout)
     finally:
         sock.close()
     return found
 
 
-def scan(port=8000):
-    """Fallback when broadcasts are blocked: ask /health on every address of the local /24 networks."""
-    hosts = [f'{ip.rsplit(".", 1)[0]}.{n}' for ip in local_ips() for n in range(1, 255)]
-    found = {}
+def discover():
+    """Broadcast on every network the laptop is on. Some Wi-Fi (e.g. a university's) drops broadcasts:
+    then scan() finds the robot."""
+    return probe({'255.255.255.255'} | {str(n.network.broadcast_address) for n in networks()})
 
-    def ask(host):
-        url = f'http://{host}:{port}'
-        info = Robot(url).health(timeout=0.5)
-        if info and info.get('ok'):
-            found[url] = info
 
-    with concurrent.futures.ThreadPoolExecutor(64) as pool:
-        list(pool.map(ask, hosts))
-    return found
+def scan():
+    """Fallback when broadcasts are dropped: one small UDP probe to every address of the laptop's
+    networks (up to /16 = 65 534 addresses, a few seconds)."""
+    hosts = [h for n in networks() if n.network.prefixlen >= 16 for h in n.network.hosts()]
+    return probe(hosts, timeout=2.0)
 
 
 def load_recent():
@@ -199,6 +218,11 @@ def find_robots():
             info = Robot(url).health()
             if info and info.get('ok'):
                 found[url] = {**info, 'recent': True}
+    if not found:
+        print('no answer to the broadcast (this network may drop them): scanning, ~20 s ...')
+        found = scan()
+        for url in found:                     # next time they are asked directly, no scan
+            remember(url)
     return found
 
 
@@ -227,7 +251,8 @@ def choose_robot(keys):
         if answer == 'f':
             found = None
         elif answer == 'n':
-            print('scanning (a few seconds) ...')
+            print('scanning ' + ', '.join(str(n.network) for n in networks() if n.network.prefixlen >= 16)
+                  + ' (one small UDP packet per address, a few seconds) ...')
             found = {**found, **scan()}
         elif answer == 'a':
             url = keys.line('address (e.g. 192.168.1.20 or http://limo.local:8000): ').strip()

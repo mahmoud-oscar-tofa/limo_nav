@@ -6,4 +6,4 @@ ws/src/limo_vln_adapter  origin/source-limo_vln_adapter d0263b0
 ws/src/target_search  origin/source-target_search cbc1b53
 ws/src/mission_control  origin/source-mission_control 45dc8d8
 server  origin/source-onboard-server 94d8f95
-testing  origin/testing-limo_navigation 2ccd730
+testing  origin/testing-limo_navigation df8be65

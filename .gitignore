@@ -223,3 +223,9 @@ AMENT_IGNORE
 .ionide
 
 # End of https://www.toptal.com/developers/gitignore/api/ros2,python,visualstudiocode
+
+# Local offline benchmark environments and run outputs
+/.venv-yolo/
+/results/
+/inventory-before.json
+/inventory-ready.json

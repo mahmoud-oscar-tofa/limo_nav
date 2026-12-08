@@ -1,0 +1,182 @@
+"""The functions clients can call on the LIMO.
+
+Add a function by writing a method with type-hinted parameters and a docstring and
+marking it ``@expose(category)``. It then shows up in ``GET /funcs`` and in the client.
+"""
+import base64
+import math
+import threading
+import time
+
+from . import __version__
+from .backends.base import Backend
+from .registry import expose
+
+STOP_REPEATS = 3
+
+
+class MotionGuard:
+    """Sends the current velocity at a fixed rate until its deadline, then stops.
+
+    The robot never keeps driving on a stale command: if the client goes quiet
+    the command expires. After stopping it publishes zero a few times and then
+    stays silent, so other velocity sources (teleop, Nav2 via twist_mux) can take over.
+    While held (e-stop) it also calls ``hold`` every period: zero straight to the base.
+    """
+
+    def __init__(self, send, rate: float = 20.0, hold=None):
+        self._send = send
+        self._hold_send = hold
+        self._holding = False
+        self._period = 1.0 / rate
+        self._lock = threading.Lock()
+        self._cmd = (0.0, 0.0)
+        self._deadline = 0.0
+        self._stops_left = 0
+        self._closed = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def command(self, linear: float, angular: float, duration: float) -> None:
+        with self._lock:
+            self._cmd = (linear, angular)
+            self._deadline = time.monotonic() + duration
+            self._stops_left = STOP_REPEATS
+            self._send(linear, angular)
+
+    def stop(self) -> None:
+        with self._lock:
+            self._deadline = 0.0
+            self._stops_left = STOP_REPEATS - 1
+            self._send(0.0, 0.0)
+
+    def hold(self, on: bool) -> None:
+        with self._lock:
+            self._holding = on
+            if on:
+                self._deadline = 0.0
+                self._stops_left = STOP_REPEATS - 1
+                self._send(0.0, 0.0)
+
+    @property
+    def active(self) -> bool:
+        return time.monotonic() < self._deadline
+
+    def _run(self) -> None:
+        while not self._closed.wait(self._period):
+            with self._lock:
+                if time.monotonic() < self._deadline:
+                    self._send(*self._cmd)
+                elif self._stops_left > 0:
+                    self._send(0.0, 0.0)
+                    self._stops_left -= 1
+                if self._holding and self._hold_send:
+                    self._hold_send()
+
+    def close(self) -> None:
+        self.stop()
+        self._closed.set()
+        self._thread.join(timeout=1.0)
+
+
+class LimoFuncs:
+    def __init__(self, backend: Backend, max_linear: float = 0.5, max_angular: float = 1.0,
+                 max_duration: float = 5.0):
+        self._backend = backend
+        self._max_linear = max_linear
+        self._max_angular = max_angular
+        self._max_duration = max_duration
+        self._estop = False
+        self._motion = MotionGuard(backend.set_velocity, hold=backend.hold_zero)
+
+    def close(self) -> None:
+        self._motion.close()
+        self._backend.close()
+
+    def state(self) -> dict:
+        """Short state for the job monitor and discovery (not a client function)."""
+        return {"estop": self._estop, "driving": self._motion.active, "connected": self._backend.connected}
+
+    # system
+
+    @expose("system", readonly=True)
+    def info(self) -> dict:
+        """Server version, backend, whether a real robot is connected, speed limits and whether it is driving."""
+        return {"version": __version__, "backend": self._backend.name, "connected": self._backend.connected,
+                "driving": self._motion.active, "estop": self._estop,
+                "limits": {"linear": self._max_linear, "angular": self._max_angular, "duration": self._max_duration}}
+
+    @expose("system", readonly=True)
+    def topics(self) -> list:
+        """ROS 2 topics on the robot with their message types (the planned ones on the mock backend)."""
+        return self._backend.topics()
+
+    @expose("system", readonly=True)
+    def echo(self, topic: str, timeout: float = 2.0) -> dict:
+        """Wait up to timeout s for one message on any ROS 2 topic and return it as a dict (long arrays cut to 64)."""
+        return self._backend.echo(topic, min(max(timeout, 0.1), 10.0))
+
+    # motion
+
+    @expose("motion")
+    def drive(self, linear: float = 0.0, angular: float = 0.0, duration: float = 0.5) -> dict:
+        """Drive at linear m/s (forward +) and angular rad/s (left +) for duration s, then stop.
+
+        Speeds are clamped to the server limits. Call again before duration ends to keep driving.
+        """
+        if not duration > 0:
+            raise ValueError("duration must be > 0")
+        if self._estop:
+            raise ValueError("the e-stop is on; release it first with estop(on=false)")
+        v = _clamp(linear, self._max_linear)
+        w = _clamp(angular, self._max_angular)
+        d = min(duration, self._max_duration)
+        self._motion.command(v, w, d)
+        return {"linear": v, "angular": w, "duration": d}
+
+    @expose("motion")
+    def stop(self) -> dict:
+        """Stop the robot now."""
+        self._motion.stop()
+        return {"stopped": True}
+
+    # safety
+
+    @expose("safety")
+    def estop(self, on: bool = True) -> dict:
+        """Emergency stop. on: block every velocity source (gamepad, Nav2, missions, drive), cancel
+        the Nav2 goals and the mission, and keep sending zero to the base. on=false releases it.
+
+        Separate from the gamepad e-stop: each one is released only by itself.
+        """
+        self._estop = on
+        self._motion.hold(on)
+        self._backend.set_estop(on)
+        return {"estop": on}
+
+    # sensors
+
+    @expose("sensors", readonly=True)
+    def odom(self) -> dict:
+        """Pose (x, y in m, yaw in rad) in the odom frame and current speed (linear m/s, angular rad/s)."""
+        return self._backend.odom()
+
+    @expose("sensors", readonly=True)
+    def scan(self, step: int = 1) -> dict:
+        """Latest LiDAR scan. step keeps every step-th beam; ranges without a return are null."""
+        if step < 1:
+            raise ValueError("step must be >= 1")
+        s = self._backend.scan()
+        s["ranges"] = [r if math.isfinite(r) else None for r in s["ranges"][::step]]
+        s["angle_increment"] *= step
+        return s
+
+    @expose("sensors", readonly=True)
+    def snapshot(self) -> dict:
+        """Latest color camera image as base64 in data, with its format (jpeg or png)."""
+        fmt, data = self._backend.image()
+        return {"format": fmt, "data": base64.b64encode(data).decode()}
+
+
+def _clamp(value: float, limit: float) -> float:
+    return max(-limit, min(limit, value))

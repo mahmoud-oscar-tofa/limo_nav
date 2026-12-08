@@ -1,0 +1,13 @@
+# Search points for the simulation's small house, in the map frame (= Gazebo world when the
+# robot starts mapping at the spawn point (0, 0)). Visited in this order; each object of
+# limo_sim_tools/config/objects_small_house.yaml is in view from at least one point.
+frame: map
+points:
+  - [2.0, 2.0]     # living room: laptop
+  - [-1.0, 2.5]    # balcony table chairs
+  - [-4.5, 0.5]    # west hallway
+  - [-7.5, 0.5]    # bedroom: desk chair
+  - [-6.0, -3.5]   # gym: backpack, chair, bottle
+  - [1.5, -3.8]    # TV corner
+  - [5.0, -3.0]    # kitchen counter: cup
+  - [6.5, -0.8]    # kitchen table chairs

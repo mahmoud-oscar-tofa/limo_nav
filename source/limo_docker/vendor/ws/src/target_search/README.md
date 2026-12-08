@@ -1,0 +1,30 @@
+# target_search (T7)
+
+Find an object by visiting pre-mapped search points with Nav2 and turning a full circle at each.
+
+- Confirmed when the target class has confidence ≥ 0.5 in at least 5 of the last 10 frames on
+  `/detections` (`target_search.confirm`). Checked all the time, also while driving: Nav2 is
+  cancelled at once.
+- A point Nav2 cannot reach is skipped (the robot turns where it stands instead).
+- Result: `FOUND` (with the index of the point, so a search can continue there), `NOT_FOUND`,
+  or `CANCELLED`.
+
+```python
+from target_search.search import TargetSearch, load_points
+search = TargetSearch(navigator, load_points('search_points_test_area.yaml'))
+result, index = search.run('bottle')
+```
+
+## Search points
+
+`config/search_points_test_area.yaml`: fill in after mapping the test area: 6–10 points from which
+every place an object can stand is in view (camera ≈ 70° wide, objects detected up to ≈ 4 m).
+`config/search_points_small_house.yaml` is the set for the simulation.
+
+## Try it
+
+With Nav2 running:
+
+```bash
+ros2 run target_search search_once bottle --points <file.yaml>
+```

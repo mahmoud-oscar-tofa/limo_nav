@@ -1,0 +1,139 @@
+"""Simulated LIMO for working without the robot.
+
+A point robot in a 6 x 4 m empty room: velocity commands move it (unicycle model),
+the scan is ray-cast to the walls and the camera returns a generated PNG.
+"""
+import math
+import random
+import struct
+import threading
+import time
+import zlib
+
+from ..registry import Unavailable
+from .base import Backend
+
+ROOM = (-1.0, 5.0, -2.0, 2.0)  # x_min, x_max, y_min, y_max of the walls (m); robot starts at 0, 0
+BEAMS = 360
+RANGE_MIN, RANGE_MAX = 0.1, 12.0
+
+# Planned interface from docs/project.md, so clients can explore names and types before the robot is connected
+TOPICS = [
+    ("/camera/color/image_raw", "sensor_msgs/msg/Image"),
+    ("/camera/color/image_raw/compressed", "sensor_msgs/msg/CompressedImage"),
+    ("/camera/depth/image_raw", "sensor_msgs/msg/Image"),
+    ("/camera/color/camera_info", "sensor_msgs/msg/CameraInfo"),
+    ("/scan", "sensor_msgs/msg/LaserScan"),
+    ("/odom", "nav_msgs/msg/Odometry"),
+    ("/cmd_vel", "geometry_msgs/msg/Twist"),
+    ("/tf", "tf2_msgs/msg/TFMessage"),
+    ("/tf_static", "tf2_msgs/msg/TFMessage"),
+]
+
+
+class MockBackend(Backend):
+    name = "mock"
+
+    def __init__(self, seed: int = 0):
+        self._lock = threading.Lock()
+        self._rng = random.Random(seed)
+        self._x = self._y = self._yaw = 0.0
+        self._v = self._w = 0.0
+        self.estop = False
+        self._t = time.monotonic()
+
+    @property
+    def connected(self) -> bool:
+        return False
+
+    def _advance(self) -> None:
+        now = time.monotonic()
+        dt, self._t = now - self._t, now
+        v, w, yaw = self._v, self._w, self._yaw
+        if abs(w) < 1e-9:
+            self._x += v * math.cos(yaw) * dt
+            self._y += v * math.sin(yaw) * dt
+        else:
+            self._x += v / w * (math.sin(yaw + w * dt) - math.sin(yaw))
+            self._y -= v / w * (math.cos(yaw + w * dt) - math.cos(yaw))
+        self._yaw = math.atan2(math.sin(yaw + w * dt), math.cos(yaw + w * dt))
+
+    def set_velocity(self, linear: float, angular: float) -> None:
+        with self._lock:
+            self._advance()
+            self._v, self._w = linear, angular
+
+    def set_estop(self, on: bool) -> None:
+        self.estop = on
+
+    def odom(self) -> dict:
+        with self._lock:
+            self._advance()
+            return {"x": self._x, "y": self._y, "yaw": self._yaw, "linear": self._v, "angular": self._w,
+                    "stamp": time.time(), "frame_id": "odom"}
+
+    def scan(self) -> dict:
+        with self._lock:
+            self._advance()
+            x, y, yaw = self._x, self._y, self._yaw
+        inc = 2 * math.pi / BEAMS
+        ranges = []
+        for i in range(BEAMS):
+            r = _ray_to_walls(x, y, yaw - math.pi + i * inc)
+            ranges.append(r + self._rng.gauss(0, 0.01) if RANGE_MIN <= r <= RANGE_MAX else math.inf)
+        return {"angle_min": -math.pi, "angle_increment": inc, "range_min": RANGE_MIN, "range_max": RANGE_MAX,
+                "ranges": ranges, "stamp": time.time(), "frame_id": "laser"}
+
+    def image(self) -> tuple:
+        with self._lock:
+            self._advance()
+            yaw = self._yaw
+        w, h = 160, 120
+        stripe = int((yaw + math.pi) / (2 * math.pi) * w)  # a marker that moves as the robot turns
+        rows = []
+        for r in range(h):
+            row = bytearray()
+            for c in range(w):
+                if abs(c - stripe) < 6:
+                    row += b"\xe0\x40\x30"
+                elif r < h // 2:
+                    row += bytes((200, 210, 225))
+                else:
+                    row += bytes((120, 100, 80))
+            rows.append(bytes(row))
+        return "png", _png(w, h, rows)
+
+    def topics(self) -> list:
+        return [{"name": n, "types": [t]} for n, t in TOPICS]
+
+    def echo(self, topic: str, timeout: float) -> dict:
+        if topic == "/odom":
+            return self.odom()
+        if topic == "/scan":
+            return self.scan()
+        raise Unavailable(f"mock backend has no data for {topic}")
+
+
+def _ray_to_walls(x: float, y: float, angle: float) -> float:
+    x0, x1, y0, y1 = ROOM
+    if not (x0 < x < x1 and y0 < y < y1):
+        return math.inf
+    dx, dy = math.cos(angle), math.sin(angle)
+    hits = []
+    if dx > 1e-9:
+        hits.append((x1 - x) / dx)
+    elif dx < -1e-9:
+        hits.append((x0 - x) / dx)
+    if dy > 1e-9:
+        hits.append((y1 - y) / dy)
+    elif dy < -1e-9:
+        hits.append((y0 - y) / dy)
+    return min(hits)
+
+
+def _png(w: int, h: int, rows: list) -> bytes:
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    raw = b"".join(b"\x00" + row for row in rows)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))

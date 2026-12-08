@@ -1,0 +1,31 @@
+# Velocity sources for the LIMO, highest priority wins. Each source must keep publishing;
+# after `timeout` s without a message it is ignored. Output: /cmd_vel_mux (to the collision monitor).
+twist_mux:
+  ros__parameters:
+    use_stamped: false
+    topics:
+      teleop:
+        topic: /nav/teleop_cmd_vel
+        timeout: 0.5
+        priority: 100
+      vla:
+        topic: /nav/vla_cmd_vel
+        timeout: 0.5
+        priority: 50
+      navigation:
+        topic: /nav/nav2_cmd_vel
+        timeout: 0.5
+        priority: 10
+    locks:
+      # true on /safety/estop blocks every source (priority 255 > all); false releases it.
+      # timeout 0: the last value stays valid, so the e-stop holds until it is released.
+      estop:
+        topic: /safety/estop
+        timeout: 0.0
+        priority: 255
+      # The same from the laptop / phone (limo_server estop()). A topic of its own: the gamepad node
+      # republishes its own state (false) every second, which would release a shared lock.
+      remote_estop:
+        topic: /safety/remote_estop
+        timeout: 0.0
+        priority: 255

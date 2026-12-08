@@ -1,0 +1,22 @@
+# Mission control parameters. Speeds, distances and timings are the fixed values of issues.md.
+mission_control:
+  ros__parameters:
+    map_frame: map
+    base_frame: base_link
+    normal_speed: 0.5          # m/s, search and return
+    guide_speed: 0.35          # m/s, guiding the user
+    localize_timeout: 5.0      # s without /mission/target_pose -> search again from the same point
+    localize_lookback: 3.0     # s of target poses before "confirmed" that still count
+    localize_attempts: 3       # searches that find but cannot localize the target before FAILED
+    alert_wait: 3.0            # s after found.wav before guiding starts
+    handover_distance: 1.5     # m in front of the object, facing it
+    keep_up_stop: 1.5          # m: user farther (or not seen) -> stop and wait
+    keep_up_resume: 1.0        # m: user this close again -> resume
+    realert_period: 10.0       # s between follow.wav while waiting
+    user_timeout: 1.0          # s without /user/distance counts as not seen
+    turn_and_check: false      # true if user tracking cannot see behind the robot (front-only LiDAR)
+    check_every: 3.0           # m of guiding between turn-and-check spins
+    arrive_distance: 0.5       # m from the camera to the object
+    camera_offset: 0.17        # m, camera ahead of base_link
+    approach_timeout: 30.0     # s
+    idle_after: 5.0            # s in ARRIVED / FAILED before accepting a new command

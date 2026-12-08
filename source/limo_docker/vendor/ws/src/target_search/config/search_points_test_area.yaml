@@ -1,0 +1,5 @@
+# Search points for the real test area, in the map frame of the T4 map (x, y in m).
+# Fill in after mapping: 6-10 points, so every place an object can stand is seen from at least one
+# point (camera ~70° wide, objects detected up to ~4 m). Visited in this order.
+frame: map
+points: []

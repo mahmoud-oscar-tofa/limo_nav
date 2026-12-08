@@ -1,0 +1,29 @@
+# Gamepad teleop. Button and axis numbers are for an Xbox-style pad as seen by `joy` on Linux;
+# check yours with `ros2 topic echo /joy` and change them here.
+joy_node:
+  ros__parameters:
+    device_id: 0
+    deadzone: 0.1
+    # Keep publishing while a button is held, so the command never times out in twist_mux (0.5 s)
+    autorepeat_rate: 20.0
+
+teleop_twist_joy_node:
+  ros__parameters:
+    # Deadman: the robot only moves while this button is held (LB)
+    require_enable_button: true
+    enable_button: 4
+    enable_turbo_button: -1
+    axis_linear:
+      x: 1          # left stick up/down
+    scale_linear:
+      x: 0.5        # m/s at full stick
+    axis_angular:
+      yaw: 3        # right stick left/right
+    scale_angular:
+      yaw: 1.0      # rad/s at full stick
+    publish_stamped_twist: false
+
+estop_button:
+  ros__parameters:
+    estop_button: 1   # B: e-stop on (blocks every velocity source in twist_mux)
+    reset_button: 7   # Start: e-stop off

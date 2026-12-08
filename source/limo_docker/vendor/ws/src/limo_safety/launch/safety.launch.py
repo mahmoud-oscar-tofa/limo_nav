@@ -1,7 +1,7 @@
 """Safety layer: twist_mux -> /cmd_vel_mux -> collision monitor -> /cmd_vel, plus the
 intervention logger and the command watchdog.
 
-Velocity sources publish on /nav/teleop_cmd_vel, /nav/vla_cmd_vel or /nav/nav2_cmd_vel,
+Velocity sources publish on /nav/teleop_cmd_vel, /nav/recovery_cmd_vel, /nav/vla_cmd_vel or /nav/nav2_cmd_vel,
 never on /cmd_vel directly. true on /safety/estop blocks all of them.
 """
 import os

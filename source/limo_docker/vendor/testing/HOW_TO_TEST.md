@@ -6,7 +6,7 @@ work on the robot: leave out `use_sim_time` and the sim-only parts.
 
 Contents: [Setup](#setup-once) · [One command](#one-command) · [Every terminal](#every-terminal) · [Unit tests](#unit-tests) ·
 [Teleop](#1-teleop-t3) · [Safety](#2-safety-layer-t6) · [Mapping](#3-mapping-t4) ·
-[Nav2](#4-nav2-and-return-t5-t9) · [Search](#5-target-search-t7) · [Adapter](#6-lightnav-0-adapter-t8) ·
+[Nav2](#4-nav2-and-return-t5-t9) · [Obstacles](#moving-objects-and-low-walls) · [Search](#5-target-search-t7) · [Adapter](#6-lightnav-0-adapter-t8) ·
 [Mission](#7-whole-mission-t9-t10) · [Keep-up](#8-keep-up-t13) · [Recording](#9-demo-recording-t11) ·
 [Physics variations](#physics-variations) · [Problems](#problems)
 
@@ -70,6 +70,18 @@ bash scripts/run_sim.sh mission --target bottle       # the whole stack with RVi
 - Ctrl+C (or closing the terminal) stops everything it started; leftovers of an earlier run whose
   terminal was closed are cleaned up at the next start.
 
+The same tests in the window you use for the real robot (live view, charts, STOP), with the sim
+behind the robot's connector:
+
+```bash
+bash scripts/run_sim.sh connect                       # WSL: limo_server + sim_jobs.yaml on localhost:8010
+python3 scripts/run_tests.py --sim                    # Windows or WSL: press Run all
+```
+
+The sim connector also has `scene` (puts the robot on the start mark, a box down, ...) and `explore`
+(drives while mapping), so Run all needs nobody at the "robot". Maps, goals and results are in
+`~/limo_sim_data`. `limo_server` must be installed once (README, "One client").
+
 What you see while it runs:
 
 - **RViz** opens for every test (`rviz/tests.rviz`, top-down on the whole house): the SLAM map, the
@@ -120,12 +132,12 @@ Most tests need these terminals:
 
 | Terminal | Runs |
 | --- | --- |
-| A | the sim: `ros2 launch limo_sim sim.launch.py gui:=false rviz:=true odom:=wheels` |
+| A | the sim: `ros2 launch limo_sim sim.launch.py gui:=false rviz:=true` |
 | B, C, … | the parts under test (one `ros2 launch` each) |
 | last | the test script |
 
-`odom:=wheels` makes `/odom` drift like real wheel odometry and publishes the true pose on
-`/sim/ground_truth`, so the scripts can report the real error as well as the one the robot believes.
+The sim makes `/odom` the way the real LIMO does (heading from the gyro, distance from the wheels,
+so it drifts) and publishes the true pose on `/sim/ground_truth`, so the scripts can report the real error as well as the one the robot believes.
 Leave `gui:=false` unless you want to watch: the Gazebo window is heavy. If the sim runs slower than
 real time, everything still works, because all nodes use sim time.
 
@@ -173,7 +185,7 @@ With a real gamepad, leave out `joy:=false`.
 A: start the robot facing a wall 2.7 m away, free space behind it:
 
 ```bash
-ros2 launch limo_sim sim.launch.py gui:=false rviz:=true odom:=wheels x:=-6.5 y:=-3.0 yaw:=3.14159
+ros2 launch limo_sim sim.launch.py gui:=false rviz:=true x:=-6.5 y:=-3.0 yaw:=3.14159
 ```
 
 B: `ros2 launch limo_safety safety.launch.py use_sim_time:=true`
@@ -197,7 +209,7 @@ Extra checks:
 
 ## 3. Mapping (T4)
 
-A: sim at the default spawn (`ros2 launch limo_sim sim.launch.py gui:=false rviz:=true odom:=wheels`)
+A: sim at the default spawn (`ros2 launch limo_sim sim.launch.py gui:=false rviz:=true`)
 B: `ros2 launch limo_safety safety.launch.py use_sim_time:=true`
 C: `ros2 launch limo_mapping mapping.launch.py use_sim_time:=true`
 
@@ -230,7 +242,7 @@ Expect `small_house.pgm`, `.yaml`, `.posegraph` and `.data` in `~/limo_maps/smal
 
 ## 4. Nav2 and return (T5, T9)
 
-A: sim at the default spawn, `odom:=wheels`
+A: sim at the default spawn
 B: `ros2 launch limo_safety safety.launch.py use_sim_time:=true`
 C: `ros2 launch limo_mapping localization.launch.py map:=$HOME/limo_maps/small_house/small_house use_sim_time:=true`
 D: `ros2 launch limo_nav2 nav2.launch.py use_sim_time:=true`
@@ -247,8 +259,32 @@ Expect:
 - Goals: `pos_err_m` ≤ 0.15 m and `yaw_err_deg` ≤ 14° (0.25 rad); returns: ≤ 0.3 m.
 - `true_pos_err_m` (from `/sim/ground_truth`) close to `pos_err_m`. If it is much bigger, the map
   pose is wrong, not the controller.
-- The robot never drives backwards.
+- The robot never drives backwards (except `bump_guard`, below).
 - `results/nav_goals.csv`, `results/nav_return.csv`.
+
+### Moving objects and low walls
+
+Same terminals as above, robot at the start (0, 0, facing +x). `scene` sets up what a person would:
+
+```bash
+ros2 run limo_sim_tools scene box     # a 0.4 m box 1.5 m ahead
+python3 scripts/obstacles.py box  --ros-args -p use_sim_time:=true
+ros2 run limo_sim_tools scene gone    # take it away
+python3 scripts/obstacles.py gone --ros-args -p use_sim_time:=true
+ros2 run limo_sim_tools scene low     # a 6 cm board 1.5 m ahead: lower than the LiDAR
+python3 scripts/obstacles.py low  --ros-args -p use_sim_time:=true
+```
+
+Expect:
+- box: first `removed N virtual wall points` (a clean start), then `seen` (the global costmap has
+  it), the robot drives around it to (3, 0).
+- gone: on the way back the box's cells clear (`cost ... -> 0`), the robot takes the direct way.
+- box and gone fail on any bump: nothing low is in the way there, so a bump is a false alarm.
+- low: `bump_guard` logs `pushing without moving`, `the wheels slipped 0.xx m: told localization the
+  robot is at (...)`, `bump 1 at (...): marked it, backing up 0.15 m`. The wall is on the board
+  (x 1.45-1.55), not further: the wheels keep turning against the board, so their distance runs
+  ahead. The robot backs up a little, turns and goes around the board (a wide board can take 2-3
+  bumps), then reaches the goal and comes back. In RViz the marked wall shows in the costmaps.
 
 ## 5. Target search (T7)
 
@@ -269,7 +305,7 @@ objects file between runs (restart E after editing).
 ## 6. LightNav-0 adapter (T8)
 
 A: robot 2.3 m in front of the kitchen chairs:
-`ros2 launch limo_sim sim.launch.py gui:=false rviz:=true odom:=wheels x:=4.0 y:=0.2 yaw:=0.0`
+`ros2 launch limo_sim sim.launch.py gui:=false rviz:=true x:=4.0 y:=0.2 yaw:=0.0`
 B: `ros2 launch limo_safety safety.launch.py use_sim_time:=true`
 C: `ros2 launch limo_vln_adapter adapter.launch.py use_sim_time:=true`
 D: `fake_vln` alone, so you can kill it:
@@ -293,7 +329,7 @@ Expect the robot to drive to the chair at ≤ 0.3 m/s and stop about 0.45 m in f
 
 ## 7. Whole mission (T9, T10)
 
-A: sim at the default spawn, `odom:=wheels`
+A: sim at the default spawn
 B: `ros2 launch limo_sim_tools stand_ins.launch.py`
 C: everything else: safety, teleop, SLAM, Nav2, adapter and mission control:
 
@@ -363,9 +399,13 @@ robot. Add these to the sim command in terminal A and repeat tests 2, 4, 5 and 7
 | `lateral_friction:=0.0` | slides outwards in curves |
 | `body_mass:=6.0` | heavier, longer stopping |
 | `lidar_noise:=0.03` | 3 cm LiDAR noise instead of 1 cm |
+| `lidar_dropout:=0.3` | 30 % of the LiDAR returns read 0.0 instead of 12 % (dark or shiny rooms) |
+| `gyro_bias:=0.002` | the heading drifts about 7° a minute while driving |
+| `odom:=wheels` | `/odom` heading from the wheels too, not the gyro: much worse after turns |
 
-In every variation `/odom` still reports the commanded motion, so it is wrong by the amounts above,
-like a badly calibrated real robot. To see the effect alone (sim only, nothing else driving):
+In every variation `/odom` still reports the distance the wheels turned, so distance errors stay in
+it, like on a badly calibrated real robot; its heading comes from the gyro and stays right (except
+with `odom:=wheels` or `gyro_bias`). To see the effect alone (sim only, nothing else driving):
 `python3 scripts/sim_variations.py --label <name> --ros-args -p use_sim_time:=true`.
 
 Do not use `lateral_friction` above 0.5: the robot can no longer turn at all.

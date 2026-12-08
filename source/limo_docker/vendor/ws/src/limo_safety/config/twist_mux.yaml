@@ -8,6 +8,12 @@ twist_mux:
         topic: /nav/teleop_cmd_vel
         timeout: 0.5
         priority: 100
+      # bump_guard (limo_nav2): a short back-up after running into something lower than the LiDAR.
+      # Above Nav2 and VLA (they keep pushing forward meanwhile), below the gamepad.
+      recovery:
+        topic: /nav/recovery_cmd_vel
+        timeout: 0.5
+        priority: 90
       vla:
         topic: /nav/vla_cmd_vel
         timeout: 0.5

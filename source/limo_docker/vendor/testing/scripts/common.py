@@ -1,5 +1,6 @@
 """Shared bits of the navigation tests: pose sources and CSV output."""
 import csv
+import json
 import math
 import os
 import time
@@ -77,9 +78,17 @@ def init(argv):
     return rclpy.utilities.remove_ros_args(argv)[1:]
 
 
-def spin_for(node, seconds):
+def wait_clock(node, timeout=30.0):
+    """Until the node clock runs (sim time: the first /clock has arrived). False after timeout wall s."""
+    return wait_for(node, lambda: now(node) > 0.0, timeout)
+
+
+def spin_for(node, seconds, wall_limit=60.0):
+    """Spin for seconds of node time; never longer than wall_limit wall s (if /clock stops coming)."""
+    wait_clock(node)
     end = now(node) + seconds
-    while now(node) < end:
+    wall_end = time.monotonic() + wall_limit
+    while now(node) < end and time.monotonic() < wall_end:
         rclpy.spin_once(node, timeout_sec=0.02)
 
 
@@ -102,6 +111,12 @@ def write_csv(name, header, rows):
         w.writerows(rows)
     print(f'wrote {path}')
     return path
+
+
+def result(test, **fields):
+    """One measurement as a 'RESULT {json}' line: run_tests.py on the laptop reads these from the
+    robot's log to draw its charts (the CSV files stay on the robot)."""
+    print('RESULT ' + json.dumps({'test': test, **fields}), flush=True)
 
 
 def summary(label, values):

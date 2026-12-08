@@ -23,3 +23,9 @@ twist_mux:
         topic: /safety/estop
         timeout: 0.0
         priority: 255
+      # The same from the laptop / phone (limo_server estop()). A topic of its own: the gamepad node
+      # republishes its own state (false) every second, which would release a shared lock.
+      remote_estop:
+        topic: /safety/remote_estop
+        timeout: 0.0
+        priority: 255

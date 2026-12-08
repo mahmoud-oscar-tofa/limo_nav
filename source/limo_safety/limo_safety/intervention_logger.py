@@ -2,7 +2,7 @@
 
 An intervention is:
 - slowdown / stop: the collision monitor sent less than it got (/cmd_vel vs /cmd_vel_mux)
-- estop: true on /safety/estop
+- estop: true on /safety/estop (gamepad) or /safety/remote_estop (limo_server: laptop or phone)
 - teleop_takeover: the teleop source became active while a mission was running
 
 Each message: {"stamp", "source", "reason", "v_in": [linear, angular], "v_out": [linear, angular]}.
@@ -65,7 +65,7 @@ class InterventionLogger(Node):
         self.v_in = (0.0, 0.0)
         self.history = deque()  # (time, (linear, angular)) of the last 0.2 s of /cmd_vel_mux
         self.reason = None
-        self.estop = False
+        self.estop = {}                 # topic -> last value
         self.mission_state = ''
         self.takeover = False
 
@@ -73,7 +73,8 @@ class InterventionLogger(Node):
             self.create_subscription(Twist, topic, lambda _m, n=name: self._on_source(n), 10)
         self.create_subscription(Twist, '/cmd_vel_mux', self._on_in, 10)
         self.create_subscription(Twist, '/cmd_vel', self._on_out, 10)
-        self.create_subscription(Bool, '/safety/estop', self._on_estop, 10)
+        for topic in ('/safety/estop', '/safety/remote_estop'):
+            self.create_subscription(Bool, topic, lambda m, t=topic: self._on_estop(t, m), 10)
         self.create_subscription(String, '/mission/state', self._on_state, 10)
         self.pub = self.create_publisher(String, '/safety/intervention', 10)
 
@@ -111,10 +112,10 @@ class InterventionLogger(Node):
             self._report(reason, v_out)
         self.reason = reason
 
-    def _on_estop(self, msg):
-        if msg.data and not self.estop:
+    def _on_estop(self, topic, msg):
+        if msg.data and not any(self.estop.values()):
             self._report('estop', (0.0, 0.0))
-        self.estop = msg.data
+        self.estop[topic] = msg.data
 
     def _on_state(self, msg):
         self.mission_state = msg.data

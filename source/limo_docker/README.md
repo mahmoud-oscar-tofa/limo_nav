@@ -27,15 +27,24 @@ Once (gets only this folder, shallow; works with the robot's older git, 2.19+):
 
 ```bash
 git clone --depth 1 --filter=blob:none --no-checkout -b source-limo_docker https://github.com/mahmoud-oscar-tofa/limo_nav.git ~/limo && cd ~/limo && git config core.sparseCheckout true && echo "source/limo_docker/" > .git/info/sparse-checkout && git checkout source-limo_docker
-cd ~/limo/source/limo_docker && cp env.example .env && nano .env      # set LIMO_TOKEN
-docker compose up -d --build        # the first build takes a while (ROS packages)
+cd ~/limo/source/limo_docker && bash setup.sh
 ```
+
+`setup.sh` (safe to run again) installs the compose plugin if missing, makes `.env` with a token,
+copies the ROS settings (domain, Fast DDS discovery server) from the container that runs the base
+driver (e.g. the lab container), builds and starts this container, starts the base driver in its
+container if nothing publishes `/odom` (it asks which launch file and remembers it), and checks that
+`/odom` and `/scan` reach the server. When the robot's ROS settings use a discovery server on
+127.0.0.1 and none runs yet, this container starts one.
 
 Update and restart:
 
 ```bash
-cd ~/limo/source/limo_docker && git pull && docker compose up -d --build
+cd ~/limo/source/limo_docker && git pull && bash setup.sh
 ```
+
+After a reboot, run `bash setup.sh` again if the base driver does not start by itself: it starts
+the driver the way you chose the first time.
 
 The container starts again after a reboot (`restart: unless-stopped`) with `safety` and `teleop`
 running. `docker compose logs -f` shows the server; `docker compose down` stops it (every job is halted

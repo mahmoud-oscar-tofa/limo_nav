@@ -1,0 +1,21 @@
+# On the robot, in this folder (with .env next to it):
+#   docker compose up -d --build     build if needed and start; starts again after every reboot
+#   git pull && docker compose up -d --build     update
+#   docker compose logs -f           what it is doing
+#   docker compose down              stop (halts every job first)
+services:
+  limo:
+    build: .
+    image: limo_robot:latest
+    container_name: limo
+    restart: unless-stopped
+    env_file: .env                    # LIMO_TOKEN=<secret>; optional LIMO_NAME, ROS_DOMAIN_ID, LIMO_PORT
+    network_mode: host                # same network as the robot: DDS with the base driver, port 8000, discovery 8001/udp
+    ipc: host                         # DDS shared memory with the driver's processes
+    volumes:
+      - ./data:/data                  # maps, goals, results, your own jobs.yaml: kept across updates
+      - /dev/input:/dev/input         # gamepad (limo_teleop), if one is plugged in
+    device_cgroup_rules:
+      - "c 13:* rmw"                  # input devices, also ones plugged in after the start
+    stop_signal: SIGINT
+    stop_grace_period: 25s            # jobs get SIGINT, then SIGTERM after 10 s, SIGKILL after 5 more

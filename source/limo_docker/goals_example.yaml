@@ -1,0 +1,8 @@
+# Nav2 test goals for the real test area: x, y in m and yaw in rad, in the map frame. The map frame
+# starts where the robot stood when mapping began (x forward, y left, yaw 0 = the way it faced).
+# Replace these with your goals: drive there with the gamepad and read the pose from the live log
+# (run_irl.py), or measure from the start mark. Mark each goal on the floor with tape.
+goals:
+  - [1.5, 0.0, 0.0]
+  - [1.5, 1.0, 1.57]
+  - [0.0, 0.0, 3.14]

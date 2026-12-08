@@ -1,0 +1,3 @@
+# on the robot: the volume (maps, results) and the token
+data/
+.env

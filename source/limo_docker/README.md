@@ -30,12 +30,17 @@ git clone --depth 1 --filter=blob:none --no-checkout -b source-limo_docker https
 cd ~/limo/source/limo_docker && bash setup.sh
 ```
 
+Start the lab container first (`cd ~/Labo_ROS_<names> && ./start.sh`, then `exit` its shell: it
+keeps running). It runs the base driver and the Fast DDS discovery server that every ROS node on the
+robot registers with (the school Wi-Fi blocks multicast).
+
 `setup.sh` (safe to run again) installs the compose plugin if missing, makes `.env` with a token,
-copies the ROS settings (domain, Fast DDS discovery server) from the container that runs the base
-driver (e.g. the lab container), builds and starts this container, starts the base driver in its
-container if nothing publishes `/odom` (it asks which launch file and remembers it), and checks that
-`/odom` and `/scan` reach the server. When the robot's ROS settings use a discovery server on
-127.0.0.1 and none runs yet, this container starts one.
+copies the ROS settings (domain, discovery server) from the lab container, builds and starts this
+container, starts the robot drivers in the lab container if nothing publishes `/odom`
+(`ros2 launch limo_lab robot.launch.py`), and checks that `/odom` and `/scan` reach the server.
+
+This container talks DDS over UDP only (`FASTDDS_BUILTIN_TRANSPORTS=UDPv4` in compose.yaml): it
+runs as root and the lab container as the student, and shared memory between the two does not work.
 
 Update and restart:
 
@@ -43,8 +48,8 @@ Update and restart:
 cd ~/limo/source/limo_docker && git pull && bash setup.sh
 ```
 
-After a reboot, run `bash setup.sh` again if the base driver does not start by itself: it starts
-the driver the way you chose the first time.
+After a reboot or `./stop.sh` of the lab container: `./start.sh` there, then `bash setup.sh` here
+(it starts the drivers again).
 
 The container starts again after a reboot (`restart: unless-stopped`) with `safety` and `teleop`
 running. `docker compose logs -f` shows the server; `docker compose down` stops it (every job is halted

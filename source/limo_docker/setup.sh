@@ -4,7 +4,9 @@
 # 1. docker compose plugin       4. build and start the limo container
 # 2. .env with a token           5. the base driver: running? if not, start it (asks which launch file)
 # 3. ROS settings copied from    6. check that /odom and /scan reach the server
-#    the driver's container
+#    the lab container
+# The lab container (Labo_ROS_.../start.sh, image limo-lab) runs the base driver and the Fast DDS
+# discovery server every ROS node on the robot registers with; it has to be running first.
 # Choices are kept in .env (LIMO_DRIVER_CONTAINER, LIMO_DRIVER_LAUNCH); delete a line to be asked again.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -37,15 +39,19 @@ else
 fi
 
 # ------------------------------------------------------------------ 3
-say "3/6 the base driver's container"
+say "3/6 the lab container (base driver + discovery server)"
 DRIVER=$(get_env LIMO_DRIVER_CONTAINER)
 if [ -n "$DRIVER" ] && ! docker ps --format '{{.Names}}' | grep -qx "$DRIVER"; then
   echo "$DRIVER (from .env) is not running"; DRIVER=''
 fi
 if [ -z "$DRIVER" ]; then
-  mapfile -t cands < <(docker ps --format '{{.Names}}' | grep -vx limo || true)
+  mapfile -t cands < <(docker ps --filter label=limo-lab=1 --format '{{.Names}}')     # lab containers
+  [ ${#cands[@]} -gt 0 ] || mapfile -t cands < <(docker ps --format '{{.Names}}' | grep -vx limo || true)
   if [ ${#cands[@]} -eq 0 ]; then
-    echo "no other container runs: start the one with the LIMO driver (e.g. the lab container) and run this again"
+    echo "the lab container is not running. Start it in your group folder; leaving its shell with"
+    echo "exit keeps it running:"
+    echo "  cd ~/Labo_ROS_<names> && ./start.sh"
+    echo "then run this again."
     exit 1
   elif [ ${#cands[@]} -eq 1 ]; then
     DRIVER=${cands[0]}
@@ -62,7 +68,9 @@ echo "driver container: $DRIVER  ($(docker inspect "$DRIVER" --format 'network {
 # run a command in the driver's container with its normal shell setup (ROS sourced by its .bashrc)
 in_driver() { timeout "${2:-20}" docker exec "$DRIVER" bash -ic "$1" 2> /dev/null || true; }
 
-driver_env=$(in_driver env)
+# its settings: from docker run -e (inspect), then whatever its shell adds
+driver_env="$(docker inspect "$DRIVER" --format '{{range .Config.Env}}{{println .}}{{end}}')
+$(in_driver env)"
 for key in ROS_DOMAIN_ID ROS_DISCOVERY_SERVER ROS_SUPER_CLIENT ROS_AUTOMATIC_DISCOVERY_RANGE ROS_LOCALHOST_ONLY \
            RMW_IMPLEMENTATION; do
   value=$(sed -n "s/^$key=//p" <<< "$driver_env" | tail -1)
@@ -89,6 +97,9 @@ if has_odom; then
   echo "the driver publishes /odom"
 else
   LAUNCH=$(get_env LIMO_DRIVER_LAUNCH)
+  if [ -z "$LAUNCH" ] && in_driver "ros2 pkg prefix limo_lab" 30 | grep -q /; then
+    LAUNCH="limo_lab robot.launch.py"        # the lab's robot drivers (README of the lab folder)
+  fi
   if [ -z "$LAUNCH" ]; then
     echo "nobody publishes /odom (the driver is not running): looking for its launch files in $DRIVER ..."
     # LIMO / AgileX packages, without this project's own ones
@@ -140,5 +151,6 @@ else
   echo
   echo "the driver runs but its data does not reach the limo container. Compare:"
   echo "  docker exec $DRIVER bash -ic 'env | grep ROS'     and     grep ROS .env"
+  echo "and look at: docker compose logs | tail -30"
   exit 1
 fi

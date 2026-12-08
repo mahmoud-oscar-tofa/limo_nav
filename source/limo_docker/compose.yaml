@@ -9,9 +9,13 @@ services:
     image: limo_robot:latest
     container_name: limo
     restart: unless-stopped
-    env_file: .env                    # LIMO_TOKEN=<secret>; optional LIMO_NAME, ROS_DOMAIN_ID, LIMO_PORT
+    env_file: .env                    # LIMO_TOKEN, ROS settings (setup.sh fills it)
+    environment:
+      # Fast DDS over UDP only, no shared memory: this container runs as root, the lab container as
+      # the student user, and a user process cannot write into root's shared memory segments, so
+      # discovery would work but messages (e.g. /odom from the driver) would never arrive.
+      FASTDDS_BUILTIN_TRANSPORTS: UDPv4
     network_mode: host                # same network as the robot: DDS with the base driver, port 8000, discovery 8001/udp
-    ipc: host                         # DDS shared memory with the driver's processes
     volumes:
       - ./data:/data                  # maps, goals, results, your own jobs.yaml: kept across updates
       - /dev/input:/dev/input         # gamepad (limo_teleop), if one is plugged in

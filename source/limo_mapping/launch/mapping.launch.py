@@ -32,7 +32,7 @@ def generate_launch_description():
     slam = os.path.join(get_package_share_directory('slam_toolbox'), 'launch', 'online_async_launch.py')
     return LaunchDescription([
         DeclareLaunchArgument('use_sim_time', default_value='false'),
-        DeclareLaunchArgument('imu_topic', default_value='/imu/data'),
+        DeclareLaunchArgument('imu_topic', default_value='/imu'),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(slam),
             launch_arguments={'slam_params_file': params, 'use_lifecycle_manager': 'true',

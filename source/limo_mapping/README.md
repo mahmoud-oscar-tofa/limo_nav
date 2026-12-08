@@ -34,22 +34,26 @@ sideways in every turn: in the sim the robot really turns about 72° when the wh
 wheel odometry is good at distance but not at heading, and slam_toolbox only corrects a small error
 per scan, so after one turn on the spot its pose was 75° off and every goal after that was wrong.
 
-`gyro_odom` keeps the wheel distance and takes the heading from the IMU gyro (`/imu/data`; set
-`imu_topic:=...` on either launch file if the robot publishes it elsewhere). While the wheels stand
-still it learns the gyro's bias. It does not replace the base's `odom -> base_link`; it adds a frame
-above it:
+`gyro_odom` keeps the wheel distance and takes the heading from the IMU gyro (`/imu`, as the real
+LIMO publishes it; set `imu_topic:=...` on either launch file if a robot publishes it elsewhere). While
+the wheels stand still it learns the gyro's bias. It does not replace the base's
+`odom -> base_footprint`; it adds a frame above it:
 
 ```text
-map -> odom_fused -> odom -> base_link
-slam   gyro_odom     wheels (limo_base / Gazebo)
+map -> odom_fused -> odom -> base_footprint -> base_link
+slam   gyro_odom     limo_base (robot) / limo_base_sim (sim)
 ```
 
 slam_toolbox and the Nav2 local costmap and behaviours use `odom_fused`. `/odom_fused` has the same
 pose as an `Odometry` message. If the gyro stops publishing, it logs `no gyro` and uses the wheel heading.
 
+The real base already takes its `/odom` heading from its own gyro (limo_base: wheel distance, gyro
+heading), and so does the sim with its default `odom:=limo`. There `gyro_odom` changes little; it
+matters when the base's heading comes from the wheels (the sim with `odom:=wheels`, or another robot).
+
 Check on the robot: turn it on the spot by hand 360° with the joystick and compare
 `ros2 run tf2_ros tf2_echo odom_fused base_link` (should say about 360°) with
-`ros2 run tf2_ros tf2_echo odom base_link` (the wheels, more).
+`ros2 run tf2_ros tf2_echo odom base_link`.
 
 ## Config
 

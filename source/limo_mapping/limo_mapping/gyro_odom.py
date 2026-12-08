@@ -1,7 +1,7 @@
 """Publish odom_fused -> odom so that odom_fused -> base_link has the wheel distance and the gyro heading.
 
-The base (limo_base on the robot, Gazebo in the sim) keeps publishing odom -> base_link from the
-wheels; nothing there has to change. This node adds a frame above it:
+The base (limo_base on the robot, Gazebo in the sim) keeps publishing odom -> base_footprint;
+nothing there has to change. This node adds a frame above it:
 
     map -> odom_fused -> odom -> base_link
     (slam)  (this node)   (wheels)
@@ -10,7 +10,7 @@ slam_toolbox and the Nav2 costmaps and behaviours use odom_fused, so a turn on t
 by the gyro instead of the wheels, which slip. Without a gyro (no message for gyro_timeout s) it falls
 back to the wheel heading, and odom_fused is then just odom.
 
-  ros2 run limo_mapping gyro_odom --ros-args -p imu_topic:=/imu/data
+  ros2 run limo_mapping gyro_odom --ros-args -p imu_topic:=/imu
 """
 import math
 
@@ -41,7 +41,7 @@ class GyroOdomNode(Node):
     def __init__(self):
         super().__init__('gyro_odom')
         self.declare_parameter('odom_topic', '/odom')
-        self.declare_parameter('imu_topic', '/imu/data')
+        self.declare_parameter('imu_topic', '/imu')
         self.declare_parameter('odom_frame', 'odom')
         self.declare_parameter('fused_frame', 'odom_fused')
         self.declare_parameter('gyro_timeout', 0.5)

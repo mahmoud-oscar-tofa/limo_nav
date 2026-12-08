@@ -1,25 +1,72 @@
-# On the robot, in this folder (with .env next to it):
-#   docker compose up -d --build     build if needed and start; starts again after every reboot
-#   git pull && docker compose up -d --build     update
-#   docker compose logs -f           what it is doing
-#   docker compose down              stop (halts every job first)
+# The whole robot side: bash setup.sh starts it (and fills .env). By hand, in this folder:
+#   docker compose up -d --build     start / update      docker compose logs -f [driver]   what it does
+#   docker compose down              stop everything, the robot is free for others again
+#
+# discovery + driver use the lab's image (limo-lab:jazzy, on the robot) the same way the lab's
+# start.sh does: the school Wi-Fi blocks multicast, so every ROS node registers with a Fast DDS
+# discovery server on this robot (127.0.0.1:11811).
+# restart: on-failure: back after a crash, but not after a reboot (the robot is shared: run setup.sh).
+
+x-ros: &ros
+  ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-0}          # from /etc/limo/robot.env (setup.sh)
+  ROS_DISCOVERY_SERVER: 127.0.0.1:11811
+  ROS_SUPER_CLIENT: "TRUE"
+
 services:
+  discovery:
+    image: ${LIMO_LAB_IMAGE:-limo-lab:jazzy}
+    container_name: limo_discovery
+    network_mode: host
+    runtime: runc
+    init: true
+    restart: on-failure
+    user: "${LIMO_UID:-1000}:${LIMO_GID:-1000}"
+    environment: *ros
+    command: fastdds discovery -i 0 -p 11811
+
+  driver:
+    image: ${LIMO_LAB_IMAGE:-limo-lab:jazzy}
+    container_name: limo_driver
+    depends_on: [discovery]
+    network_mode: host
+    ipc: host
+    runtime: runc
+    init: true
+    restart: on-failure
+    privileged: true                           # serial port of the base, LiDAR, camera
+    volumes:
+      - /dev:/dev
+    user: "${LIMO_UID:-1000}:${LIMO_GID:-1000}"
+    group_add: [dialout, video]
+    labels:                                    # the lab's start.sh then tells other groups the robot is in use
+      limo-lab: "1"
+      limo-group: limo_nav
+    environment:
+      <<: *ros
+      ROBOT_NAME: ${ROBOT_NAME:-limo}
+    # bash -i: ROS and limo_lab are sourced by the image's bash setup; exec: launch gets the stop signal
+    command: ["bash", "-ic", "exec ros2 launch limo_lab robot.launch.py"]
+    stop_signal: SIGINT
+    stop_grace_period: 15s
+
   limo:
     build: .
     image: limo_robot:latest
     container_name: limo
-    restart: unless-stopped
-    env_file: .env                    # LIMO_TOKEN, ROS settings (setup.sh fills it)
+    depends_on: [discovery]
+    network_mode: host                         # port 8000, robot discovery 8001/udp, DDS
+    restart: on-failure
+    env_file: .env                             # LIMO_TOKEN, LIMO_NAME, LIMO_PORT
     environment:
-      # Fast DDS over UDP only, no shared memory: this container runs as root, the lab container as
-      # the student user, and a user process cannot write into root's shared memory segments, so
-      # discovery would work but messages (e.g. /odom from the driver) would never arrive.
+      <<: *ros
+      # DDS over UDP only, no shared memory: this container runs as root, the driver as the student
+      # user, and a user process cannot write into root's shared memory, so discovery would work
+      # but messages (e.g. /odom from the driver) would never arrive.
       FASTDDS_BUILTIN_TRANSPORTS: UDPv4
-    network_mode: host                # same network as the robot: DDS with the base driver, port 8000, discovery 8001/udp
     volumes:
-      - ./data:/data                  # maps, goals, results, your own jobs.yaml: kept across updates
-      - /dev/input:/dev/input         # gamepad (limo_teleop), if one is plugged in
+      - ./data:/data                           # maps, goals, results, your own jobs.yaml: kept across updates
+      - /dev/input:/dev/input                  # gamepad (limo_teleop), if one is plugged in
     device_cgroup_rules:
-      - "c 13:* rmw"                  # input devices, also ones plugged in after the start
+      - "c 13:* rmw"                           # input devices, also ones plugged in after the start
     stop_signal: SIGINT
-    stop_grace_period: 25s            # jobs get SIGINT, then SIGTERM after 10 s, SIGKILL after 5 more
+    stop_grace_period: 25s                     # jobs get SIGINT, then SIGTERM after 10 s, SIGKILL after 5 more

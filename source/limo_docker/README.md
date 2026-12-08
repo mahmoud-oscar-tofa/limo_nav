@@ -9,13 +9,14 @@ laptop: run_irl.py ──HTTP :8000──►  container "limo" (network: host)
 phone:  http://<robot>:8000/stop      limo_server ── jobs: safety, teleop, mapping, localization, tests, mission
         ◄── UDP :8001 "limo?" ──      (discovery)       │ ROS 2 (same ROS_DOMAIN_ID)
                                                         ▼
-                                      LIMO base driver on the robot (/odom, /scan, /imu, /cmd_vel)
+                                      container "limo_driver" (limo-lab image): base, LiDAR, IMU
+                                      container "limo_discovery": Fast DDS discovery server :11811
 ```
 
 ## On the robot
 
-Needs Docker with the compose plugin, and the LIMO base driver running on the robot as usual (T2;
-`ros2 topic list` on the robot shows `/odom`, `/scan`, `/cmd_vel`).
+Needs Docker and the lab's image `limo-lab:jazzy` (already on the robots, `docker images`). Nothing
+else: no lab folder, no `start.sh`. Everything starts from this folder.
 
 If `docker compose version` fails ("unknown shorthand flag: 'd'"), add the compose plugin (one file, no root):
 
@@ -30,17 +31,23 @@ git clone --depth 1 --filter=blob:none --no-checkout -b source-limo_docker https
 cd ~/limo/source/limo_docker && bash setup.sh
 ```
 
-Start the lab container first (`cd ~/Labo_ROS_<names> && ./start.sh`, then `exit` its shell: it
-keeps running). It runs the base driver and the Fast DDS discovery server that every ROS node on the
-robot registers with (the school Wi-Fi blocks multicast).
+`setup.sh` (safe to run again):
 
-`setup.sh` (safe to run again) installs the compose plugin if missing, makes `.env` with a token,
-copies the ROS settings (domain, discovery server) from the lab container, builds and starts this
-container, starts the robot drivers in the lab container if nothing publishes `/odom`
-(`ros2 launch limo_lab robot.launch.py`), and checks that `/odom` and `/scan` reach the server.
+1. installs the compose plugin if missing;
+2. makes `.env`: a token, your user id, and the robot's `ROS_DOMAIN_ID` / `ROBOT_NAME` from
+   `/etc/limo/robot.env` (the same file the lab's `start.sh` reads);
+3. checks the robot is free: another lab container (e.g. one started with a lab folder's
+   `start.sh`) holds the serial port and the discovery port, so it asks to stop it;
+4. builds and starts the three containers of `compose.yaml`:
+   - `discovery`: the Fast DDS discovery server every ROS node registers with (the school Wi-Fi
+     blocks multicast);
+   - `driver`: `ros2 launch limo_lab robot.launch.py` from the lab image, as you, with the same
+     settings as the lab's `start.sh` (other groups' `start.sh` sees the robot is in use);
+   - `limo`: the connector server and our stack;
+5. checks that `/odom` and `/scan` reach the server (if not, it prints the driver's log).
 
-This container talks DDS over UDP only (`FASTDDS_BUILTIN_TRANSPORTS=UDPv4` in compose.yaml): it
-runs as root and the lab container as the student, and shared memory between the two does not work.
+The `limo` container talks DDS over UDP only (`FASTDDS_BUILTIN_TRANSPORTS=UDPv4` in compose.yaml):
+it runs as root and the driver as you, and shared memory between the two does not work.
 
 Update and restart:
 
@@ -48,12 +55,12 @@ Update and restart:
 cd ~/limo/source/limo_docker && git pull && bash setup.sh
 ```
 
-After a reboot or `./stop.sh` of the lab container: `./start.sh` there, then `bash setup.sh` here
-(it starts the drivers again).
+When you are done: `docker compose down` (every job is halted first, then the driver and the
+discovery server stop; the robot is free for other groups). The containers restart after a crash but
+not after a reboot, since the robot is shared: after a reboot, `bash setup.sh` again.
 
-The container starts again after a reboot (`restart: unless-stopped`) with `safety` and `teleop`
-running. `docker compose logs -f` shows the server; `docker compose down` stops it (every job is halted
-first). Maps, goals and results are in `data/` next to this file and survive updates.
+`docker compose logs -f limo` shows the server, `docker compose logs -f driver` the robot drivers.
+Maps, goals and results are in `data/` next to this file and survive updates.
 
 ## From the laptop
 

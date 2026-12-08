@@ -13,14 +13,13 @@ set +u
 source /opt/ros/jazzy/setup.bash
 source /opt/limo/ws/install/setup.bash
 
-# Fast DDS discovery server (ROS_DISCOVERY_SERVER=127.0.0.1:11811): the lab container's main process.
-# Never start one here: the lab container could not take the port any more and would stop at once.
+# Fast DDS discovery server (ROS_DISCOVERY_SERVER=127.0.0.1:11811): the compose service "discovery".
 # /proc/net/udp lists the robot's sockets (network: host), also those of other containers.
 if [[ "${ROS_DISCOVERY_SERVER:-}" =~ :([0-9]+)$ ]]; then
   if grep -qi ":$(printf '%04X' "${BASH_REMATCH[1]}") " /proc/net/udp; then
     echo "discovery server on port ${BASH_REMATCH[1]}: found"
   else
-    echo "WARNING: no discovery server on port ${BASH_REMATCH[1]}: start the lab container (./start.sh)."
+    echo "WARNING: no discovery server on port ${BASH_REMATCH[1]} yet (compose service discovery)."
     echo "ROS nodes here find nothing until it runs; they connect by themselves once it does."
   fi
 fi

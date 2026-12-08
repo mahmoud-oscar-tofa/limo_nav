@@ -12,7 +12,10 @@ slam_toolbox:
 
     odom_frame: odom_fused         # gyro heading (gyro_odom.py), not the slipping wheels
     map_frame: map
-    base_frame: base_link          # centre of the robot; base_footprint (floor) is right below it
+    # base_footprint (on the floor), not base_link (0.15 m up): slam_toolbox poses are 2D, so with
+    # base_link map -> odom got z -0.15, the LiDAR ended up below the floor of the map frame and the
+    # global costmap dropped every scan point (min_obstacle_height 0): it never saw obstacles
+    base_frame: base_footprint
     scan_topic: /scan
     use_map_saver: true
     mode: localization

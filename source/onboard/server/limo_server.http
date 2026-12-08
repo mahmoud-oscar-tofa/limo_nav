@@ -2,6 +2,7 @@
 # and click "Send Request" above a request. Start the server first:
 #   python -m limo_server --backend mock      (or --backend ros2 with the sim / robot)
 # Set token to the server's --token / LIMO_TOKEN; leave it empty when the server has none.
+# Every request ends at the next ### line (a plain # line would be sent as part of the body).
 
 @host = http://127.0.0.1:8000
 @token =
@@ -13,7 +14,7 @@ GET {{host}}/health
 GET {{host}}/funcs
 Authorization: Bearer {{token}}
 
-# ---------- system ----------
+### ---------- system ----------
 
 ### info: version, backend, connected, limits, driving
 POST {{host}}/call/info
@@ -39,7 +40,7 @@ Content-Type: application/json
   "timeout": 2.0
 }
 
-# ---------- motion ----------
+### ---------- motion ----------
 
 ### drive: forward 0.2 m/s for 2 s, then stop
 POST {{host}}/call/drive
@@ -70,7 +71,64 @@ Content-Type: application/json
 
 {}
 
-# ---------- sensors ----------
+### ---------- safety ----------
+
+### estop: on (blocks every velocity source, cancels goals and the mission)
+POST {{host}}/call/estop
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "on": true
+}
+
+### estop: release
+POST {{host}}/call/estop
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "on": false
+}
+
+### ---------- jobs (server started with --jobs, e.g. the robot container) ----------
+
+### jobs: what the robot can run and their state
+POST {{host}}/call/jobs
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{}
+
+### run: start a job (params: KEY=VALUE separated by spaces)
+POST {{host}}/call/run
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "mapping",
+  "params": ""
+}
+
+### halt: stop a job ("" = every job; or kind "task" / "stack")
+POST {{host}}/call/halt
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "mapping"
+}
+
+### monitor: job log lines from since on, job states, e-stop
+POST {{host}}/call/monitor
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "since": 0
+}
+
+### ---------- sensors ----------
 
 ### odom: x, y, yaw in the odom frame and current speed
 POST {{host}}/call/odom

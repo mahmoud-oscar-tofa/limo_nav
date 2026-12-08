@@ -1,6 +1,8 @@
 # limo_nav2 (T5)
 
-Nav2 for the LIMO, tuned for a robot that must never reverse (front-only LiDAR) and turns by skidding.
+Nav2 for the LIMO, tuned for a robot that cannot see behind it (front-only LiDAR) and turns by
+skidding, plus two nodes of its own: `live_map` keeps the map up to date and `bump_guard` handles
+walls lower than the LiDAR.
 
 - Planner: NavFn (A*). Controller: Regulated Pure Pursuit at 0.5 m/s, turns in place towards the
   path first (`use_rotate_to_heading`), `allow_reversing: false`.
@@ -13,8 +15,70 @@ Nav2 for the LIMO, tuned for a robot that must never reverse (front-only LiDAR) 
 - Started by `limo_mapping activate`, which retries until every node is active (nav2's
   lifecycle_manager can hang for ever on a busy machine).
 - Output: `/nav/nav2_cmd_vel` (through the velocity smoother), the lowest-priority input of `limo_safety`.
+- Global costmap static layer: `/map_live` (below), not slam_toolbox's `/map`. Both obstacle layers
+  also clear from `/scan_clearing`. Local costmap: `virtual_layer` (`/nav/virtual_map`) first.
 - Speed: `FollowPath.desired_linear_vel` is changed at runtime by mission control
   (0.5 search/return, 0.35 guiding).
+
+## Moving objects (`live_map`)
+
+slam_toolbox's map keeps what stood there while mapping. A box carried away since stays an obstacle
+in `/map`, and Nav2's obstacle layer cannot clear a static map, so the robot would plan around it for
+ever. `live_map` traces every other scan through the map: an occupied cell that beams pass straight
+through (and end at least 0.3 m behind) gets a vote, and after 10 scans (2 s in view) it is free in
+`/map_live`. As soon as a beam ends on it again it is an obstacle again. Only thin crossings vote, at
+most 0.15 m of occupied cells along a beam, so a beam that grazes a wall lengthwise when the
+localization is a few cm off does not erase the wall.
+
+New objects need nothing extra: the obstacle layers mark them from `/scan`. To clear them again once
+they have gone, every beam must clear up to where it ends, but the real LiDAR gives 0.0 for "no
+return", which Nav2 ignores: beams into open space never cleared. `/scan_clearing` turns runs of 5 or
+more such beams into inf, which the obstacle layers (`inf_is_valid`) trace as free up to 3.5 m.
+Single 0.0 beams (12 % of all beams on the real robot: dark, shiny or glancing surfaces) stay ignored,
+and Nav2 clears before it marks, so whatever `/scan` sees stays marked.
+
+## Getting free (`bump_guard`)
+
+Two ways the robot can end up commanded to drive but not moving:
+
+- **A wall lower than the LiDAR.** The LiDAR is 0.116 m above the floor. A doorstep or a low board is
+  invisible to it, to the costmaps and to the safety layer: Nav2 drives into it and the robot stands
+  still while the wheels push (and may spin, so the wheel distance can even claim it moves). Noticed:
+  for 1.5 s Nav2 or VLA command at least 0.08 m/s forward with little turning (`/cmd_vel_mux`), the
+  safety layer lets it through, but what is ahead in the scan comes closer by less than 30 % of the
+  distance the base was told to drive (corrected for a small turn, with the gyro heading), and
+  in the last 0.6 s it did not come closer at all. While it turns more than 0.2 rad/s or 0.15 rad in
+  the window nothing is judged: comparing scans is unreliable then (a false bump in the sim). Then a virtual
+  wall across the front of the robot goes on `/nav/bump` (map frame); `live_map` makes it lethal in
+  `/map_live` and `/nav/virtual_map`, so the planner and the controller avoid it from then on, and
+  scans never clear it. The wall goes where the scan says the robot is (its pose before it started
+  pushing plus how far the scan came closer), not where the wheels say: they slip while it pushes
+  (in the sim the wheel pose ran 0.2 m past the board). That pose also goes to slam_toolbox on
+  `/initialpose` (as RViz's "2D Pose Estimate"; `relocalize: false` turns it off), so Nav2 does not
+  think the robot is already inside the wall it just marked.
+- **Held by the safety layer.** Nav2 plans past a corner, the collision monitor's stop zone (0.20 m
+  ahead, 0.21 m around when turning on the spot) catches it, and Nav2 keeps commanding into it: not
+  even a turn gets through. Noticed: motion commanded for 2 s while the collision monitor stops
+  (`/safety/collision_monitor_state`). Nothing to mark: the obstacle is in the costmaps already.
+
+Either way it backs up 0.15 m at 0.1 m/s on `/nav/recovery_cmd_vel` (twist_mux priority 90: above Nav2
+and VLA, below the gamepad; the e-stop still blocks it). Never further than it just drove forward, so
+it only reverses along its own track, which it has just left free. This is the only reversing in the
+stack. Nav2 then has room to turn and replans (once per second). A wider board can take a few bumps:
+each one marks 0.26 m. Nothing happens while the gamepad drives (the person sees what the robot
+cannot).
+
+The inflation radius is 0.45 m (T5 said 0.25): with 0.25 the planner passed corners close enough for
+the stop zone to catch them (seen in the sim with a box in the way). Doorways of 0.7-0.8 m stay
+passable.
+
+```bash
+ros2 service call /live_map/clear_virtual std_srvs/srv/Trigger    # forget every virtual wall
+python3 -m pytest test/                                            # the logic, without ROS
+```
+
+Tested in the simulation with `testing/limo_navigation/scripts/obstacles.py` (a box that is taken away,
+a 6 cm board across the way).
 
 ## Run
 

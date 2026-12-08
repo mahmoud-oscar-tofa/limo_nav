@@ -1,4 +1,5 @@
-# Nav2 for the LIMO Pro. Map and map -> odom come from slam_toolbox (limo_mapping), not AMCL.
+# Nav2 for the LIMO Pro. Map and map -> odom come from slam_toolbox (limo_mapping), not AMCL;
+# live_map keeps the map up to date (moved objects, walls lower than the LiDAR).
 # Output: /nav/nav2_cmd_vel (lowest-priority twist_mux source), never /cmd_vel directly.
 # Footprint 0.322 x 0.22 m around base_link (centre of the robot, on the floor).
 
@@ -84,11 +85,19 @@ local_costmap:
       resolution: 0.05
       footprint: "[[0.161, 0.11], [0.161, -0.11], [-0.161, -0.11], [-0.161, 0.11]]"
       footprint_padding: 0.01
-      plugins: ["obstacle_layer", "inflation_layer"]
+      # virtual_layer: walls lower than the LiDAR that bump_guard ran into (live_map, /nav/virtual_map)
+      plugins: ["virtual_layer", "obstacle_layer", "inflation_layer"]
+      virtual_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_topic: /nav/virtual_map
+        map_subscribe_transient_local: true
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
         enabled: true
-        observation_sources: scan
+        # scan marks and clears up to each return; scan_clearing (live_map) only clears, also where
+        # long runs of beams see nothing (0.0 from the real LiDAR = no return), so people and objects
+        # that have moved away are erased. Clearing goes first, then marking: what /scan sees stays.
+        observation_sources: scan scan_clearing
         scan:
           topic: /scan
           data_type: "LaserScan"
@@ -99,10 +108,23 @@ local_costmap:
           raytrace_min_range: 0.0
           obstacle_max_range: 3.0
           obstacle_min_range: 0.0
+        scan_clearing:
+          topic: /scan_clearing
+          data_type: "LaserScan"
+          max_obstacle_height: 2.0
+          clearing: true
+          marking: false
+          inf_is_valid: true
+          raytrace_max_range: 3.5
+          raytrace_min_range: 0.0
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        inflation_radius: 0.25          # T5
-        cost_scaling_factor: 4.0
+        # T5 asked for 0.25 m. With 0.25 the planner passed corners so close that the collision
+        # monitor's stop zone (0.20 m ahead, 0.21 m around when turning) caught the corner and held the
+        # robot (sim: a box in the way). 0.45 m with a slow fall-off keeps paths clear of corners where
+        # there is room; doorways (0.7-0.8 m) stay passable (cost ~100 of 252 in the middle).
+        inflation_radius: 0.45
+        cost_scaling_factor: 3.0
       always_send_full_costmap: true
 
 global_costmap:
@@ -124,13 +146,19 @@ global_costmap:
       footprint: "[[0.161, 0.11], [0.161, -0.11], [-0.161, -0.11], [-0.161, 0.11]]"
       footprint_padding: 0.01
       plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
+      # /map_live (live_map): slam_toolbox's map without the objects that have been moved away since,
+      # with the virtual walls bump_guard marked
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
+        map_topic: /map_live
         map_subscribe_transient_local: true
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
         enabled: true
-        observation_sources: scan
+        # scan marks and clears up to each return; scan_clearing (live_map) only clears, also where
+        # long runs of beams see nothing (0.0 from the real LiDAR = no return), so people and objects
+        # that have moved away are erased. Clearing goes first, then marking: what /scan sees stays.
+        observation_sources: scan scan_clearing
         scan:
           topic: /scan
           data_type: "LaserScan"
@@ -141,10 +169,19 @@ global_costmap:
           raytrace_min_range: 0.0
           obstacle_max_range: 3.0
           obstacle_min_range: 0.0
+        scan_clearing:
+          topic: /scan_clearing
+          data_type: "LaserScan"
+          max_obstacle_height: 2.0
+          clearing: true
+          marking: false
+          inf_is_valid: true
+          raytrace_max_range: 3.5
+          raytrace_min_range: 0.0
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        inflation_radius: 0.25
-        cost_scaling_factor: 4.0
+        inflation_radius: 0.45          # as the local costmap
+        cost_scaling_factor: 3.0
       always_send_full_costmap: true
 
 planner_server:
@@ -195,3 +232,34 @@ velocity_smoother:
     deadband_velocity: [0.0, 0.0, 0.0]
     velocity_timeout: 1.0
     enable_stamped_cmd_vel: false
+
+# live_map.py: /map -> /map_live (moved objects freed, virtual walls added), /scan -> /scan_clearing
+live_map:
+  ros__parameters:
+    votes: 10               # scans that see through an occupied map cell before it counts as gone
+    beyond: 0.3             # m: the beam must end this far past the cell
+    max_crossing: 0.15      # m of occupied cells along a beam; longer = grazing a wall, not counted
+    max_trace: 4.0          # m traced along each beam
+    every_nth_scan: 2       # 10 Hz LiDAR: traced at 5 Hz
+    min_run: 5              # beams without a return in a row that count as open space (clearing)
+    publish_period: 1.0     # s
+
+# bump_guard.py: pushing against something lower than the LiDAR -> virtual wall + short back-up
+bump_guard:
+  ros__parameters:
+    window: 1.5             # s of pushing without coming closer
+    held_window: 2.0        # s held by the collision monitor while Nav2 keeps commanding
+    min_speed: 0.08         # m/s commanded forward
+    max_turn: 0.2           # rad/s commanded: turning more is not judged
+    max_turned: 0.15        # rad turned in the window: more is not judged (scan comparison unreliable)
+    stall: 0.6              # s at the end of the window that must show no progress in the scan
+    stall_distance: 0.04    # m
+    sector: 0.5             # rad either side of straight ahead compared in the scan
+    ratio: 0.3              # came closer by less than this x the commanded distance: stuck
+    backup: 0.15            # m, never more than it drove forward just before
+    backup_speed: 0.1       # m/s on /nav/recovery_cmd_vel (twist_mux priority 90)
+    cooldown: 3.0           # s
+    front: 0.161            # m, base_link to the front bumper
+    half_width: 0.13        # m, half the width of the wall it marks
+    margin: 0.03            # m between the bumper and the wall it marks
+    relocalize: true        # wheels slip while it pushes: send the scan's pose to slam_toolbox (/initialpose)

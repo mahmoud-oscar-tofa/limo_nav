@@ -1,5 +1,7 @@
 <!-- Nav2's navigate_to_pose_w_replanning_and_recovery, without BackUp: the LIMO's LiDAR sees only
-     the front 180°, so it must never reverse blindly. Recoveries: clear costmaps, wait, turn in place. -->
+     the front 180°, so it must never reverse blindly. Recoveries: clear costmaps, wait, turn in place.
+     (bump_guard backs up a little after running into something lower than the LiDAR, but only along
+     the track it just drove; that is outside this tree.) -->
 <root BTCPP_format="4" main_tree_to_execute="MainTree">
   <BehaviorTree ID="MainTree">
     <RecoveryNode number_of_retries="6" name="NavigateRecovery">

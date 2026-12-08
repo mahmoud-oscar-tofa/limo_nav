@@ -35,8 +35,11 @@ controller_server:
     general_goal_checker:
       plugin: "nav2_controller::SimpleGoalChecker"
       stateful: true
-      xy_goal_tolerance: 0.15           # T5
-      yaw_goal_tolerance: 0.25          # T5
+      # Tighter than T5 (0.15 m, 0.25 rad): the robot stops as soon as it is inside the tolerance,
+      # so with 0.15 it always stopped ~0.145 m away and the true error (plus the localization
+      # error) was up to 0.21 m in the sim. The margin is for the robot's own position error.
+      xy_goal_tolerance: 0.08
+      yaw_goal_tolerance: 0.20
     FollowPath:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
       # 0.5 m/s normally; mission control sets 0.35 for guiding (T10)

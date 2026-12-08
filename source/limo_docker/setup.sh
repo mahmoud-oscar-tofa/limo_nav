@@ -83,13 +83,14 @@ echo
 
 # ------------------------------------------------------------------ 5
 say "5/6 the base driver"
-has_odom() { in_driver "ros2 topic list" 30 | grep -qx /odom; }
+# a publisher, not only a topic name: the limo container's own subscriptions list /odom too
+has_odom() { in_driver "ros2 topic info /odom" 30 | grep -qE "Publisher count: [1-9]"; }
 if has_odom; then
   echo "the driver publishes /odom"
 else
   LAUNCH=$(get_env LIMO_DRIVER_LAUNCH)
   if [ -z "$LAUNCH" ]; then
-    echo "nobody publishes /odom: looking for the driver's launch files in $DRIVER ..."
+    echo "nobody publishes /odom (the driver is not running): looking for its launch files in $DRIVER ..."
     # LIMO / AgileX packages, without this project's own ones
     mapfile -t launches < <(in_driver 'for p in $(ros2 pkg list | grep -iE "limo|agilex" | grep -vxE "limo_(safety|mapping|nav2|teleop|vln_adapter|sim|sim_tools)"); do
         d=$(ros2 pkg prefix $p)/share/$p/launch; [ -d "$d" ] && for f in $(ls "$d"); do echo "$p $f"; done; done' 60 \

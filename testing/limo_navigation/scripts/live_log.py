@@ -71,7 +71,9 @@ class LiveLog(Node):
         for name, topic in SOURCES:
             self.create_subscription(Twist, topic, lambda _m, n=name: self.source_seen.__setitem__(n, time.monotonic()), 10)
         self.create_subscription(CollisionMonitorState, '/safety/collision_monitor_state', self.on_safety, 10)
-        self.create_subscription(Bool, '/safety/estop', self.on_estop, 10)
+        self.estops = {}                        # e-stop topic -> last value (gamepad, remote)
+        for topic in ('/safety/estop', '/safety/remote_estop'):
+            self.create_subscription(Bool, topic, lambda m, t=topic: self.on_estop(t, m), 10)
         self.create_subscription(String, '/safety/intervention', lambda m: self.event(f'safety: {m.data}'), 10)
         self.create_subscription(String, '/mission/state', self.on_mission, latched)
         self.map_area = None                    # m² of the map that is known (free or wall), from /map
@@ -114,10 +116,12 @@ class LiveLog(Node):
             self.event(f'collision monitor: {state}')
             self.safety = state
 
-    def on_estop(self, msg):
-        if msg.data != self.estop:
-            self.event('E-STOP ON' if msg.data else 'e-stop released')
-            self.estop = msg.data
+    def on_estop(self, topic, msg):
+        if msg.data != self.estops.get(topic, False):
+            who = 'gamepad' if topic == '/safety/estop' else 'remote'
+            self.event(f'E-STOP ON ({who})' if msg.data else f'e-stop released ({who})')
+        self.estops[topic] = msg.data
+        self.estop = any(self.estops.values())
 
     def on_map(self, msg):
         known = len(msg.data) - msg.data.count(-1)
@@ -220,6 +224,10 @@ def main():
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
+    except Exception:
+        # stopped between tests: Ctrl+C shuts the context down while spin is still waiting
+        if rclpy.ok():
+            raise
     node.destroy_node()
     rclpy.try_shutdown()
 

@@ -18,5 +18,6 @@ setup(
     zip_safe=True,
     entry_points={'console_scripts': ['save_map = limo_mapping.save_map:main',
                                     'activate = limo_mapping.activate:main',
-                                    'gyro_odom = limo_mapping.gyro_odom:main']},
+                                    'gyro_odom = limo_mapping.gyro_odom:main',
+                                    'explore = limo_mapping.explore:main']},
 )

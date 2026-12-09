@@ -18,6 +18,31 @@ ros2 run limo_mapping save_map test_area --dir ~/limo_maps/test_area     # add -
 This writes `test_area.pgm/.yaml` (image map, for Nav2 and to look at) and `test_area.posegraph/.data`
 (slam_toolbox's own map, needed to localize). Maps go on the team's shared storage, not in git.
 
+### Or let it explore by itself
+
+With mapping and Nav2 running (the `mapping` job starts both), `explore` drives to the edges of the
+known map until it is done, then back to where it started. Save the map afterwards as above.
+
+```bash
+ros2 run limo_mapping explore --ros-args -p mode:=full    # every place it can reach, a turn at each goal
+ros2 run limo_mapping explore --ros-args -p mode:=fast    # big openings first, no turns, at most 5 min
+```
+
+| | full | fast |
+| --- | --- | --- |
+| goes to | every reachable frontier, nearest first | the most new map per metre driven first |
+| shortest frontier | 0.3 m | 0.8 m |
+| at each goal | a full turn (the LiDAR only sees forward) | none |
+| speed | 0.3 m/s (sharper map) | 0.5 m/s |
+| stops | when no reachable frontier is left (or 30 min) | the same, or after 5 min |
+
+A frontier is where known free space meets the unknown. It only counts if the robot can get there
+through known free space at least `robot_radius` (0.22 m) from every wall: a room seen through a
+gap it does not fit through, or through a window, is left alone. Goals Nav2 cannot reach are left
+out. A pause (`/safety/pause`, the Pause button of the test client) cancels the goal; afterwards
+the next frontier is chosen again. The frontier search is `limo_mapping/frontier.py` (numpy, tested
+in `test/test_frontier.py`).
+
 ## Localize
 
 ```bash

@@ -93,7 +93,7 @@ def load_policy(weights):
     return model.float().eval()
 
 
-def evaluate(out, weights):
+def evaluate(out, weights, checkpoint_label):
     import clip
     import torch
     from PIL import Image, ImageOps
@@ -135,7 +135,8 @@ def evaluate(out, weights):
         rows.append(dict(**case, first_linear_m_s=linear, first_angular_rad_s=angular,
                          predicted=predicted, bearing_match=(predicted == case["expected"]),
                          actions_m_s_rad_s=repeated[0].tolist()))
-    summary = dict(upstream_revision=LELAN_REVISION, weights_sha256=sha256_file(weights),
+    summary = dict(upstream_revision=LELAN_REVISION, checkpoint_label=checkpoint_label,
+                   checkpoint_filename=weights.name, weights_sha256=sha256_file(weights),
                    device="cpu", torch_version=str(torch.__version__), precision="FP32",
                    straight_band_rad_s=STRAIGHT_BAND_RAD_S, distinct_photos=len(SCENES),
                    correct=sum(row["bearing_match"] for row in rows), cases=len(rows))
@@ -151,8 +152,9 @@ if __name__ == "__main__":
         cmd.add_argument("--out", type=Path, required=True)
         if name == "evaluate":
             cmd.add_argument("--weights", type=Path, required=True)
+            cmd.add_argument("--checkpoint-label", default="user-supplied")
     args = parser.parse_args()
     if args.phase == "prepare":
         prepare(args.out)
     else:
-        evaluate(args.out, args.weights)
+        evaluate(args.out, args.weights, args.checkpoint_label)

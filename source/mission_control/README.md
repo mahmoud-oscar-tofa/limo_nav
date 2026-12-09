@@ -25,6 +25,11 @@ Every state is published on `/mission/state`, and how the last mission ended on 
 (`{"target": "bottle", "result": "ARRIVED"}`, also FAILED or CANCELLED; both latched and repeated every
 second). `/mission/cancel` (std_msgs/Empty) stops any mission.
 
+**Pause.** `/safety/pause` (std_msgs/Bool, latched; the test client's Pause button) holds Nav2 and the
+VLN in twist_mux. The mission also stops its Nav2 task and the VLN, waits, and once the pause is off
+runs the same state again (the search goes on from the point it was at). Cancel still works while
+paused. Teleop is not held, so you can drive the robot by hand meanwhile.
+
 **Hand-over point.** The point 1.5 m in front of the object on the side the robot comes from. If
 that is inside an obstacle or has no clear view of the object on the global costmap, it tries
 other sides in 30° steps, then 1.2 m and 1.0 m.

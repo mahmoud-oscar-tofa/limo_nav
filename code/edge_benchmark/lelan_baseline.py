@@ -20,6 +20,7 @@ SCENES = {
     "000000004495": ("a3058b9ee17ce281590cc744dada80887dba8f04", [(56, "chair"), (57, "couch")]),
     "000000000802": ("d8d118426b28e4b59dca9188b2fd1e908f7f60e7", [(69, "oven"), (72, "refrigerator")]),
 }
+STANFORD_CHECKPOINT_SHA256 = "654fa4f4c26f01f1c99451c1d1ed3ef9f2a470f065cf1c3681b73673963f8a48"
 STRAIGHT_BAND_RAD_S = 0.01
 
 
@@ -101,6 +102,9 @@ def evaluate(out, weights, checkpoint_label):
 
     torch.set_num_threads(2)
     torch.manual_seed(0)
+    checkpoint_sha256 = sha256_file(weights)
+    if checkpoint_label == "stanford-mobipi-external-finetune" and checkpoint_sha256 != STANFORD_CHECKPOINT_SHA256:
+        raise ValueError("Stanford checkpoint differs from the first verified run")
     model = load_policy(weights)
     process = transforms.Compose([
         transforms.ToTensor(),
@@ -136,11 +140,14 @@ def evaluate(out, weights, checkpoint_label):
                          predicted=predicted, bearing_match=(predicted == case["expected"]),
                          actions_m_s_rad_s=repeated[0].tolist()))
     summary = dict(upstream_revision=LELAN_REVISION, checkpoint_label=checkpoint_label,
-                   checkpoint_filename=weights.name, weights_sha256=sha256_file(weights),
+                   checkpoint_filename=weights.name, weights_sha256=checkpoint_sha256,
                    device="cpu", torch_version=str(torch.__version__), precision="FP32",
                    straight_band_rad_s=STRAIGHT_BAND_RAD_S, distinct_photos=len(SCENES),
                    correct=sum(row["bearing_match"] for row in rows), cases=len(rows))
     save(out / "predictions.json", dict(summary=summary, predictions=rows))
+    for row in rows:
+        fields = ("scene", "prompt", "mirrored", "expected", "predicted", "first_angular_rad_s", "bearing_match")
+        print(json.dumps({key: row[key] for key in fields}))
     print(json.dumps(summary))
 
 

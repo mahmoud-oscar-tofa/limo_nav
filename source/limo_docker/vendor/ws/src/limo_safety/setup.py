@@ -21,6 +21,7 @@ setup(
         'console_scripts': [
             'intervention_logger = limo_safety.intervention_logger:main',
             'cmd_vel_watchdog = limo_safety.cmd_vel_watchdog:main',
+            'activate = limo_safety.activate:main',
         ],
     },
 )

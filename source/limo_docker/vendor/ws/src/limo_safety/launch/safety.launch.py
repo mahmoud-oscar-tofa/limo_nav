@@ -27,9 +27,11 @@ def generate_launch_description():
         Node(package='nav2_collision_monitor', executable='collision_monitor',
              parameters=[os.path.join(config, 'collision_monitor.yaml'), sim_time]),
 
-        # The collision monitor is a lifecycle node: this configures and starts it
-        Node(package='nav2_lifecycle_manager', executable='lifecycle_manager', name='lifecycle_manager_safety',
-             parameters=[sim_time, {'autostart': True, 'node_names': ['collision_monitor']}]),
+        # The collision monitor is a lifecycle node: this configures and starts it, and retries until
+        # it is active (nav2's lifecycle_manager tried once; when the answer got lost on the robot,
+        # the monitor stayed inactive and the robot could not move)
+        Node(package='limo_safety', executable='activate', name='activate_safety', output='screen',
+             parameters=[sim_time, {'node_names': ['collision_monitor']}]),
 
         Node(package='limo_safety', executable='intervention_logger', parameters=[sim_time]),
         Node(package='limo_safety', executable='cmd_vel_watchdog', parameters=[sim_time]),

@@ -48,7 +48,7 @@ class DepthObstacles(Node):
         self.opts = dict(cell=p('cell', 0.05).value, min_height=p('min_height', 0.015).value,
                          height_per_m=p('height_per_m', 0.006).value, max_height=p('max_height', 0.28).value,
                          floor_tolerance=p('floor_tolerance', 0.012).value, min_range=p('min_range', 0.2).value,
-                         max_range=p('max_range', 2.0).value, min_points=p('min_points', 4).value,
+                         max_range=p('max_range', 1.5).value, min_points=p('min_points', 4).value,
                          lidar_height=p('lidar_height', 0.116).value)
         self.info = None
         self.depth_info = None

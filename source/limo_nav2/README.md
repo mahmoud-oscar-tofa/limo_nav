@@ -56,12 +56,13 @@ and Nav2 clears before it marks, so whatever `/scan` sees stays marked.
 The LiDAR scans one plane, 11.6 cm over the floor: a stick, a board or a cable channel lies under it.
 `depth_obstacles` turns the depth image (5 Hz, every 3rd pixel) into points on the robot
 (`base_footprint`), fits the floor in every frame (the camera is never mounted perfectly, and the
-robot rocks when it brakes: at 2 m, 1° is 3.5 cm) and sorts 5 cm cells within 2 m:
+robot rocks when it brakes: at 2 m, 1° is 3.5 cm) and sorts 5 cm cells within 1.5 m (farther, the
+noise on a speckled floor made phantom obstacles; the robot looks again as it comes closer):
 
 | Topic | Cells | Used by |
 |---|---|---|
 | `/depth/obstacles` | something 1.5-28 cm over the floor (+0.6 cm per m away: depth noise grows; the LIMO is 25 cm tall), ≥ 4 points | both obstacle layers (mark and clear) |
-| `/depth/low_obstacles` | the part of those with no point near the LiDAR's height (from TF) | `live_map` |
+| `/depth/low_obstacles` | the part of those with no point near the LiDAR's height (from TF) | `live_map` (lethal after ~3 frames that agree, `low_votes` 6), the collision monitor's low stop zone |
 | `/depth/floor` | only floor | both obstacle layers (clear), `live_map` |
 
 `live_map` keeps low obstacles in `/map_live` and `/nav/virtual_map` (+2 per frame that shows one,

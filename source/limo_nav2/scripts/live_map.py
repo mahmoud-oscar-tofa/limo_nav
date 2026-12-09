@@ -29,7 +29,8 @@ range, but also random single beams on dark or shiny surfaces (12 % of the beams
 cell that any beam marks stays marked: Nav2 clears first, then marks.
 
 Low obstacles (depth_obstacles: the depth camera sees something lower than the LiDAR, a stick): +2
-per depth frame that shows it, -1 per frame that shows floor there; from `low_votes` lethal in
+per depth frame that shows it, -1 per frame that shows floor there; from `low_votes` (6: about three
+frames that agree; with 2 a single noisy frame on a speckled floor left a phantom for good) lethal in
 /map_live and /nav/virtual_map. The LiDAR passes over them, so scans never clear them, and they stay
 when the robot is so close that the camera no longer sees them.
 
@@ -76,7 +77,7 @@ class LiveMap(Node):
         self.live = LiveGrid(votes=p('votes', 10).value, beyond=p('beyond', 0.3).value,
                              max_crossing=p('max_crossing', 0.15).value, max_trace=p('max_trace', 4.0).value,
                              add_votes=p('add_votes', 5).value, add_range=p('add_range', 3.0).value,
-                             low_votes=p('low_votes', 2).value)
+                             low_votes=p('low_votes', 6).value)
         self.floor = None
         self.low_count = 0
         self.robot_at = (0.0, 0.0)

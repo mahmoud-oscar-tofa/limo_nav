@@ -11,6 +11,11 @@ All three are PointCloud2 in base_frame, one point per 5 cm cell (its centre, at
 highest point), stamped like the depth image. The floor is fitted in every frame (camera mounting and
 the robot rocking on its wheels), and a cell needs min_points points, so single noisy pixels do not
 make obstacles. Runs at most `rate` Hz on every `stride`-th pixel.
+
+Camera info: the depth camera's own (/camera/depth/camera_info, the real Dabai: depth 640x400, colour
+640x480, other lenses) once it comes, the colour camera's until then (the simulation has only that).
+The depth image is subscribed with the publisher's reliability: reliable where the driver offers it,
+so a frame that loses a UDP fragment between containers is sent again instead of dropped.
 """
 import os
 import sys
@@ -20,7 +25,7 @@ import rclpy
 from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image, PointCloud2
 from sensor_msgs_py import point_cloud2
@@ -46,6 +51,7 @@ class DepthObstacles(Node):
                          max_range=p('max_range', 2.0).value, min_points=p('min_points', 4).value,
                          lidar_height=p('lidar_height', 0.116).value)
         self.info = None
+        self.depth_info = None
         self.last = None
         self.lidar_known = False
         self.frames = 0
@@ -57,11 +63,33 @@ class DepthObstacles(Node):
         self.floor_pub = self.create_publisher(PointCloud2, '/depth/floor', 5)
         self.create_subscription(CameraInfo, p('info_topic', '/camera/color/camera_info').value,
                                  self.on_info, qos_profile_sensor_data)
-        self.create_subscription(Image, p('depth_topic', '/camera/depth/image_raw').value,
-                                 self.on_depth, qos_profile_sensor_data)
+        self.create_subscription(CameraInfo, p('depth_info_topic', '/camera/depth/camera_info').value,
+                                 self.on_depth_info, qos_profile_sensor_data)
+        self.depth_topic = p('depth_topic', '/camera/depth/image_raw').value
+        self.depth_sub = None
+        self.connect_timer = self.create_timer(1.0, self.connect)
+
+    def connect(self):
+        """Subscribe to the depth image once it has a publisher, with that publisher's reliability."""
+        pubs = self.get_publishers_info_by_topic(self.depth_topic)
+        if not pubs:
+            return
+        reliable = all(i.qos_profile.reliability == ReliabilityPolicy.RELIABLE for i in pubs)
+        qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE) if reliable else qos_profile_sensor_data
+        self.depth_sub = self.create_subscription(Image, self.depth_topic, self.on_depth, qos)
+        self.connect_timer.cancel()
+        self.get_logger().info(f'{self.depth_topic}: subscribed ({"reliable" if reliable else "best effort"})')
+
+    @staticmethod
+    def intrinsics(msg):
+        return (msg.k[0], msg.k[4], msg.k[2], msg.k[5], msg.width, msg.height)
 
     def on_info(self, msg):
-        self.info = (msg.k[0], msg.k[4], msg.k[2], msg.k[5], msg.width, msg.height)
+        self.info = self.intrinsics(msg)
+
+    def on_depth_info(self, msg):
+        if msg.k[0] > 0:
+            self.depth_info = self.intrinsics(msg)
 
     def transform(self, frame, stamp):
         """base_frame <- frame at stamp (the latest one if that is not there)."""
@@ -84,7 +112,8 @@ class DepthObstacles(Node):
 
     def on_depth(self, msg):
         now = self.get_clock().now()
-        if self.info is None or (self.last is not None and (now - self.last).nanoseconds < self.period * 1e9):
+        info = self.depth_info or self.info
+        if info is None or (self.last is not None and (now - self.last).nanoseconds < self.period * 1e9):
             return
         self.last = now
         if not self.lidar_known:
@@ -92,8 +121,8 @@ class DepthObstacles(Node):
         t = self.transform(msg.header.frame_id, msg.header.stamp)
         if t is None:
             return
-        fx, fy, cx, cy, w, h = self.info
-        if (w, h) != (msg.width, msg.height):          # depth at another resolution than the colour image
+        fx, fy, cx, cy, w, h = info
+        if (w, h) != (msg.width, msg.height):          # depth at another resolution than the camera info
             sx, sy = msg.width / w, msg.height / h
             fx, cx, fy, cy = fx * sx, cx * sx, fy * sy, cy * sy
         try:

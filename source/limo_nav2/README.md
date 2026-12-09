@@ -66,8 +66,11 @@ robot rocks when it brakes: at 2 m, 1° is 3.5 cm) and sorts 5 cm cells within 2
 `live_map` keeps low obstacles in `/map_live` and `/nav/virtual_map` (+2 per frame that shows one,
 -1 per frame that shows floor there): the LiDAR passes over them, so its clearing would erase them
 from the obstacle layers, and from about 0.35 m the camera no longer sees the floor in front of the
-robot. Same topics on the real robot (the Orbbec driver aligns depth to colour); without a camera
-the node waits and `bump_guard` remains the fallback.
+robot. Same topics on the real robot (limo_docker's `camera` service, Orbbec's driver); there the depth
+lens has its own `/camera/depth/camera_info`, which the node uses once it comes (the simulation has only
+the colour one). The depth image is subscribed reliable when the driver publishes it reliable, so a frame
+that loses a UDP fragment between containers is sent again. Without a camera the node waits and
+`bump_guard` remains the fallback.
 
 ## Getting free (`bump_guard`)
 

@@ -1,0 +1,71 @@
+name: LeLaN offline baseline
+on:
+  push:
+    branches: [Mahmoud_Dev]
+    paths:
+      - '.github/workflows/lelan-offline.yml'
+      - 'code/edge_benchmark/lelan_baseline.py'
+permissions:
+  contents: read
+
+jobs:
+  public-image-baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      LELAN_REV: a41d478cb966eabce78af2b79e6cbfef3aebd589
+      CLIP_REV: d05afc436d78f1c48dc0dbf8e5980a9d471f35f6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate labeled public inputs
+        run: |
+          python -m pip install Pillow==11.3.0 gdown==5.2.0
+          python code/edge_benchmark/lelan_baseline.py prepare --out experiment
+      - name: Retrieve the authors' single-frame checkpoint
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          import gdown
+
+          folder = "19yJcSJvGmpGlo0X-0owQKrrkPFmPKVt8"
+          name = "wo_col_loss_wo_temp.pth"
+          status = dict(source=f"https://drive.google.com/drive/folders/{folder}", filename=name)
+          try:
+              entries = gdown.download_folder(id=folder, skip_download=True, use_cookies=False)
+              matches = [f for f in entries or [] if Path(f.path).name == name]
+              if len(matches) != 1:
+                  raise RuntimeError(f"Expected one public file named {name}; found {len(matches)}")
+              status["file_id"] = matches[0].id
+              output = gdown.download(id=matches[0].id, output=name, use_cookies=False)
+              if not output or not Path(output).is_file():
+                  raise RuntimeError("Checkpoint retrieval failed")
+              status.update(retrieved=True, bytes=Path(output).stat().st_size)
+          except Exception as exc:
+              status.update(retrieved=False, error=str(exc))
+              raise
+          finally:
+              Path("experiment/checkpoint.json").write_text(json.dumps(status, indent=2))
+          PY
+      - name: Evaluate the frozen FP32 model on CPU
+        run: |
+          git init -q "$RUNNER_TEMP/lelan"
+          git -C "$RUNNER_TEMP/lelan" fetch -q --depth=1 https://github.com/NHirose/learning-language-navigation.git "$LELAN_REV"
+          git -C "$RUNNER_TEMP/lelan" checkout -q --detach FETCH_HEAD
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.6.0 torchvision==0.21.0
+          python -m pip install efficientnet-pytorch==0.7.1 "git+https://github.com/openai/CLIP.git@$CLIP_REV"
+          PYTHONPATH="$RUNNER_TEMP/lelan/train" python code/edge_benchmark/lelan_baseline.py evaluate \
+            --out experiment --weights wo_col_loss_wo_temp.pth
+      - name: Preserve available evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lelan-public-image-evidence
+          path: experiment/*.json
+          if-no-files-found: warn
+          retention-days: 7

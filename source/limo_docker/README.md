@@ -10,6 +10,7 @@ phone:  http://<robot>:8000/stop      limo_server ── jobs: safety, teleop, m
         ◄── UDP :8001 "limo?" ──      (discovery)       │ ROS 2 (same ROS_DOMAIN_ID)
                                                         ▼
                                       container "limo_driver" (limo-lab image): base, LiDAR, IMU
+                                      container "limo_camera": depth camera (Orbbec Dabai DC1)
                                       container "limo_discovery": Fast DDS discovery server :11811
 ```
 
@@ -59,7 +60,8 @@ When you are done: `docker compose down` (every job is halted first, then the dr
 discovery server stop; the robot is free for other groups). The containers restart after a crash but
 not after a reboot, since the robot is shared: after a reboot, `bash setup.sh` again.
 
-`docker compose logs -f limo` shows the server, `docker compose logs -f driver` the robot drivers.
+`docker compose logs -f limo` shows the server, `docker compose logs -f driver` the robot drivers,
+`docker compose logs -f camera` the depth camera.
 Maps, goals and results are in `data/` next to this file and survive updates.
 
 ## From the laptop
@@ -131,11 +133,35 @@ To change a job without rebuilding: `cp jobs.yaml data/`, edit `data/jobs.yaml`,
 | `LIMO_NAME` | hostname | the name laptops see |
 | `ROS_DOMAIN_ID` | 0 | must match the base driver |
 | `LIMO_PORT` | 8000 | HTTP; discovery is UDP 8001 |
+| `CAMERA_POSE` | `0.170 0 0.190 0 0 0` | where the camera sits: `base_footprint -> camera_link`, x y z (m) yaw pitch roll (rad) |
+| `CAMERA_TF` | `auto` | `auto`: that transform only if the robot's description has no `camera_link`; `on`, `off` |
+| `CAMERA_LAUNCH` | `dabai.launch.py` | Orbbec launch file (another Orbbec camera) |
+| `CAMERA_ARGS` | — | more launch arguments, e.g. `depth_fps:=15` |
 
 What the lab's driver (`limo_lab robot.launch.py`) publishes, checked on limo003523: `/odom`
 (`odom -> base_footprint`, heading from the base's gyro), `/imu`, `/scan` (`laser_link`, -110° to
-+110°, 0.0 = no return), `/joint_states`, `/limo_status`. It does not start the camera, so `find`
-and the mission's object search get no images until a camera driver runs.
++110°, 0.0 = no return), `/joint_states`, `/limo_status`. It does not start the camera: the
+service `camera` does.
+
+## The depth camera (service `camera`)
+
+The LIMO's camera is an Orbbec Dabai DC1 (`lsusb`: `2bc5:0657` depth, `2bc5:0557` colour). `camera/`
+builds Orbbec's v1 ROS 2 driver ([OrbbecSDK_ROS2](https://github.com/orbbec/OrbbecSDK_ROS2), branch
+`main`, Apache-2.0) at a fixed commit (`ORBBEC_COMMIT` in `camera/Dockerfile`); the v1 driver is the one
+for the Dabai family, the apt package `ros-jazzy-orbbec-camera` (v2) has no Dabai. The first build takes
+about 15 minutes on the robot. `camera/start.py`:
+
+1. waits for an Orbbec camera on USB (checks every 5 s, so it also starts when plugged in later);
+2. publishes `base_footprint -> camera_link` at `CAMERA_POSE`, unless the robot's description
+   already has a `camera_link` (`CAMERA_TF=auto`). The driver adds `camera_link -> camera_*_optical_frame`;
+3. runs `ros2 launch orbbec_camera dabai.launch.py` with IR and the point cloud off. Topics:
+   `/camera/color/image_raw` (+ `/compressed`: the laptop's camera view, `find`),
+   `/camera/color/camera_info`, `/camera/depth/image_raw`, `/camera/depth/camera_info`
+   (limo_nav2's `depth_obstacles`: obstacles lower than the LiDAR).
+
+A crash or an unplugged camera restarts the container. Without a camera everything else works; setup.sh
+then warns. The pose only has to be roughly right (a few cm, a few degrees): `depth_obstacles` fits
+the floor in every frame. To check it: in RViz the depth points of the floor lie on the grid.
 
 ## Developers: updating what the robot runs
 
@@ -150,6 +176,10 @@ git add source/limo_docker/vendor && git commit -m "build: vendor packages for t
 Then `git pull && docker compose up -d --build` on the robot.
 
 ## Status
+
+Camera: the driver at that commit compiles against Jazzy (checked on amd64) and `start.py` was run
+against it with a discovery server like here (TF, start, stop); the image itself and the camera on
+the robot are not checked yet.
 
 Not run yet: the image has not been built (no Docker on the development machine), and the ROS 2
 side of the e-stop (`/safety/remote_estop`, goal cancelling) has not been run against the

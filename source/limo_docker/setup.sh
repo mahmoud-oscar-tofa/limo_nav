@@ -4,8 +4,8 @@
 # 1. docker compose plugin
 # 2. .env: token, your user id, the robot's ROS settings (/etc/limo/robot.env, like the lab's start.sh)
 # 3. the robot is free: no other lab container holds the driver / discovery server
-# 4. build and start: discovery server, robot drivers (limo-lab image), limo server + our stack
-# 5. check that /odom and /scan reach the limo server
+# 4. build and start: discovery server, robot drivers (limo-lab image), depth camera, limo server + our stack
+# 5. check that /odom and /scan reach the limo server (and the camera image: only a warning)
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -74,7 +74,7 @@ fi
 echo "ok"
 
 # ------------------------------------------------------------------ 4
-say "4/5 build and start (the first build takes a while)"
+say "4/5 build and start (the first build takes a while: the camera driver alone ~15 min)"
 docker compose up -d --build
 echo "waiting for the server ..."
 for _ in $(seq 1 60); do curl -fs -m 2 "http://127.0.0.1:$PORT/health" > /dev/null && break; sleep 2; done
@@ -95,6 +95,13 @@ for f in odom scan; do
     *) echo "  $f: $r"; good='' ;;
   esac
 done
+# the camera is not needed to drive: a missing image is a warning
+for _ in $(seq 1 15); do r=$(call snapshot); case "$r" in *'"result"'*) break ;; esac; sleep 2; done
+case "$r" in
+  *'"result"'*) echo "  camera: ok" ;;
+  *) echo "  camera: no image yet (docker compose logs camera). Driving works; the camera view, the object"
+     echo "          search and obstacles lower than the LiDAR need it." ;;
+esac
 echo
 if [ -n "$good" ]; then
   echo "ready. On the laptop: python3 testing/limo_navigation/scripts/run_irl.py   (token: LIMO_TOKEN in .env)"

@@ -1,5 +1,5 @@
 # The whole robot side: bash setup.sh starts it (and fills .env). By hand, in this folder:
-#   docker compose up -d --build     start / update      docker compose logs -f [driver]   what it does
+#   docker compose up -d --build     start / update      docker compose logs -f [driver|camera|limo]   what it does
 #   docker compose down              stop everything, the robot is free for others again
 #
 # discovery + driver use the lab's image (limo-lab:jazzy, on the robot) the same way the lab's
@@ -46,6 +46,30 @@ services:
       ROBOT_NAME: ${ROBOT_NAME:-limo}
     # bash -i: ROS and limo_lab are sourced by the image's bash setup; exec: launch gets the stop signal
     command: ["bash", "-ic", "exec ros2 launch limo_lab robot.launch.py"]
+    stop_signal: SIGINT
+    stop_grace_period: 15s
+
+  # The depth camera (Orbbec Dabai DC1) with Orbbec's driver, built from camera/: colour + depth images
+  # for the laptop's camera view, the object search and limo_nav2's depth_obstacles (obstacles lower than
+  # the LiDAR). Waits for the camera on USB; puts it on the robot in TF (CAMERA_POSE in .env).
+  camera:
+    build: camera
+    image: limo_camera:latest
+    container_name: limo_camera
+    depends_on: [discovery]
+    network_mode: host
+    init: true
+    restart: on-failure                        # after a crash or when the camera was unplugged
+    privileged: true                           # USB: the camera, also when it is plugged in again
+    volumes:
+      - /dev:/dev
+    environment:
+      <<: *ros
+      FASTDDS_BUILTIN_TRANSPORTS: UDPv4          # like limo: no shared memory between root and the driver's user
+      CAMERA_POSE: ${CAMERA_POSE:-0.170 0 0.190 0 0 0}   # base_footprint -> camera_link: x y z (m) yaw pitch roll (rad)
+      CAMERA_TF: ${CAMERA_TF:-auto}              # auto: only if the robot's description has no camera_link
+      CAMERA_LAUNCH: ${CAMERA_LAUNCH:-dabai.launch.py}
+      CAMERA_ARGS: ${CAMERA_ARGS:-}              # more launch arguments, e.g. depth_fps:=15
     stop_signal: SIGINT
     stop_grace_period: 15s
 

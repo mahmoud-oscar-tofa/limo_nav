@@ -298,11 +298,13 @@ live_map:
     publish_period: 1.0     # s
 
 # depth_obstacles.py: depth image -> /depth/obstacles, /depth/low_obstacles, /depth/floor
-# Real robot: same topics (the Orbbec driver aligns depth to colour).
+# Real robot: the same topics from the Orbbec driver (limo_docker's camera service, depth not aligned
+# to colour), and /camera/depth/camera_info for the depth lens; the simulation has only the colour one.
 depth_obstacles:
   ros__parameters:
     depth_topic: /camera/depth/image_raw
-    info_topic: /camera/color/camera_info
+    depth_info_topic: /camera/depth/camera_info   # used once it comes
+    info_topic: /camera/color/camera_info         # until then (simulation: depth = colour camera)
     base_frame: base_footprint
     laser_frame: laser_link   # its height from TF decides what the LiDAR sees (lidar_height until then)
     rate: 5.0               # Hz at most

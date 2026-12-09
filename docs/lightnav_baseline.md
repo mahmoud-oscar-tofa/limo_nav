@@ -30,9 +30,3 @@ Output groups:
 ## Object choice
 The model output contains no object label, so the correct-object column can only be judged from the rendered videos. Status: pending.
 
-## Open points
-1. Cause not confirmed: model behaviour or input pipeline.
-2. Only 3 distinct outputs across 8 clips and 4 objects; the output barely depends on the image.
-3. Velocity sign: `linear_velocity` is negative while forward waypoints are positive.
-4. No cup clip yet (required for all 5 objects).
-5. Match each server episode to its clip before using the renders as evidence.

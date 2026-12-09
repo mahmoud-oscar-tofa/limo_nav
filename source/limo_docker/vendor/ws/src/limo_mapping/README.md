@@ -39,8 +39,12 @@ ros2 run limo_mapping explore --ros-args -p mode:=fast    # big openings first, 
 A frontier is where known free space meets the unknown. It only counts if the robot can get there
 through known free space at least `robot_radius` (0.22 m) from every wall: a room seen through a
 gap it does not fit through, or through a window, is left alone. Goals Nav2 cannot reach are left
-out. A pause (`/safety/pause`, the Pause button of the test client) cancels the goal; afterwards
-the next frontier is chosen again. The frontier search is `limo_mapping/frontier.py` (numpy, tested
+out. A long frontier (over 4 m) or one that bends around the robot (at the start, the unknown
+behind it) is split into pieces, each with its own middle and direction: as one piece its middle
+would be where the robot already stands. After reaching a goal it waits for the next map, and a
+frontier that is still there after the robot stood in front of it is left out (glass, black
+surfaces, too far for the LiDAR). A pause (`/safety/pause`, the Pause button of the test client)
+cancels the goal; afterwards the next frontier is chosen again. The frontier search is `limo_mapping/frontier.py` (numpy, tested
 in `test/test_frontier.py`).
 
 ## Localize

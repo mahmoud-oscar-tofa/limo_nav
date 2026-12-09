@@ -15,6 +15,10 @@ it first backs up 0.15 m, slowly: along the track it has just driven, the only p
 it knows is free. A pause (/safety/pause, limo_server
 pause()) cancels the current goal; after it, the next frontier is chosen again.
 
+After reaching a goal it waits for the next map from slam_toolbox (every 2 s) before it chooses again.
+A frontier that is still there after the robot stood in front of it (glass, a black surface, beyond
+the LiDAR's range) is left out: without this it would drive to the same spot again and again.
+
 Parameters (-1 = the mode's default):
   mode            full | fast
   min_frontier    shortest frontier to go to, m (full 0.3, fast 0.8)
@@ -77,15 +81,26 @@ class Explorer:
         self.spin_at_goals = d['spin_at_goals']
 
         self.map = None
+        self.maps = 0               # maps received: "a new map since then"
         self.paused = False
         self.blacklist = []
-        n.create_subscription(OccupancyGrid, '/map', lambda m: setattr(self, 'map', m), LATCHED)
+        self.looked = []            # middles of frontiers the robot has stood in front of
+        n.create_subscription(OccupancyGrid, '/map', self.on_map, LATCHED)
         n.create_subscription(Bool, '/safety/pause', lambda m: setattr(self, 'paused', m.data), LATCHED)
         self.tf = Buffer()
         self.tf_listener = TransformListener(self.tf, n)
         self.param_client = n.create_client(SetParameters, '/controller_server/set_parameters')
 
     # -------------------------------------------------- helpers
+
+    def on_map(self, msg):
+        self.map = msg
+        self.maps += 1
+
+    def new_map(self, wall_s=5.0):
+        """Wait (at most wall_s) for a map made after now: the one that shows what the robot just saw."""
+        seen = self.maps
+        return self.wait(lambda: self.maps > seen, wall_s)
 
     def now(self):
         return self.nav.get_clock().now().nanoseconds * 1e-9
@@ -241,6 +256,11 @@ class Explorer:
                     self.wait(lambda: False, 1.0)
                     continue
                 empty_since = None
+                if any(math.dist((f.cx, f.cy), spot) < 0.5 for spot in self.looked):
+                    self.blacklist.append((f.cx, f.cy))
+                    say(f'frontier at ({f.cx:.2f}, {f.cy:.2f}) is still there after standing in front of it '
+                        f'(glass, black, too far for the LiDAR?): leaving it out')
+                    continue
                 goals += 1
                 say(f'goal {goals}: frontier {f.size:.1f} m long at ({f.cx:.2f}, {f.cy:.2f}), '
                     f'{f.path:.1f} m away; {len(frontiers)} reachable')
@@ -254,8 +274,10 @@ class Explorer:
                     continue
                 if outcome == 'ok':
                     reached += 1
+                    self.looked.append((f.cx, f.cy))
                     if self.spin_at_goals:
                         self.turn_around()
+                    self.new_map()
                 say(f'   {"revealed on the way" if outcome == "early" else outcome}; '
                     f'{self.grid().known_area():.1f} m² known')
             else:

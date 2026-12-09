@@ -103,3 +103,45 @@ def test_speckle_is_no_frontier():
     g = Grid(0.05, 0.0, 0.0, 60, 60, cells.ravel())
     fs = find(g, 1.5, 1.0)
     assert len(fs) == 1 and fs[0].cx > 2.0
+
+
+def disc(radius_cells, sector_deg=360, size=80):
+    """What the robot knows after one scan: free within radius, in front (+x) within +-sector/2."""
+    cells = np.full((size, size), -1, dtype=np.int16)
+    rr, cc = np.mgrid[0:size, 0:size]
+    c = size // 2
+    angle = np.degrees(np.arctan2(rr - c, cc - c))
+    cells[((rr - c) ** 2 + (cc - c) ** 2 <= radius_cells ** 2) & (np.abs(angle) <= sector_deg / 2)] = 0
+    cells[(rr - c) ** 2 + (cc - c) ** 2 <= 4] = 0                  # where the robot stands
+    return grid_of(cells), (c + 0.5) * RES, (c + 0.5) * RES
+
+
+def test_frontier_all_around_the_robot_comes_in_pieces_facing_out():
+    """At the start the robot knows only a disc around itself: one frontier all around it, without a
+    direction (the old goal: where the robot already stands, reached again and again). In pieces each
+    has its own middle and faces out."""
+    for radius in (10, 18, 30):                                    # 0.5, 0.9, 1.5 m: short ones too
+        g, x, y = disc(radius)
+        whole = find(g, x, y, piece=0)                             # not split: the old behaviour
+        assert len(whole) == 1 and abs(whole[0].yaw) < 1e-9        # atan2(0, 0): no direction
+        found = find(g, x, y)
+        assert len(found) >= 3, radius
+        for f in found:
+            out = math.atan2(f.cy - y, f.cx - x)                   # from the robot to the piece
+            assert abs(math.remainder(f.yaw - out, 2 * math.pi)) < math.radians(60), (radius, f)
+        assert len({round(math.degrees(f.yaw) / 45) % 8 for f in found}) >= 3
+
+
+def test_one_scan_at_the_start_turns_the_robot_to_look_behind():
+    """After one scan (LiDAR: 220 degrees in front) the pieces include ones facing backwards."""
+    g, x, y = disc(30, sector_deg=220)
+    found = find(g, x, y)
+    assert len(found) >= 3
+    assert any(abs(f.yaw) > math.radians(100) for f in found)       # behind the robot
+    assert all(math.isfinite(f.path) for f in found)
+
+
+def test_short_frontiers_are_not_split():
+    cells, m, rw, rh = room(width_m=6.0)
+    cells[m + 2:m + rh - 2, m + rw - 1] = 0                       # 2.6 m opening: one frontier
+    assert len(find(grid_of(cells), *centre(m, rw, rh))) == 1

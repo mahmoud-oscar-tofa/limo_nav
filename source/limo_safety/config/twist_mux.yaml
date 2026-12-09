@@ -35,3 +35,9 @@ twist_mux:
         topic: /safety/remote_estop
         timeout: 0.0
         priority: 255
+      # Pause from the laptop (limo_server pause()): holds every autonomous source (recovery, VLA,
+      # Nav2) but not teleop (100 > 95), so the robot can still be driven by hand while paused.
+      pause:
+        topic: /safety/pause
+        timeout: 0.0
+        priority: 95

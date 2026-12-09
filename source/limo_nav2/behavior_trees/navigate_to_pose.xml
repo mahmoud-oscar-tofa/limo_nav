@@ -1,7 +1,10 @@
 <!-- Nav2's navigate_to_pose_w_replanning_and_recovery, without BackUp: the LIMO's LiDAR sees only
      the front 180°, so it must never reverse blindly. Recoveries: clear costmaps, wait, turn in place.
      (bump_guard backs up a little after running into something lower than the LiDAR, but only along
-     the track it just drove; that is outside this tree.) -->
+     the track it just drove; that is outside this tree.)
+     The path is kept while it is valid, for at most 5 s, unless the goal changes (Nav2's
+     replanning_only_if_path_becomes_invalid): replanning every second let the path flip between two
+     ways around an obstacle, and the robot turned back and forth between them. -->
 <root BTCPP_format="4" main_tree_to_execute="MainTree">
   <BehaviorTree ID="MainTree">
     <RecoveryNode number_of_retries="6" name="NavigateRecovery">
@@ -10,7 +13,18 @@
         <PlannerSelector selected_planner="{selected_planner}" default_planner="GridBased" topic_name="planner_selector"/>
         <RateController hz="1.0">
           <RecoveryNode number_of_retries="1" name="ComputePathToPose">
-            <ComputePathToPose goal="{goal}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}"/>
+            <Fallback name="KeepValidPath">
+              <ReactiveSequence>
+                <Inverter>
+                  <PathExpiringTimer seconds="5" path="{path}"/>
+                </Inverter>
+                <Inverter>
+                  <GlobalUpdatedGoal/>
+                </Inverter>
+                <IsPathValid path="{path}"/>
+              </ReactiveSequence>
+              <ComputePathToPose goal="{goal}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}"/>
+            </Fallback>
             <ClearEntireCostmap name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_entirely_global_costmap"/>
           </RecoveryNode>
         </RateController>

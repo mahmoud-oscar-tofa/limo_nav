@@ -20,7 +20,8 @@ bt_navigator:
 
 controller_server:
   ros__parameters:
-    controller_frequency: 20.0
+    # 10 Hz: on a busy machine 20 Hz was missed (4 Hz seen), and a late turn command overshoots
+    controller_frequency: 10.0
     min_x_velocity_threshold: 0.001
     min_y_velocity_threshold: 0.5
     min_theta_velocity_threshold: 0.001
@@ -40,7 +41,7 @@ controller_server:
       # so with 0.15 it always stopped ~0.145 m away and the true error (plus the localization
       # error) was up to 0.21 m in the sim. The margin is for the robot's own position error.
       xy_goal_tolerance: 0.08
-      yaw_goal_tolerance: 0.20
+      yaw_goal_tolerance: 0.25
     FollowPath:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
       # 0.5 m/s normally; mission control sets 0.35 for guiding (T10)
@@ -50,7 +51,9 @@ controller_server:
       max_lookahead_dist: 0.9
       lookahead_time: 1.5
       use_velocity_scaled_lookahead_dist: true
-      rotate_to_heading_angular_vel: 0.8
+      # 0.6 rad/s: the turn on the spot is bang-bang (full speed until the heading is right); at
+      # 0.8 rad/s with a late control cycle it overshot, turned back and overshot again
+      rotate_to_heading_angular_vel: 0.6
       transform_tolerance: 0.2
       min_approach_linear_velocity: 0.05
       approach_velocity_scaling_dist: 0.6
@@ -64,7 +67,7 @@ controller_server:
       # Skid steering turns in place: face the path first instead of driving a wide arc
       use_rotate_to_heading: true
       rotate_to_heading_min_angle: 0.785
-      max_angular_accel: 2.0
+      max_angular_accel: 1.5
       # No reversing: nothing behind the robot is seen
       allow_reversing: false
       max_robot_pose_search_dist: 10.0
@@ -97,7 +100,10 @@ local_costmap:
         # scan marks and clears up to each return; scan_clearing (live_map) only clears, also where
         # long runs of beams see nothing (0.0 from the real LiDAR = no return), so people and objects
         # that have moved away are erased. Clearing goes first, then marking: what /scan sees stays.
-        observation_sources: scan scan_clearing
+        # depth / depth_floor (depth_obstacles): what the depth camera sees between 2 and 28 cm over the
+        # floor, and the cells where it sees only floor (clearing). Things lower than the LiDAR stay in
+        # the map through live_map (static layers) when the robot is too close for the camera to see them.
+        observation_sources: scan scan_clearing depth depth_floor
         scan:
           topic: /scan
           data_type: "LaserScan"
@@ -117,6 +123,23 @@ local_costmap:
           inf_is_valid: true
           raytrace_max_range: 3.5
           raytrace_min_range: 0.0
+        depth:
+          topic: /depth/obstacles
+          data_type: "PointCloud2"
+          min_obstacle_height: 0.0
+          max_obstacle_height: 0.5
+          clearing: true
+          marking: true
+          raytrace_max_range: 2.5
+          obstacle_max_range: 2.0
+        depth_floor:
+          topic: /depth/floor
+          data_type: "PointCloud2"
+          min_obstacle_height: -0.1
+          max_obstacle_height: 0.1
+          clearing: true
+          marking: false
+          raytrace_max_range: 2.5
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         # T5 asked for 0.25 m. With 0.25 the planner passed corners so close that the collision
@@ -158,7 +181,10 @@ global_costmap:
         # scan marks and clears up to each return; scan_clearing (live_map) only clears, also where
         # long runs of beams see nothing (0.0 from the real LiDAR = no return), so people and objects
         # that have moved away are erased. Clearing goes first, then marking: what /scan sees stays.
-        observation_sources: scan scan_clearing
+        # depth / depth_floor (depth_obstacles): what the depth camera sees between 2 and 28 cm over the
+        # floor, and the cells where it sees only floor (clearing). Things lower than the LiDAR stay in
+        # the map through live_map (static layers) when the robot is too close for the camera to see them.
+        observation_sources: scan scan_clearing depth depth_floor
         scan:
           topic: /scan
           data_type: "LaserScan"
@@ -178,6 +204,23 @@ global_costmap:
           inf_is_valid: true
           raytrace_max_range: 3.5
           raytrace_min_range: 0.0
+        depth:
+          topic: /depth/obstacles
+          data_type: "PointCloud2"
+          min_obstacle_height: 0.0
+          max_obstacle_height: 0.5
+          clearing: true
+          marking: true
+          raytrace_max_range: 2.5
+          obstacle_max_range: 2.0
+        depth_floor:
+          topic: /depth/floor
+          data_type: "PointCloud2"
+          min_obstacle_height: -0.1
+          max_obstacle_height: 0.1
+          clearing: true
+          marking: false
+          raytrace_max_range: 2.5
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         inflation_radius: 0.45          # as the local costmap
@@ -201,18 +244,22 @@ behavior_server:
     local_footprint_topic: local_costmap/published_footprint
     global_footprint_topic: global_costmap/published_footprint
     cycle_frequency: 10.0
-    behavior_plugins: ["spin", "wait", "drive_on_heading"]
+    # backup: not in the behaviour tree (the robot cannot see behind it); limo_mapping explore uses it
+    # only where it cannot turn, 0.15 m back along the track it has just driven
+    behavior_plugins: ["spin", "wait", "drive_on_heading", "backup"]
     spin:
       plugin: "nav2_behaviors::Spin"
     wait:
       plugin: "nav2_behaviors::Wait"
     drive_on_heading:
       plugin: "nav2_behaviors::DriveOnHeading"
+    backup:
+      plugin: "nav2_behaviors::BackUp"
     local_frame: odom_fused       # so a 360° spin really turns 360°, not what the slipping wheels report
     global_frame: map
     robot_base_frame: base_link
     transform_tolerance: 0.2
-    simulate_ahead_time: 2.0
+    simulate_ahead_time: 1.0          # a spin checks 0.5 rad ahead: next to a wall it still turns
     max_rotational_vel: 0.5             # T5 / T7: search spin at 0.5 rad/s
     min_rotational_vel: 0.2
     rotational_acc_lim: 1.5
@@ -224,7 +271,8 @@ velocity_smoother:
     scale_velocities: false
     feedback: "OPEN_LOOP"
     max_velocity: [0.5, 0.0, 1.0]
-    min_velocity: [0.0, 0.0, -1.0]      # no reversing
+    min_velocity: [-0.1, 0.0, -1.0]     # the controller never reverses (allow_reversing: false); only
+                                        # explore's slow 0.15 m back-up where it cannot turn
     max_accel: [0.6, 0.0, 2.0]
     max_decel: [-1.0, 0.0, -2.5]
     odom_topic: /odom
@@ -233,16 +281,43 @@ velocity_smoother:
     velocity_timeout: 1.0
     enable_stamped_cmd_vel: false
 
-# live_map.py: /map -> /map_live (moved objects freed, virtual walls added), /scan -> /scan_clearing
+# live_map.py: /map -> /map_live (noise cleaned, moved objects freed, new objects, low obstacles and
+# virtual walls added), /scan -> /scan_clearing
 live_map:
   ros__parameters:
     votes: 10               # scans that see through an occupied map cell before it counts as gone
+    add_votes: 5            # +2 per scan whose beam ends on a free cell, -1 per scan passing through
+    add_range: 3.0          # m: only beams ending this close add obstacles
+    low_votes: 2            # +2 per depth frame seeing something lower than the LiDAR, -1 seeing floor
+    robot_radius: 0.22      # m: never a low obstacle this close to the robot (it stands there)
     beyond: 0.3             # m: the beam must end this far past the cell
     max_crossing: 0.15      # m of occupied cells along a beam; longer = grazing a wall, not counted
     max_trace: 4.0          # m traced along each beam
     every_nth_scan: 2       # 10 Hz LiDAR: traced at 5 Hz
     min_run: 5              # beams without a return in a row that count as open space (clearing)
     publish_period: 1.0     # s
+
+# depth_obstacles.py: depth image -> /depth/obstacles, /depth/low_obstacles, /depth/floor
+# Real robot: same topics (the Orbbec driver aligns depth to colour).
+depth_obstacles:
+  ros__parameters:
+    depth_topic: /camera/depth/image_raw
+    info_topic: /camera/color/camera_info
+    base_frame: base_footprint
+    laser_frame: laser_link   # its height from TF decides what the LiDAR sees (lidar_height until then)
+    rate: 5.0               # Hz at most
+    stride: 3               # every 3rd pixel and row
+    near: 0.25              # m of depth used
+    far: 2.5
+    min_range: 0.2          # m from base_footprint (closer is the robot itself)
+    max_range: 2.0
+    cell: 0.05              # m
+    min_points: 4           # points in a cell before it counts (noise)
+    min_height: 0.015       # m over the floor, + height_per_m per m away (depth noise grows with it):
+    height_per_m: 0.006     # 2.4 cm at 1.5 m, so a 4 cm stick shows with its top 1.6 cm
+    max_height: 0.28        # m: the LIMO is 0.25 m tall; higher (a bed, a sofa) it drives under
+    floor_tolerance: 0.012  # m (+ height_per_m per m)
+    lidar_height: 0.116
 
 # bump_guard.py: pushing against something lower than the LiDAR -> virtual wall + short back-up
 bump_guard:

@@ -167,3 +167,72 @@ def test_scan_progress_after_turning_in_place():
     fixed = scan_progress(before, after, a0, inc, 0.5, 0.03, 12.0, turned=0.3)
     assert abs(naive) > 0.02                       # without it a turn looks like moving
     assert abs(fixed) < 0.01
+
+
+def test_noise_is_cleaned_from_the_map():
+    g, data = room(box=False)
+    data[40, 30] = 100              # a stray return in the middle of the room
+    data[20, 80] = -1               # a gap between beams
+    data[10:13, 10:13] = 100        # a real (3 x 3) post
+    live = LiveGrid()
+    live.set_map(g, data)
+    out = live.live()
+    assert out[40, 30] == 0 and out[20, 80] == 0
+    assert (out[10:13, 10:13] == 100).all()
+    assert (out[0, :] == 100).all()  # walls stay
+
+
+def test_new_object_is_added_and_removed_again():
+    g, empty = room(box=False)
+    _, with_box = room(box=True)
+    live = LiveGrid(add_votes=4)
+    live.set_map(g, empty)           # mapped without the box
+    angles = np.linspace(-0.4, 0.4, 60)
+    on_box = cast(with_box, g, 1.0, 2.0, angles)
+    changed = [live.add_scan(1.0, 2.0, angles, on_box) for _ in range(2)]
+    assert changed == [False, True]  # 2 scans: +2 each -> 4
+    assert (live.live()[35:45, 60] == 100).all()
+    free = cast(empty, g, 1.0, 2.0, angles)        # the box is taken away again
+    for _ in range(5):
+        live.add_scan(1.0, 2.0, angles, free)
+    assert not live.added().any()
+    assert (live.live()[35:45, 60] == 0).all()
+
+
+def test_wall_hits_do_not_thicken_walls():
+    g, data = room(box=False)
+    live = LiveGrid(add_votes=1)
+    live.set_map(g, data)
+    angles = np.linspace(-0.4, 0.4, 60)
+    ranges = cast(data, g, 1.0, 2.0, angles) - 0.06   # localization 6 cm off: ends in front of the wall
+    for _ in range(5):
+        live.add_scan(1.0, 2.0, angles, ranges)
+    assert not live.added().any()
+
+
+def test_low_obstacle_from_depth_stays_until_floor_seen():
+    g, data = room(box=False)
+    live = LiveGrid(votes=1, low_votes=2)
+    live.set_map(g, data)
+    stick = [(2.0, y) for y in np.arange(1.7, 2.3, 0.02)]
+    assert live.add_low(stick, [])                  # +2: marked at once
+    r, c = g.cell(2.0, 2.0)
+    assert live.live()[r, c] == 100 and live.virtual_only()[r, c] == 100
+    angles = np.linspace(-0.4, 0.4, 60)            # the LiDAR passes over it: still there
+    for _ in range(5):
+        live.add_scan(1.0, 2.0, angles, cast(data, g, 1.0, 2.0, angles))
+    assert live.live()[r, c] == 100
+    live.add_low([], stick)                         # floor seen: 2 -> 1, gone
+    assert live.live()[r, c] == 0
+    live.add_low(stick, [])
+    assert live.clear_low() > 0 and live.live()[r, c] == 0
+
+
+def test_no_low_obstacle_under_the_robot():
+    g, data = room(box=False)
+    live = LiveGrid(low_votes=2)
+    live.set_map(g, data)
+    live.add_low([(2.0, 2.0), (2.1, 2.0), (3.0, 2.0)], [])
+    live.free_robot(2.0, 2.0, 0.22)
+    assert not live.low_cells()[g.cell(2.0, 2.0)] and not live.low_cells()[g.cell(2.1, 2.0)]
+    assert live.low_cells()[g.cell(3.0, 2.0)]

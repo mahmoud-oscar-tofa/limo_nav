@@ -2,9 +2,13 @@
 """The map Nav2 plans on: slam_toolbox's /map kept up to date with what the LiDAR sees now, plus the
 walls the LiDAR cannot see.
 
-  /map (slam_toolbox)    -> /map_live          global costmap, static layer
-  /nav/bump (bump_guard) -> /nav/virtual_map   local costmap, static layer: the virtual walls only
+  /map (slam_toolbox)    -> /map_live          global costmap, static layer (and the UI's map)
+  /nav/bump (bump_guard) -> /nav/virtual_map   local costmap, static layer: what the LiDAR cannot see
+  /depth/low_obstacles, /depth/floor (depth_obstacles)
   /scan                  -> /scan_clearing     both costmaps' obstacle layers, clearing only
+
+The map is cleaned first: a lone occupied cell in free space (a stray return) and a lone unknown
+cell in free space (a gap between beams) are free.
 
 Moved objects. slam_toolbox's map keeps what stood there while mapping: a box that has been carried
 away since stays an obstacle in /map, and an obstacle layer cannot clear a static map. So every scan
@@ -14,16 +18,24 @@ as a beam ends on it again, it is an obstacle again. Only thin crossings vote (a
 m of occupied cells along a beam), so a beam that grazes a wall lengthwise does not erase the wall
 when the localization is a few cm off.
 
-New objects are marked by the obstacle layers from /scan, and /scan_clearing lets them clear those
-marks once the objects are gone. The LiDAR driver gives 0.0 for "no return": open space or out of
+New objects. A free cell of the map on which beams end in `add_votes` scans (+2 per scan, -1 for each
+scan whose beam passes through it) is an obstacle in /map_live, so the map follows what changed.
+Cells within 10 cm of the map's walls never count (the localization is a few cm off at times).
+The costmaps' obstacle layers mark new objects from /scan too, and /scan_clearing lets them clear
+those marks once the objects are gone. The LiDAR driver gives 0.0 for "no return": open space or out of
 range, but also random single beams on dark or shiny surfaces (12 % of the beams on the real robot).
 /scan_clearing turns runs of at least `min_run` such beams into inf, which the obstacle layers
 (inf_is_valid) trace as free up to their raytrace range. Single 0.0 beams stay 0.0 (ignored), and a
 cell that any beam marks stays marked: Nav2 clears first, then marks.
 
+Low obstacles (depth_obstacles: the depth camera sees something lower than the LiDAR, a stick): +2
+per depth frame that shows it, -1 per frame that shows floor there; from `low_votes` lethal in
+/map_live and /nav/virtual_map. The LiDAR passes over them, so scans never clear them, and they stay
+when the robot is so close that the camera no longer sees them.
+
 Virtual walls (bump_guard: something lower than the LiDAR stopped the robot): lethal in /map_live and
 /nav/virtual_map until this node stops. Scans never clear them.
-  ros2 service call /live_map/clear_virtual std_srvs/srv/Trigger     removes them all
+  ros2 service call /live_map/clear_virtual std_srvs/srv/Trigger     removes them and the low obstacles
 """
 import array
 import os
@@ -38,7 +50,8 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
-from sensor_msgs.msg import LaserScan
+from sensor_msgs.msg import LaserScan, PointCloud2
+from sensor_msgs_py import point_cloud2
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
@@ -61,7 +74,13 @@ class LiveMap(Node):
         self.min_run = p('min_run', 5).value
         self.publish_period = p('publish_period', 1.0).value
         self.live = LiveGrid(votes=p('votes', 10).value, beyond=p('beyond', 0.3).value,
-                             max_crossing=p('max_crossing', 0.15).value, max_trace=p('max_trace', 4.0).value)
+                             max_crossing=p('max_crossing', 0.15).value, max_trace=p('max_trace', 4.0).value,
+                             add_votes=p('add_votes', 5).value, add_range=p('add_range', 3.0).value,
+                             low_votes=p('low_votes', 2).value)
+        self.floor = None
+        self.low_count = 0
+        self.robot_at = (0.0, 0.0)
+        self.robot_radius = p('robot_radius', 0.22).value     # m: half the LIMO's diagonal, + 2 cm
         self.header = None
         self.dirty = False
         self.scans = 0
@@ -75,6 +94,8 @@ class LiveMap(Node):
         self.create_subscription(OccupancyGrid, '/map', self.on_map, LATCHED)
         self.create_subscription(LaserScan, '/scan', self.on_scan, qos_profile_sensor_data)
         self.create_subscription(PolygonStamped, '/nav/bump', self.on_bump, 10)
+        self.create_subscription(PointCloud2, '/depth/floor', self.on_floor, 5)
+        self.create_subscription(PointCloud2, '/depth/low_obstacles', self.on_low, 5)
         self.create_service(Trigger, '~/clear_virtual', self.on_clear)
         self.create_timer(self.publish_period, self.publish_if_changed)
 
@@ -109,6 +130,43 @@ class LiveMap(Node):
         if self.live.add_scan(t.transform.translation.x, t.transform.translation.y, angles[ok] + yaw, r[ok]):
             self.dirty = True
 
+    def on_floor(self, msg):
+        self.floor = msg          # depth_obstacles publishes floor, then the low obstacles of the same frame
+
+    def to_map(self, msg):
+        """(x, y) map points of a PointCloud2, at its stamp. None if that transform is not there."""
+        if msg.width * msg.height == 0:
+            return np.zeros((0, 2))
+        try:
+            t = self.tf.lookup_transform(self.map_frame, msg.header.frame_id, Time.from_msg(msg.header.stamp),
+                                         timeout=Duration(seconds=0.05))
+        except TransformException:
+            return None
+        pts = point_cloud2.read_points_numpy(msg, field_names=('x', 'y'))
+        self.robot_at = (t.transform.translation.x, t.transform.translation.y)
+        yaw = yaw_of(t.transform.rotation)
+        c, s = np.cos(yaw), np.sin(yaw)
+        return np.stack([t.transform.translation.x + c * pts[:, 0] - s * pts[:, 1],
+                         t.transform.translation.y + s * pts[:, 0] + c * pts[:, 1]], axis=1)
+
+    def on_low(self, msg):
+        if self.live.grid is None:
+            return
+        low = self.to_map(msg)
+        floor = self.to_map(self.floor) if self.floor is not None and self.floor.header.stamp == msg.header.stamp \
+            else np.zeros((0, 2))
+        if low is None or floor is None:
+            return
+        self.live.free_robot(*self.robot_at, self.robot_radius)
+        if self.live.add_low(low, floor):
+            self.dirty = True
+            n = int(self.live.low_cells().sum())
+            if n >= self.low_count + 5 or (n and not self.low_count):     # not every cell, every frame
+                self.get_logger().warn(f'depth camera: something lower than the LiDAR, {n} cells in the map')
+                self.low_count = n
+            elif n < self.low_count:
+                self.low_count = n
+
     def on_bump(self, msg):
         if msg.header.frame_id != self.map_frame:
             self.get_logger().warn(f'bump in {msg.header.frame_id}, not {self.map_frame}: ignored')
@@ -120,8 +178,10 @@ class LiveMap(Node):
 
     def on_clear(self, request, response):
         n = self.live.clear_virtual()
+        low = self.live.clear_low()
+        self.low_count = 0
         self.publish()
-        response.success, response.message = True, f'removed {n} virtual wall points'
+        response.success, response.message = True, f'removed {n} virtual wall points and {low} low obstacle cells'
         return response
 
     # -------------------------------------------------- output
@@ -149,9 +209,11 @@ class LiveMap(Node):
         self.live_pub.publish(self.grid_msg(self.live.live()))
         self.virtual_pub.publish(self.grid_msg(self.live.virtual_only()))
         freed = int(self.live.freed().sum())
-        if abs(freed - self.freed_count) >= 5 or (freed == 0) != (self.freed_count == 0):  # no 8 <-> 9 flicker
-            self.get_logger().info(f'{freed} cells of the map are free now (the LiDAR sees through them)')
-            self.freed_count = freed
+        added = int(self.live.added().sum())
+        if abs(freed + added - self.freed_count) >= 5 or (freed + added == 0) != (self.freed_count == 0):
+            self.get_logger().info(f'map changed: {freed} cells free now (the LiDAR sees through them), '
+                                   f'{added} cells new obstacles')               # no 8 <-> 9 flicker
+            self.freed_count = freed + added
 
 
 def main():

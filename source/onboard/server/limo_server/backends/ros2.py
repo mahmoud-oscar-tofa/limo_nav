@@ -6,6 +6,12 @@ running, drive through twist_mux: ``--topic cmd_vel=/nav/teleop_cmd_vel``.
 
 E-stop: true on ``estop`` (a twist_mux lock of its own, see limo_safety), zero on ``base`` at 20 Hz,
 cancel every Nav2 motion goal and the mission (``/mission/cancel``).
+
+Pause: true on ``pause`` (a twist_mux lock below teleop): Nav2, the VLA and recoveries are held, the
+teleop input (``drive``) still works. Tests and the mission read it too and wait.
+
+The map (``/map_live`` or ``/map``, whichever came last), the robot pose in it (TF map -> base_link)
+and ``/detections`` are kept for the client's live view while a stack provides them.
 """
 import base64
 import math
@@ -18,9 +24,12 @@ from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+from nav_msgs.msg import OccupancyGrid
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
+from rclpy.time import Time
 from sensor_msgs.msg import CompressedImage, LaserScan
 from std_msgs.msg import Bool, Empty
+from tf2_ros import Buffer, TransformException, TransformListener
 
 from ..registry import Unavailable
 from .base import Backend
@@ -29,11 +38,15 @@ DEFAULT_TOPICS = {
     "cmd_vel": "/cmd_vel",
     "base": "/cmd_vel",                   # what the base listens to; zero goes here during the e-stop
     "estop": "/safety/remote_estop",
+    "pause": "/safety/pause",
     "odom": "/odom",
     "scan": "/scan",
     "image": "/camera/color/image_raw/compressed",
 }
 MAX_AGE = 1.0  # s; older sensor data counts as unavailable
+DETECTIONS_MAX_AGE = 2.0
+MAP_TOPICS = ("/map_live", "/map")    # limo_nav2's live map (moved objects, virtual walls), slam_toolbox's
+LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
 # Nav2 actions that move the robot: the e-stop cancels their goals
 MOTION_ACTIONS = ("navigate_to_pose", "navigate_through_poses", "follow_path", "spin", "drive_on_heading",
                   "backup", "assisted_teleop", "wait")
@@ -57,13 +70,27 @@ class Ros2Backend(Backend):
         self._estop_pub = self._node.create_publisher(
             Bool, self.topic["estop"], QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self._estop = False
+        self._pause_pub = self._node.create_publisher(Bool, self.topic["pause"], LATCHED)
+        self._pause = False
         self._mission_cancel = self._node.create_publisher(Empty, "/mission/cancel", 10)
         self._cancel = [self._node.create_client(CancelGoal, f"/{a}/_action/cancel_goal") for a in MOTION_ACTIONS]
         # the only publisher on this topic: its state every second, for nodes that (re)start later
-        self._node.create_timer(1.0, lambda: self._estop_pub.publish(Bool(data=self._estop)))
+        self._node.create_timer(1.0, self._republish_locks)
         self._last = {}
         for key, msg_type in (("odom", Odometry), ("scan", LaserScan), ("image", CompressedImage)):
             self._node.create_subscription(msg_type, self.topic[key], self._keeper(key), qos_profile_sensor_data)
+        self._maps = {}            # topic -> (receive order, OccupancyGrid)
+        self._map_count = 0
+        self._grid_cache = None    # (version, dict)
+        for topic in MAP_TOPICS:
+            self._node.create_subscription(OccupancyGrid, topic, self._map_keeper(topic), LATCHED)
+        try:
+            from vision_msgs.msg import Detection2DArray
+            self._node.create_subscription(Detection2DArray, "/detections", self._keeper("detections"), 10)
+        except ImportError:        # vision_msgs not installed: no detector can publish either
+            pass
+        self._tf = Buffer()
+        self._tf_listener = TransformListener(self._tf, self._node)
         self._executor = SingleThreadedExecutor()
         self._executor.add_node(self._node)
         self._thread = threading.Thread(target=self._executor.spin, daemon=True)
@@ -73,6 +100,17 @@ class Ros2Backend(Backend):
         def keep(msg):
             self._last[key] = (time.monotonic(), msg)
         return keep
+
+    def _map_keeper(self, topic: str):
+        def keep(msg):
+            self._map_count += 1
+            self._maps[topic] = (self._map_count, msg)
+        return keep
+
+    def _republish_locks(self) -> None:
+        """Their state every second, for nodes that (re)start later: this is the only publisher."""
+        self._estop_pub.publish(Bool(data=self._estop))
+        self._pause_pub.publish(Bool(data=self._pause))
 
     def _latest(self, key: str):
         got = self._last.get(key)
@@ -93,6 +131,64 @@ class Ros2Backend(Backend):
         msg.linear.x = float(linear)
         msg.angular.z = float(angular)
         self._cmd.publish(msg)
+
+    def set_pause(self, on: bool) -> None:
+        self._pause = on
+        self._pause_pub.publish(Bool(data=on))
+
+    def pose(self) -> dict:
+        try:
+            t = self._tf.lookup_transform("map", "base_link", Time())
+        except TransformException as e:
+            raise Unavailable(f"no map -> base_link: {e}") from None
+        q, p = t.transform.rotation, t.transform.translation
+        return {"x": p.x, "y": p.y, "yaw": math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)),
+                "frame_id": "map"}
+
+    def laser_pose(self, frame: str, sensor_frame: str, stamp: float) -> dict:
+        # at the scan's own time, so the scan lines up with the map even while the robot turns;
+        # the latest transform when that time is not in the buffer (yet)
+        t = None
+        for when in (Time(nanoseconds=int(stamp * 1e9)), Time()):
+            try:
+                t = self._tf.lookup_transform(frame, sensor_frame, when)
+                break
+            except TransformException as e:
+                err = e
+        if t is None:
+            raise Unavailable(f"no {frame} -> {sensor_frame}: {err}")
+        q, p = t.transform.rotation, t.transform.translation
+        return {"x": p.x, "y": p.y, "yaw": math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))}
+
+    def grid(self) -> dict:
+        if not self._maps:
+            raise Unavailable("no map: start mapping or localization")
+        topic, (version, m) = max(self._maps.items(), key=lambda kv: kv[1][0])
+        if self._grid_cache is None or self._grid_cache[0] != version:
+            info = m.info
+            self._grid_cache = (version, {
+                "version": version, "source": topic, "width": info.width, "height": info.height,
+                "resolution": info.resolution, "origin_x": info.origin.position.x,
+                "origin_y": info.origin.position.y,
+                "cells": bytes(m.data.tobytes() if hasattr(m.data, "tobytes") else bytes(v & 0xFF for v in m.data))})
+        return self._grid_cache[1]
+
+    def detections(self) -> dict:
+        got = self._last.get("detections")
+        if got is None:
+            raise Unavailable("no detector running (nothing on /detections)")
+        age = time.monotonic() - got[0]
+        if age > DETECTIONS_MAX_AGE:
+            raise Unavailable(f"last detections are {age:.1f} s old")
+        m = got[1]
+        boxes = []
+        for d in m.detections:
+            best = max(d.results, key=lambda r: r.hypothesis.score, default=None)
+            boxes.append({"class_id": best.hypothesis.class_id if best else d.id,
+                          "score": round(best.hypothesis.score, 3) if best else None,
+                          "cx": d.bbox.center.position.x, "cy": d.bbox.center.position.y,
+                          "w": d.bbox.size_x, "h": d.bbox.size_y})
+        return {"stamp": _stamp(m.header), "frame_id": m.header.frame_id, "boxes": boxes}
 
     def hold_zero(self) -> None:
         self._base.publish(Twist())

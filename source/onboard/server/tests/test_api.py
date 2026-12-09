@@ -88,6 +88,27 @@ def test_snapshot_is_png(client):
     assert base64.b64decode(snap["data"]).startswith(b"\x89PNG")
 
 
+def test_map_sent_once_then_unchanged(client):
+    import zlib
+    m = call(client, "map")
+    cells = zlib.decompress(base64.b64decode(m["cells"]))
+    assert len(cells) == m["width"] * m["height"]
+    assert {0, 100, 255} <= set(cells)                         # free room, walls, unknown border
+    assert call(client, "map", since=m["version"]) == {"version": m["version"], "unchanged": True}
+
+
+def test_pose_and_detections(client):
+    pose = call(client, "pose")
+    assert pose["frame_id"] == "map" and {"x", "y", "yaw"} <= set(pose)
+    box = call(client, "detections")["boxes"][0]
+    assert {"class_id", "score", "cx", "cy", "w", "h"} <= set(box)
+
+
+def test_pause_in_monitor_state(client):
+    assert call(client, "pause", on=True) == {"paused": True}
+    assert call(client, "pause", on=False) == {"paused": False}
+
+
 def test_topics_and_echo(client):
     assert "/scan" in {t["name"] for t in call(client, "topics")}
     assert "x" in call(client, "echo", topic="/odom")
@@ -109,3 +130,9 @@ def test_stream_readonly(client):
 def test_stream_refuses_motion(client):
     with client.websocket_connect("/stream/drive") as ws:
         assert ws.receive_json()["fatal"] is True
+
+
+def test_live_view_in_one_call(client):
+    out = call(client, "live")
+    assert {"odom", "scan", "pose"} <= set(out)
+    assert out["scan"]["pose_odom"] is not None and "yaw" in out["scan"]["pose_map"]

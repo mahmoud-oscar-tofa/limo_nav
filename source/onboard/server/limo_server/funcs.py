@@ -7,10 +7,11 @@ import base64
 import math
 import threading
 import time
+import zlib
 
 from . import __version__
 from .backends.base import Backend
-from .registry import expose
+from .registry import Unavailable, expose
 
 STOP_REPEATS = 3
 
@@ -87,6 +88,7 @@ class LimoFuncs:
         self._max_angular = max_angular
         self._max_duration = max_duration
         self._estop = False
+        self._paused = False
         self._motion = MotionGuard(backend.set_velocity, hold=backend.hold_zero)
 
     def close(self) -> None:
@@ -95,7 +97,8 @@ class LimoFuncs:
 
     def state(self) -> dict:
         """Short state for the job monitor and discovery (not a client function)."""
-        return {"estop": self._estop, "driving": self._motion.active, "connected": self._backend.connected}
+        return {"estop": self._estop, "paused": self._paused, "driving": self._motion.active,
+                "connected": self._backend.connected}
 
     # system
 
@@ -154,6 +157,16 @@ class LimoFuncs:
         self._backend.set_estop(on)
         return {"estop": on}
 
+    @expose("safety")
+    def pause(self, on: bool = True) -> dict:
+        """Pause: hold Nav2, the VLA and recoveries (the robot stops where it is) while drive and the
+        gamepad still work. Tests and the mission wait and go on where they were after on=false."""
+        self._paused = on
+        self._backend.set_pause(on)
+        if on:      # twist_mux holds Nav2 from now on; a few zeros on the teleop input (which the pause
+            self._motion.stop()     # lets through) stop the base now instead of after its 0.5 s watchdog
+        return {"paused": on}
+
     # sensors
 
     @expose("sensors", readonly=True)
@@ -170,6 +183,46 @@ class LimoFuncs:
         s["ranges"] = [r if math.isfinite(r) else None for r in s["ranges"][::step]]
         s["angle_increment"] *= step
         return s
+
+    @expose("sensors", readonly=True)
+    def live(self, step: int = 1) -> dict:
+        """odom, the latest scan, and where the LiDAR was when it took it (scan.pose_map while
+        something localizes, scan.pose_odom) plus the robot's pose in the map: one call for a live
+        view in which scan and robot line up."""
+        o = self._backend.odom()
+        s = self.scan(step)
+        for key, frame in (("pose_map", "map"), ("pose_odom", o.get("frame_id") or "odom")):
+            try:
+                s[key] = self._backend.laser_pose(frame, s["frame_id"], s["stamp"])
+            except Unavailable:
+                s[key] = None
+        try:
+            pose = self._backend.pose()
+        except Unavailable:
+            pose = None
+        return {"odom": o, "scan": s, "pose": pose}
+
+    @expose("sensors", readonly=True)
+    def pose(self) -> dict:
+        """Robot pose in the map (x, y in m, yaw in rad) while mapping or localization runs."""
+        return self._backend.pose()
+
+    @expose("sensors", readonly=True)
+    def map(self, since: int = 0) -> dict:
+        """The current map. Pass the version you have as since: while it is the same, only
+        {"version", "unchanged": true} comes back. cells: zlib + base64 of one byte per cell, row by
+        row from (origin_x, origin_y): 0-100 occupied percentage, 255 unknown."""
+        g = self._backend.grid()
+        if since and since == g["version"]:
+            return {"version": g["version"], "unchanged": True}
+        out = {k: v for k, v in g.items() if k != "cells"}
+        out["cells"] = base64.b64encode(zlib.compress(g["cells"], 6)).decode()
+        return out
+
+    @expose("sensors", readonly=True)
+    def detections(self) -> dict:
+        """Latest object detections in camera image pixels: boxes [{class_id, score, cx, cy, w, h}]."""
+        return self._backend.detections()
 
     @expose("sensors", readonly=True)
     def snapshot(self) -> dict:

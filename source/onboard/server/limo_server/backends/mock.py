@@ -1,7 +1,8 @@
 """Simulated LIMO for working without the robot.
 
 A point robot in a 6 x 4 m empty room: velocity commands move it (unicycle model),
-the scan is ray-cast to the walls and the camera returns a generated PNG.
+the scan is ray-cast to the walls and the camera returns a generated PNG. The map is the room
+(already known, in the map frame = odom), and a "detector" sees the marker in the camera image.
 """
 import math
 import random
@@ -18,6 +19,8 @@ ROOM = (-1.0, 5.0, -2.0, 2.0)  # x_min, x_max, y_min, y_max of the walls (m); ro
 BEAMS = 263
 ANGLE_MIN = -1.919862
 RANGE_MIN, RANGE_MAX = 0.03, 12.0
+MAP_RES, MAP_MARGIN = 0.05, 0.5            # m per cell; unknown border around the room
+CAMERA_W, CAMERA_H = 160, 120
 
 # Planned interface from docs/project.md, so clients can explore names and types before the robot is connected
 TOPICS = [
@@ -42,7 +45,9 @@ class MockBackend(Backend):
         self._x = self._y = self._yaw = 0.0
         self._v = self._w = 0.0
         self.estop = False
+        self.paused = False
         self._t = time.monotonic()
+        self._grid = None
 
     @property
     def connected(self) -> bool:
@@ -68,6 +73,42 @@ class MockBackend(Backend):
     def set_estop(self, on: bool) -> None:
         self.estop = on
 
+    def set_pause(self, on: bool) -> None:
+        self.paused = on
+
+    def pose(self) -> dict:
+        o = self.odom()
+        return {"x": o["x"], "y": o["y"], "yaw": o["yaw"], "frame_id": "map"}
+
+    def laser_pose(self, frame: str, sensor_frame: str, stamp: float) -> dict:
+        o = self.odom()       # the mock's scan is traced from the robot's centre, in both frames
+        return {"x": o["x"], "y": o["y"], "yaw": o["yaw"]}
+
+    def grid(self) -> dict:
+        if self._grid is None:
+            x0, x1, y0, y1 = ROOM
+            ox, oy = x0 - MAP_MARGIN, y0 - MAP_MARGIN
+            w = round((x1 - x0 + 2 * MAP_MARGIN) / MAP_RES)
+            h = round((y1 - y0 + 2 * MAP_MARGIN) / MAP_RES)
+            cells = bytearray()
+            for j in range(h):
+                y = oy + (j + 0.5) * MAP_RES
+                for i in range(w):
+                    x = ox + (i + 0.5) * MAP_RES
+                    inside = x0 < x < x1 and y0 < y < y1
+                    wall = (x0 - MAP_RES <= x <= x1 + MAP_RES and y0 - MAP_RES <= y <= y1 + MAP_RES) and not inside
+                    cells.append(100 if wall else (0 if inside else 255))
+            self._grid = {"version": 1, "source": "/map", "width": w, "height": h, "resolution": MAP_RES,
+                          "origin_x": ox, "origin_y": oy, "cells": bytes(cells)}
+        return self._grid
+
+    def detections(self) -> dict:
+        with self._lock:
+            self._advance()
+            stripe = _stripe(self._yaw)
+        return {"stamp": time.time(), "frame_id": "camera_color_optical_frame",
+                "boxes": [{"class_id": "marker", "score": 0.9, "cx": stripe, "cy": CAMERA_H / 2, "w": 14, "h": 40}]}
+
     def odom(self) -> dict:
         with self._lock:
             self._advance()
@@ -90,8 +131,8 @@ class MockBackend(Backend):
         with self._lock:
             self._advance()
             yaw = self._yaw
-        w, h = 160, 120
-        stripe = int((yaw + math.pi) / (2 * math.pi) * w)  # a marker that moves as the robot turns
+        w, h = CAMERA_W, CAMERA_H
+        stripe = _stripe(yaw)                               # a marker that moves as the robot turns
         rows = []
         for r in range(h):
             row = bytearray()
@@ -114,6 +155,10 @@ class MockBackend(Backend):
         if topic == "/scan":
             return self.scan()
         raise Unavailable(f"mock backend has no data for {topic}")
+
+
+def _stripe(yaw: float) -> int:
+    return int((yaw + math.pi) / (2 * math.pi) * CAMERA_W)
 
 
 def _ray_to_walls(x: float, y: float, angle: float) -> float:

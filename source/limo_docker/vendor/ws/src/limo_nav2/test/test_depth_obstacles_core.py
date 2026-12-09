@@ -104,3 +104,24 @@ def test_noisier_depth_far_out_gives_few_false_cells():
     pts = points(render(noise=0.006, seed=5))       # 0.6 %: 1.2 cm at 2 m
     _, low, _ = classify(pts, fit_floor(pts))
     assert len(low) <= 2
+
+
+def test_box_face_far_away_with_noise_is_not_low():
+    """On the robot (Dabai DC1): a case 1.8 m ahead in front of a wall gave 1-3 "low" cells per frame
+    on its face, 0.18-0.23 m high, which piled up in the map. Depth noise (2 % there) spreads the face
+    over neighbouring cells; the ones with only upper points looked like an overhang the LiDAR misses.
+    Judged only by their own cell, these frames give about 3 such cells each."""
+    box = ((1.8, 2.2), (-0.2, 0.2), (0.0, 0.30))
+    wall = ((2.6, 2.7), (-3.0, 3.0), (0.0, 1.5))
+    for seed in range(10):
+        pts = points(render([box, wall], noise=0.02, seed=seed))
+        obstacles, low, _ = classify(pts, fit_floor(pts))
+        assert len(obstacles) > 0
+        assert len(low) == 0, (seed, low)
+
+
+def test_stick_next_to_nothing_is_still_low_with_noise():
+    for seed in range(3):
+        pts = points(render([stick(1.2)], noise=0.005, seed=seed))
+        _, low, _ = classify(pts, fit_floor(pts))
+        assert len(low) >= 4 and np.all(np.abs(low[:, 0] - 1.22) < 0.1)

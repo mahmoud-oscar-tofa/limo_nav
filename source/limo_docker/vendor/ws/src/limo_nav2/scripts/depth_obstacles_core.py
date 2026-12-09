@@ -68,7 +68,10 @@ def classify(points, floor=(0.0, 0.0, 0.0), cell=0.05, min_height=0.015, height_
     """Cells (centre x, y and the highest point) of a grid on the floor:
       obstacles  something between min_height (+ height_per_m per m away: depth noise grows with
                  the distance) and max_height over the floor, in at least min_points points
-      low        obstacles with no point near the LiDAR's height: the LiDAR does not see them
+      low        obstacles with no point near the LiDAR's height in their cell or the 8 around it:
+                 the LiDAR does not see them. The neighbours count too because a wall or a box face
+                 the LiDAR sees spreads over two cells with depth noise (2 cm at 2 m): the cell
+                 that gets only its upper points would otherwise be "low" (a phantom in the map)
       floor      cells that show only floor (at least min_points points)
     Each an (N, 3) array."""
     a, b, c = floor
@@ -102,5 +105,11 @@ def classify(points, floor=(0.0, 0.0, 0.0), cell=0.05, min_height=0.015, height_
         cy = (k % 200000 - 100000 + 0.5) * cell
         return np.stack([cx, cy, z], axis=1) if len(k) else np.zeros((0, 3))
 
+    # cells with a point at the LiDAR's height (any point, not only the ones that make obstacles)
+    seen = np.unique(key[inside & (np.abs(h - lidar_height) <= lidar_band)])
+    seen_near = olidar.copy()
+    for dx in (-1, 0, 1):
+        for dy in (-1, 0, 1):
+            seen_near |= np.isin(ok + dx * 200000 + dy, seen)
     obstacles = centres(ok, otop)
-    return obstacles, obstacles[~olidar], centres(fk, np.zeros(len(fk)))
+    return obstacles, obstacles[~seen_near], centres(fk, np.zeros(len(fk)))

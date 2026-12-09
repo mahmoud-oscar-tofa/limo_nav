@@ -95,6 +95,8 @@ the robot is. The heading from `odom_fused` is trusted: on the real robot the gy
 slam_toolbox agreed within 1-2° over 90° turns, so a match that turns the robot more than ~10° away
 from it scores low (`angle_variance_penalty` 0.05, `minimum_angle_penalty` 0.3; slam_toolbox's 1.0
 and 0.9 let a match 30° off cost only 10 %, and in a busy classroom part of the map was drawn 35°
-rotated). Loop closures only snap on clear matches (response 0.5 / 0.6), a cell is a wall only when a
+rotated). The wheel distance is trusted the same way (`distance_variance_penalty` 0.02,
+`minimum_distance_penalty` 0.3: with 0.5 / 0.5 every scan could slide the pose 25 cm towards the
+chair legs that fitted best, 1.9 m in 1.5 min on the robot). Loop closures only snap on clear matches (response 0.5 / 0.6), a cell is a wall only when a
 quarter of the beams through it end there (`occupancy_threshold` 0.25: people walking past are not
 drawn), and returns past 6 m (through windows and doors) are not used.

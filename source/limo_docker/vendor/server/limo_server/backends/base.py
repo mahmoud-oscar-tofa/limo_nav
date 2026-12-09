@@ -1,6 +1,8 @@
 """What every backend (mock or real robot) has to provide."""
 from abc import ABC, abstractmethod
 
+from ..registry import Unavailable
+
 
 class Backend(ABC):
     name = "base"
@@ -33,6 +35,31 @@ class Backend(ABC):
     @abstractmethod
     def echo(self, topic: str, timeout: float) -> dict:
         """One message from any topic, converted to a dict."""
+
+    # Optional: what a stack running on the robot provides (localization, a map, a detector). A
+    # backend without it raises Unavailable, which clients show as "not running".
+
+    def pose(self) -> dict:
+        """Robot pose in the map frame: x, y, yaw, frame_id. Unavailable while nothing localizes."""
+        raise Unavailable("no map -> base_link: nothing localizes the robot")
+
+    def laser_pose(self, frame: str, sensor_frame: str, stamp: float) -> dict:
+        """Where sensor_frame was in frame at stamp (x, y, yaw). Unavailable without that transform."""
+        raise Unavailable(f"no {frame} -> {sensor_frame}")
+
+    def grid(self) -> dict:
+        """The map: version (changes with every new map), source, width, height, resolution,
+        origin_x, origin_y and cells (bytes, row by row from origin_x/origin_y: 0-100 occupied
+        percentage, 255 unknown)."""
+        raise Unavailable("no map")
+
+    def detections(self) -> dict:
+        """Latest object detections: stamp, frame_id and boxes [{class_id, score, cx, cy, w, h}] in
+        image pixels. Unavailable while no detector publishes."""
+        raise Unavailable("no detector running")
+
+    def set_pause(self, on: bool) -> None:
+        """on: hold the autonomous velocity sources (Nav2, VLA, recovery) but not teleop; off: release."""
 
     def set_estop(self, on: bool) -> None:
         """on: block every other velocity source and cancel goals; off: release. Default: nothing

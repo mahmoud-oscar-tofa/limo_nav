@@ -10,6 +10,26 @@ import numpy as np
 OCCUPIED = 65          # like Nav2's static layer: from this value up a cell is an obstacle
 
 
+def neighbours(mask):
+    """How many of the 8 neighbours of each cell are True."""
+    m = np.pad(mask.astype(np.uint8), 1)
+    h, w = mask.shape
+    return sum(m[1 + dr:1 + dr + h, 1 + dc:1 + dc + w] for dr in (-1, 0, 1) for dc in (-1, 0, 1)
+               if dr or dc)
+
+
+def clean(data):
+    """slam_toolbox's map without its noise: a lone occupied cell in free space (a stray return) and a
+    lone unknown cell in free space (a gap between beams) are free."""
+    free = (data >= 0) & (data < OCCUPIED)
+    occ = data >= OCCUPIED
+    out = data.copy()
+    n_free = neighbours(free)
+    out[occ & (neighbours(occ) == 0) & (n_free >= 6)] = 0
+    out[(data < 0) & (n_free >= 6)] = 0
+    return out
+
+
 class Grid:
     """Geometry of an OccupancyGrid: resolution, origin (m) and size (cells)."""
 
@@ -50,28 +70,43 @@ def move_into(values, old, new, fill=0):
 
 
 class LiveGrid:
-    """slam_toolbox's map, minus the obstacles the LiDAR now sees through, plus virtual walls.
+    """slam_toolbox's map, cleaned of noise, kept up to date with what the sensors see now, plus
+    virtual walls.
 
-    votes: scans in which a beam passed through an occupied cell (thin crossing, the beam ending at
-    least `beyond` m further on) before the cell counts as gone. A beam ending on the cell resets it.
+    Gone: votes = scans in which a beam passed through an occupied cell (thin crossing, the beam
+    ending at least `beyond` m further on) before the cell counts as gone. A beam ending on the
+    cell resets it.
+    New: add_votes = scans in which a beam ended on a free cell (within add_range m, away from the
+    map's walls) before the cell counts as an obstacle; each beam passing through takes one back.
+    Low: low_votes = depth frames (add_low) in which the camera saw something lower than the LiDAR on
+    a cell; each frame in which it saw the floor there takes one back. The LiDAR never clears them.
     """
 
-    def __init__(self, votes=10, beyond=0.3, max_crossing=0.15, max_trace=4.0):
+    def __init__(self, votes=10, beyond=0.3, max_crossing=0.15, max_trace=4.0, add_votes=5, add_range=3.0,
+                 low_votes=2):
         self.need, self.beyond, self.max_crossing, self.max_trace = votes, beyond, max_crossing, max_trace
+        self.add_votes, self.add_range, self.low_votes = add_votes, add_range, low_votes
         self.grid = None
-        self.base = None              # the map from slam_toolbox
-        self.votes = None
+        self.base = None              # the map from slam_toolbox, cleaned
+        self.votes = None             # gone
+        self.hits = None              # new
+        self.low = None               # low, from the depth camera
+        self.near_wall = None         # cells of the map's walls and next to them: never "new"
         self.virtual = []             # (x, y) of virtual wall points, map frame
 
     # -------------------------------------------------- input
 
     def set_map(self, grid, data):
-        data = np.asarray(data, dtype=np.int8).reshape(grid.height, grid.width)
+        data = clean(np.asarray(data, dtype=np.int8).reshape(grid.height, grid.width))
         if self.grid is None:
-            self.votes = np.zeros((grid.height, grid.width), dtype=np.uint8)
+            self.votes, self.hits, self.low = (np.zeros((grid.height, grid.width), dtype=np.uint8) for _ in range(3))
         elif not grid.same(self.grid):
-            self.votes = move_into(self.votes, self.grid, grid)
+            self.votes, self.hits, self.low = (move_into(a, self.grid, grid) for a in (self.votes, self.hits, self.low))
         self.grid, self.base = grid, data
+        near = data >= OCCUPIED
+        for _ in range(2):            # 2 cells (10 cm): the localization is a few cm off at times
+            near = near | (neighbours(near) > 0)
+        self.near_wall = near
 
     def add_virtual(self, points):
         self.virtual.extend((float(x), float(y)) for x, y in points)
@@ -87,7 +122,7 @@ class LiveGrid:
         if self.grid is None or len(ranges) == 0:
             return False
         g = self.grid
-        before = self.freed()
+        before = (self.freed(), self.added())
         angles, ranges = np.asarray(angles, dtype=float), np.asarray(ranges, dtype=float)
         step = g.res / 2
         n_samples = int(self.max_trace / step) + 1
@@ -118,6 +153,14 @@ class LiveGrid:
                 v = self.votes.reshape(-1)
                 v[flat] = np.minimum(v[flat].astype(np.int32) + 1, 255).astype(np.uint8)
 
+        # new obstacles: a beam passing through a cell takes a hit back (up to 2 cells before its end)
+        through = (s[None, :] <= np.minimum(ranges - 2 * g.res, self.max_trace)[:, None]) & (cols >= 0) & \
+            (cols < g.width) & (rows >= 0) & (rows < g.height)
+        if through.any():
+            flat = np.unique(rows[through] * g.width + cols[through])
+            h = self.hits.reshape(-1)
+            h[flat] = np.maximum(h[flat].astype(np.int16) - 1, 0).astype(np.uint8)
+
         # where a beam ends, something is there: those cells (and their neighbours) are not gone
         ex = lx + np.cos(angles) * ranges
         ey = ly + np.sin(angles) * ranges
@@ -128,7 +171,56 @@ class LiveGrid:
                 r, c = er + dr, ec + dc
                 ok = (c >= 0) & (c < g.width) & (r >= 0) & (r < g.height)
                 self.votes[r[ok], c[ok]] = 0
-        return not np.array_equal(before, self.freed())
+        ok = (ec >= 0) & (ec < g.width) & (er >= 0) & (er < g.height) & (ranges <= self.add_range)
+        flat = np.unique(er[ok] * g.width + ec[ok])
+        flat = flat[~self.near_wall.reshape(-1)[flat] & (self.base.reshape(-1)[flat] >= 0)]
+        h = self.hits.reshape(-1)
+        h[flat] = np.minimum(h[flat].astype(np.int16) + 2, 2 * self.add_votes).astype(np.uint8)
+        after = (self.freed(), self.added())
+        return not (np.array_equal(before[0], after[0]) and np.array_equal(before[1], after[1]))
+
+    def add_low(self, obstacles, floor):
+        """One depth frame: (x, y) map points where the camera saw something lower than the LiDAR,
+        and where it saw the floor. Returns True if the set of low obstacle cells changed."""
+        if self.grid is None:
+            return False
+        before = self.low_cells()
+        for points, step in ((floor, -1), (obstacles, 2)):
+            flat = self._flat(points)
+            if len(flat):
+                v = self.low.reshape(-1)
+                v[flat] = np.clip(v[flat].astype(np.int16) + step, 0, 2 * self.low_votes).astype(np.uint8)
+        return not np.array_equal(before, self.low_cells())
+
+    def free_robot(self, x, y, radius):
+        """Where the robot stands nothing else can: no low obstacle within radius of (x, y). (A wrong
+        mark under the robot would hold it for ever: every move collides.)"""
+        if self.grid is None:
+            return
+        g = self.grid
+        k = int(math.ceil(radius / g.res))
+        here = g.cell(x, y)
+        if here is None:
+            return
+        r0, c0 = here
+        rows, cols = np.ogrid[max(r0 - k, 0):min(r0 + k + 1, g.height), max(c0 - k, 0):min(c0 + k + 1, g.width)]
+        near = (rows - r0) ** 2 + (cols - c0) ** 2 <= k * k
+        self.low[rows, cols] = np.where(near, 0, self.low[rows, cols])
+
+    def clear_low(self):
+        n = int(self.low_cells().sum()) if self.grid is not None else 0
+        if self.grid is not None:
+            self.low[:] = 0
+        return n
+
+    def _flat(self, points):
+        """Flat indices (unique) of the cells under (x, y) points."""
+        pts = np.asarray(points, dtype=float).reshape(-1, 2)
+        g = self.grid
+        c = np.floor((pts[:, 0] - g.ox) / g.res).astype(np.int64)
+        r = np.floor((pts[:, 1] - g.oy) / g.res).astype(np.int64)
+        ok = (c >= 0) & (c < g.width) & (r >= 0) & (r < g.height)
+        return np.unique(r[ok] * g.width + c[ok])
 
     # -------------------------------------------------- output
 
@@ -137,6 +229,18 @@ class LiveGrid:
         if self.grid is None:
             return None
         return (self.votes >= self.need) & (self.base >= OCCUPIED)
+
+    def added(self):
+        """Free cells of the map where the LiDAR now sees something (bool array)."""
+        if self.grid is None:
+            return None
+        return (self.hits >= self.add_votes) & ~self.near_wall
+
+    def low_cells(self):
+        """Cells where the depth camera sees something lower than the LiDAR (bool array)."""
+        if self.grid is None:
+            return None
+        return self.low >= self.low_votes
 
     def virtual_cells(self):
         if self.grid is None:
@@ -148,13 +252,16 @@ class LiveGrid:
         """The map to plan on (int8 array)."""
         out = self.base.copy()
         out[self.freed()] = 0
+        out[self.added() | self.low_cells()] = 100
         for r, c in self.virtual_cells():
             out[r, c] = 100
         return out
 
     def virtual_only(self):
-        """Unknown everywhere except the virtual walls (for the local costmap's static layer)."""
+        """Unknown everywhere except what the LiDAR cannot see, the virtual walls and the low obstacles
+        (for the local costmap's static layer)."""
         out = np.full((self.grid.height, self.grid.width), -1, dtype=np.int8)
+        out[self.low_cells()] = 100
         for r, c in self.virtual_cells():
             out[r, c] = 100
         return out

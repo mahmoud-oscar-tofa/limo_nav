@@ -8,6 +8,7 @@ install(DIRECTORY behavior_trees config launch
 )
 
 install(PROGRAMS scripts/live_map.py scripts/bump_guard.py scripts/live_map_core.py
+  scripts/depth_obstacles.py scripts/depth_obstacles_core.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

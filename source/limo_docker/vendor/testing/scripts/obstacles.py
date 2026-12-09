@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Moving objects and walls lower than the LiDAR (limo_nav2 live_map + bump_guard).
+"""Moving objects and obstacles lower than the LiDAR (limo_nav2 live_map, depth_obstacles, bump_guard).
 
 Start: the robot on the start mark, localized (localization job), facing +x of the map. The spot is
 straight ahead between the robot and the goal (defaults: spot 1.5 m, goal 3 m ahead).
@@ -10,12 +10,17 @@ straight ahead between the robot and the goal (defaults: spot 1.5 m, goal 3 m ah
   gone  the box has been taken away; the robot is still at the goal. PASS: it drives back to the start
         without a bump and the costmap is free at the spot again (the map follows moving objects).
   low   a board lower than the LiDAR (under 0.10 m, e.g. a 5-8 cm plank) lies across the way at the
-        spot. PASS: the robot runs into it, marks it (bump_guard), backs up and still reaches the goal
-        by going around. Then it drives back to the start (around the marked wall).
+        spot. PASS: it is marked in /map_live, by the depth camera before the robot gets there
+        (depth_obstacles) or after running into it (bump_guard: marks it, backs up), and the robot
+        reaches the goal by going around it, then drives back to the start around it.
+  stick a stick (3-4 cm high) lies across the way at the spot. PASS as low; a bump is reported
+        (only the depth camera can see a stick this low before the robot gets there).
+  low and stick start by clearing the marks of earlier runs (live_map's ~/clear_virtual).
 
   python3 scripts/obstacles.py box  --spot 1.5,0 --goal 3,0
   python3 scripts/obstacles.py gone --spot 1.5,0
   python3 scripts/obstacles.py low  --spot 1.5,0 --goal 3,0
+  python3 scripts/obstacles.py stick --spot 1.5,0 --goal 3,0
   (simulation: add --ros-args -p use_sim_time:=true)
 """
 import argparse
@@ -38,12 +43,13 @@ FREE_BELOW = 50    # half-way: inflation around an obstacle is higher right next
 
 
 class Costmap:
-    """Latest global costmap (as Nav2 publishes it: an OccupancyGrid, 1 Hz)."""
+    """Latest global costmap (as Nav2 publishes it: an OccupancyGrid, 1 Hz), or another grid."""
 
-    def __init__(self, node):
+    def __init__(self, node, topic='/global_costmap/costmap', latched=False):
         self.msg = None
-        qos = QoSProfile(depth=1, durability=DurabilityPolicy.VOLATILE, reliability=ReliabilityPolicy.RELIABLE)
-        node.create_subscription(OccupancyGrid, '/global_costmap/costmap', self.on_msg, qos)
+        durability = DurabilityPolicy.TRANSIENT_LOCAL if latched else DurabilityPolicy.VOLATILE
+        qos = QoSProfile(depth=1, durability=durability, reliability=ReliabilityPolicy.RELIABLE)
+        node.create_subscription(OccupancyGrid, topic, self.on_msg, qos)
 
     def on_msg(self, msg):
         self.msg = msg
@@ -92,7 +98,7 @@ def false_bumps(bumps):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('part', choices=['box', 'gone', 'low'])
+    parser.add_argument('part', choices=['box', 'gone', 'low', 'stick'])
     parser.add_argument('--spot', type=point, default=(1.5, 0.0), help='x,y of the box / low board (map)')
     parser.add_argument('--goal', type=point, default=(3.0, 0.0), help='x,y of the goal (map)')
     parser.add_argument('--start', type=point, default=(0.0, 0.0), help='x,y of the start mark (map)')
@@ -101,6 +107,7 @@ def main():
     nav = BasicNavigator('obstacles_test')
     sensors = Sensors(nav)
     costmap = Costmap(nav)
+    live_map = Costmap(nav, '/map_live', latched=True)     # what live_map keeps: low obstacles, virtual walls
     bumps = []
     nav.create_subscription(PolygonStamped, '/nav/bump', bumps.append, 10)
     nav.nav_to_pose_client.wait_for_server()
@@ -143,17 +150,23 @@ def main():
               f'{false_bumps(bumps)}', flush=True)
 
     else:
-        print(f'low: driving to ({gx:.2f}, {gy:.2f}) over the low board at ({sx:.2f}, {sy:.2f})', flush=True)
+        part = args.part
+        thing = 'low board' if part == 'low' else 'stick'
+        clear_virtual(nav)
+        print(f'{part}: driving to ({gx:.2f}, {gy:.2f}) over the {thing} at ({sx:.2f}, {sy:.2f})', flush=True)
         row = go(nav, sensors, (gx, gy, heading))
+        spin_for(nav, 1.0)
         n = len(bumps)
-        print(f'   {n} bump(s) marked', flush=True)
-        result('obstacles', part='low', bumps=n, reached=row[0], time_s=row[1], pos_err_m=row[2])
-        print('low: back to the start, around the marked wall', flush=True)
+        marked = (live_map.cost_near(sx, sy) or 0) >= 100
+        how = (f'marked after {n} bump(s)' if n else 'seen by the depth camera') if marked else 'NOT MARKED'
+        print(f'   {thing} {how}', flush=True)
+        result('obstacles', part=part, marked=marked, bumps=n, reached=row[0], time_s=row[1], pos_err_m=row[2])
+        print(f'{part}: back to the start, around it', flush=True)
         back = go(nav, sensors, (*args.start, heading))
-        result('obstacles', part='low_back', bumps=len(bumps), reached=back[0], time_s=back[1], pos_err_m=back[2])
-        ok = n >= 1 and row[0] and back[0]
-        why = 'no bump: the board was not in the way, or it was not noticed' if n == 0 else f'{n} bump(s)'
-        print(('PASS' if ok else 'FAIL') + f': {why}; goal {"reached" if row[0] else "not reached"}, '
+        result('obstacles', part=f'{part}_back', bumps=len(bumps), reached=back[0], time_s=back[1],
+               pos_err_m=back[2])
+        ok = marked and row[0] and back[0]
+        print(('PASS' if ok else 'FAIL') + f': {thing} {how}; goal {"reached" if row[0] else "not reached"}, '
               f'back {"reached" if back[0] else "not reached"}', flush=True)
 
     set_speed(nav, 0.5)

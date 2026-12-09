@@ -23,7 +23,7 @@ from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
 from rcl_interfaces.msg import Parameter, ParameterType
 from rcl_interfaces.srv import SetParameters
 
-from common import Sensors, init, now, result, spin_for, summary, wait_clock, wait_for, write_csv
+from common import Sensors, init, now, pause_of, result, spin_for, summary, wait_clock, wait_for, write_csv
 
 
 def pose_msg(nav, x, y, yaw):
@@ -54,18 +54,31 @@ GOAL_TIMEOUT = 300.0        # s of robot time for one goal; then it is cancelled
 GOAL_WALL_TIMEOUT = 900.0   # s of wall time, in case the clock or Nav2's answer stops coming
 
 
+def cancel(nav):
+    """Cancel the running goal, at most 5 s (BasicNavigator.cancelTask() would wait without a limit)."""
+    if nav.goal_handle is not None:
+        rclpy.spin_until_future_complete(nav, nav.goal_handle.cancel_goal_async(), timeout_sec=5.0)
+
+
 def go(nav, sensors, goal, truth_goal=None):
     """Drive to goal (x, y, yaw in map). Returns a result row: ok, time, map errors, true errors."""
     wait_clock(nav)
-    t0 = now(nav)
+    pause = pause_of(nav)
+    t0, paused = now(nav), 0.0         # the time of a pause is left out
     wall_end = time.monotonic() + GOAL_WALL_TIMEOUT
     nav.goToPose(pose_msg(nav, *goal))
     timed_out = False
     while not nav.isTaskComplete():
-        if now(nav) - t0 > GOAL_TIMEOUT or time.monotonic() > wall_end:
-            print(f'   no answer from Nav2 after {now(nav) - t0:.0f} s: cancelling the goal', flush=True)
-            if nav.goal_handle is not None:   # BasicNavigator.cancelTask() would wait without a limit
-                rclpy.spin_until_future_complete(nav, nav.goal_handle.cancel_goal_async(), timeout_sec=5.0)
+        if pause.on:                    # Nav2 is held anyway (twist_mux): cancel, wait, send it again
+            cancel(nav)
+            wall_pause = time.monotonic()
+            paused += pause.wait(nav)
+            wall_end += time.monotonic() - wall_pause
+            nav.goToPose(pose_msg(nav, *goal))
+            continue
+        if now(nav) - t0 - paused > GOAL_TIMEOUT or time.monotonic() > wall_end:
+            print(f'   no answer from Nav2 after {now(nav) - t0 - paused:.0f} s: cancelling the goal', flush=True)
+            cancel(nav)
             timed_out = True
             break
     result = None if timed_out else nav.getResult()
@@ -77,7 +90,7 @@ def go(nav, sensors, goal, truth_goal=None):
     tp = sensors.truth_pose()
     if tp and truth_goal is not None:
         true_err = math.dist(tp[:2], truth_goal[:2])
-    row = [result == TaskResult.SUCCEEDED, round(now(nav) - t0, 1),
+    row = [result == TaskResult.SUCCEEDED, round(now(nav) - t0 - paused, 1),
            round(pos_err, 3), round(math.degrees(yaw_err), 1), round(true_err, 3)]
     print(f'   {"reached" if row[0] else "NOT REACHED"} after {row[1]} s: off by {row[2]} m and {row[3]}°'
           + ('' if math.isnan(true_err) else f' (really {row[4]} m)'), flush=True)

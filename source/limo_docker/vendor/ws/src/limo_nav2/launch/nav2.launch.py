@@ -4,8 +4,10 @@ Needs a map and map -> odom from slam_toolbox (limo_mapping mapping or localizat
 Velocity goes controller/behaviours -> cmd_vel_nav -> velocity smoother -> /nav/nav2_cmd_vel,
 which twist_mux (limo_safety) passes on with the lowest priority.
 
-Also live_map (the map Nav2 plans on, kept up to date: moved objects, virtual walls) and bump_guard
-(walls lower than the LiDAR: marks them and backs up on /nav/recovery_cmd_vel).
+Also live_map (the map Nav2 plans on, kept up to date: moved and new objects, noise cleaned, virtual
+walls, low obstacles), depth_obstacles (the depth camera: obstacles lower than the LiDAR) and
+bump_guard (walls lower than the LiDAR that nothing saw: marks them and backs up on
+/nav/recovery_cmd_vel).
 """
 import os
 
@@ -46,6 +48,7 @@ def generate_launch_description():
                                    os.path.join(share, 'behavior_trees', 'navigate_to_pose.xml')}]),
         Node(package='limo_nav2', executable='live_map.py', name='live_map', parameters=common),
         Node(package='limo_nav2', executable='bump_guard.py', name='bump_guard', parameters=common),
+        Node(package='limo_nav2', executable='depth_obstacles.py', name='depth_obstacles', parameters=common),
         Node(package='limo_mapping', executable='activate', name='activate_navigation', output='screen',
              parameters=[{'use_sim_time': LaunchConfiguration('use_sim_time'), 'node_names': NODES,
                           'call_timeout': 10.0}]),

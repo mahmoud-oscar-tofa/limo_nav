@@ -27,7 +27,10 @@ slam_toolbox:
     min_laser_range: 0.1
     max_laser_range: 8.0           # indoor; the T-mini Pro reaches 12 m but far returns are noisy
     minimum_time_interval: 0.3
-    transform_timeout: 0.2
+    # map -> odom is stamped "last scan + this": with the LiDAR at ~10 Hz and slam_toolbox's delay,
+    # 0.2 s ran out between scans and Nav2's controller failed its TF lookups ("extrapolation into
+    # the future") and aborted the path
+    transform_timeout: 0.5
     tf_buffer_duration: 30.0
     stack_size_to_use: 40000000
     enable_interactive_mode: false

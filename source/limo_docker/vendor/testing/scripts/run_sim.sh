@@ -3,7 +3,7 @@
 #
 #   scripts/run_sim.sh connect [--port 8010] [--sim "<sim args>"] [--gazebo] [--headless]
 #       The simulated robot behind the same connector as the real one: limo_server with sim_jobs.yaml
-#       (same jobs as the robot's), on http://localhost:<port>. Then, on the laptop:
+#       (same jobs as the robot's), on http://127.0.0.1:<port>. Then, on the laptop:
 #         python scripts/run_tests.py --sim
 #       the same test client as for the real robot. Ctrl+C stops the server and the whole sim.
 #
@@ -82,6 +82,14 @@ export GZ_IP=${GZ_IP:-127.0.0.1}
 # no /tf, /clock or the mission's topics. LIMO_DISCOVERY=SUBNET to see the sim from another machine;
 # a terminal that should see the sim's topics needs the same ROS_AUTOMATIC_DISCOVERY_RANGE.
 export ROS_AUTOMATIC_DISCOVERY_RANGE=${LIMO_DISCOVERY:-LOCALHOST}
+# Rendering on the GPU: under WSL2 OpenGL otherwise runs on the CPU (llvmpipe). Gazebo renders the
+# LiDAR and the camera, so on the CPU it took 600 % CPU and ran at 0.36x real time (Nav2's control
+# loop fell to 4 Hz, TF lookups failed); through d3d12 on the GPU: 75 % CPU, 1.0x. LIMO_SIM_GPU=false
+# for the CPU again (no GPU, or a driver problem).
+if [ -e /dev/dxg ] && [ "${LIMO_SIM_GPU:-true}" = true ]; then
+    export GALLIUM_DRIVER=${GALLIUM_DRIVER:-d3d12}
+    export MESA_D3D12_DEFAULT_ADAPTER_NAME=${MESA_D3D12_DEFAULT_ADAPTER_NAME:-NVIDIA}   # the dedicated GPU, not the integrated one
+fi
 # Fast DDS over UDP only, no shared memory: with the sim, Nav2 and the tests on one busy machine its
 # shared-memory transport lost wake-ups: bt_navigator took a goal and only acted on it (and on the
 # cancel) when the next message came in, and lifecycle services did not answer. LIMO_DDS_TRANSPORTS=DEFAULT

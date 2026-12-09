@@ -7,9 +7,10 @@ import time
 
 import rclpy
 from nav_msgs.msg import Odometry
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
+from std_msgs.msg import Bool
 from tf2_ros import Buffer, TransformException, TransformListener
 
 FRONT_EDGE = 0.161   # base_link -> front of the robot (m)
@@ -65,6 +66,34 @@ class Sensors:
         ahead = [r for i, r in enumerate(s.ranges)
                  if abs(s.angle_min + i * s.angle_increment) <= half_angle and s.range_min < r < s.range_max]
         return min(ahead) - (FRONT_EDGE - LASER_X) if ahead else math.inf
+
+
+class Pause:
+    """/safety/pause (the test client's Pause, limo_server pause()): tests stop what they do and wait
+    while it is on, and leave the pause out of their times."""
+
+    def __init__(self, node):
+        self.on = False
+        qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
+        node.create_subscription(Bool, '/safety/pause', lambda m: setattr(self, 'on', m.data), qos)
+
+    def wait(self, node):
+        """If paused: wait until resumed; returns the node-time seconds it waited (0 if not paused)."""
+        if not self.on:
+            return 0.0
+        t = now(node)
+        print('   paused: waiting', flush=True)
+        while self.on:
+            rclpy.spin_once(node, timeout_sec=0.1)
+        print('   resumed', flush=True)
+        return now(node) - t
+
+
+def pause_of(node):
+    """The node's Pause watcher (made once)."""
+    if not hasattr(node, '_limo_pause'):
+        node._limo_pause = Pause(node)
+    return node._limo_pause
 
 
 def now(node):

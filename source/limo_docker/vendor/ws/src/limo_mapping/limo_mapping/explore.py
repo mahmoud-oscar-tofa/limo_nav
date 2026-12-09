@@ -1,0 +1,311 @@
+"""Drive around on its own while slam_toolbox maps: to the edges of the known map (frontiers) the
+robot can reach, until none is left (mode full) or only the big open parts, quickly (mode fast).
+
+  ros2 run limo_mapping explore --ros-args -p mode:=full     every place it can get to, then back
+  ros2 run limo_mapping explore --ros-args -p mode:=fast     big openings first, no turns at the goals,
+                                                             stops after time_limit; then back
+
+Needs mapping.launch.py (slam_toolbox, map -> base_link) and Nav2 (navigate_to_pose, spin). The
+LiDAR only sees forward (-110° to +110°): it turns once at the start, faces each frontier, and in
+full mode turns a full circle at every goal. Goals the robot cannot reach (Nav2 fails, no
+progress within goal_timeout, or it got no closer within stuck_time: going back and forth in front
+of something) are left out from then on; when it got stuck it turns half a circle on the spot before
+the next goal, to see what is around it. Where it cannot turn (a corner would hit the wall it faces)
+it first backs up 0.15 m, slowly: along the track it has just driven, the only place behind it that
+it knows is free. A pause (/safety/pause, limo_server
+pause()) cancels the current goal; after it, the next frontier is chosen again.
+
+Parameters (-1 = the mode's default):
+  mode            full | fast
+  min_frontier    shortest frontier to go to, m (full 0.3, fast 0.8)
+  time_limit      s of exploring before it goes back (full 1800, fast 300)
+  speed           m/s while exploring (full 0.3: a sharper map, fast 0.5)
+  robot_radius    m: gaps narrower than twice this are not driven through (0.22)
+  approach       m: how far from a frontier the robot may stand (0.6)
+  goal_timeout    s for one goal (90)
+  stuck_time      s without getting stuck_distance closer to the goal: stuck (25)
+  stuck_distance  m (0.15)
+  return_home     drive back to where it started (true)
+"""
+import json
+import math
+import sys
+import time
+
+import rclpy
+from geometry_msgs.msg import PoseStamped
+from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
+from nav_msgs.msg import OccupancyGrid
+from rcl_interfaces.msg import Parameter, ParameterType
+from rcl_interfaces.srv import SetParameters
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from rclpy.time import Time
+from std_msgs.msg import Bool
+from tf2_ros import Buffer, TransformException, TransformListener
+
+from limo_mapping.frontier import Grid, choose, find
+
+LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
+DEFAULTS = {'full': {'min_frontier': 0.3, 'time_limit': 1800.0, 'speed': 0.3, 'spin_at_goals': True},
+            'fast': {'min_frontier': 0.8, 'time_limit': 300.0, 'speed': 0.5, 'spin_at_goals': False}}
+NORMAL_SPEED = 0.5      # Nav2's speed for everything else (limo_nav2 nav2_params.yaml)
+
+
+def say(text):
+    print(text, flush=True)
+
+
+class Explorer:
+    def __init__(self):
+        self.nav = BasicNavigator('explore')
+        n = self.nav
+        p = lambda name, default: n.declare_parameter(name, default).value   # noqa: E731
+        self.mode = p('mode', 'full')
+        if self.mode not in DEFAULTS:
+            raise SystemExit(f'mode must be full or fast, not {self.mode}')
+        d = DEFAULTS[self.mode]
+        auto = lambda v, key: d[key] if v < 0 else v                          # noqa: E731
+        self.min_frontier = auto(p('min_frontier', -1.0), 'min_frontier')
+        self.time_limit = auto(p('time_limit', -1.0), 'time_limit')
+        self.speed = auto(p('speed', -1.0), 'speed')
+        self.robot_radius = p('robot_radius', 0.22)
+        self.approach = p('approach', 0.6)
+        self.goal_timeout = p('goal_timeout', 90.0)
+        self.stuck_time = p('stuck_time', 25.0)
+        self.stuck_distance = p('stuck_distance', 0.15)
+        self.return_home = p('return_home', True)
+        self.spin_at_goals = d['spin_at_goals']
+
+        self.map = None
+        self.paused = False
+        self.blacklist = []
+        n.create_subscription(OccupancyGrid, '/map', lambda m: setattr(self, 'map', m), LATCHED)
+        n.create_subscription(Bool, '/safety/pause', lambda m: setattr(self, 'paused', m.data), LATCHED)
+        self.tf = Buffer()
+        self.tf_listener = TransformListener(self.tf, n)
+        self.param_client = n.create_client(SetParameters, '/controller_server/set_parameters')
+
+    # -------------------------------------------------- helpers
+
+    def now(self):
+        return self.nav.get_clock().now().nanoseconds * 1e-9
+
+    def spin(self, seconds=0.05):
+        rclpy.spin_once(self.nav, timeout_sec=seconds)
+        time.sleep(0.01)      # spin_once returns at every /tf message (100+ Hz): no busy loop
+
+    def pose(self):
+        try:
+            t = self.tf.lookup_transform('map', 'base_link', Time())
+        except TransformException:
+            return None
+        q = t.transform.rotation
+        return (t.transform.translation.x, t.transform.translation.y,
+                math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)))
+
+    def grid(self):
+        m = self.map
+        i = m.info
+        return Grid(i.resolution, i.origin.position.x, i.origin.position.y, i.width, i.height, m.data)
+
+    def wait(self, check, wall_s):
+        end = time.monotonic() + wall_s
+        while time.monotonic() < end:
+            self.spin()
+            if check():
+                return True
+        return False
+
+    def set_speed(self, speed):
+        if not self.param_client.wait_for_service(timeout_sec=2.0):
+            say('controller_server parameters not available: driving at Nav2\'s speed')
+            return
+        value = Parameter(name='FollowPath.desired_linear_vel')
+        value.value.type = ParameterType.PARAMETER_DOUBLE
+        value.value.double_value = float(speed)
+        future = self.param_client.call_async(SetParameters.Request(parameters=[value]))
+        rclpy.spin_until_future_complete(self.nav, future, timeout_sec=2.0)
+
+    def cancel(self):
+        """Cancel the running Nav2 task, at most 5 s (BasicNavigator.cancelTask has no limit)."""
+        if self.nav.goal_handle is not None and not self.nav.isTaskComplete():
+            rclpy.spin_until_future_complete(self.nav, self.nav.goal_handle.cancel_goal_async(), timeout_sec=5.0)
+
+    def wait_unpaused(self):
+        if not self.paused:
+            return False
+        self.cancel()
+        say('paused: goal cancelled, waiting')
+        while self.paused:
+            self.spin(0.1)
+        say('resumed')
+        return True
+
+    def goal(self, x, y, yaw):
+        msg = PoseStamped()
+        msg.header.frame_id = 'map'
+        msg.header.stamp = self.nav.get_clock().now().to_msg()
+        msg.pose.position.x, msg.pose.position.y = x, y
+        msg.pose.orientation.z, msg.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
+        return msg
+
+    def run_task(self, timeout, done_early=None, target=None):
+        """Wait for the running Nav2 task: 'ok', 'failed', 'timeout', 'paused', 'early' (done_early()
+        said the goal is not needed any more) or 'stuck' (target given: no closer to it by
+        stuck_distance within stuck_time; Nav2 alone can keep turning back and forth for minutes)."""
+        end, check_at = self.now() + timeout, 0.0
+        wall_end = time.monotonic() + timeout * 3 + 30
+        best, best_at, stuck_check = math.inf, self.now(), 0.0
+        while not self.nav.isTaskComplete():
+            if self.wait_unpaused():
+                return 'paused'
+            if self.now() > end or time.monotonic() > wall_end:
+                self.cancel()
+                return 'timeout'
+            if done_early and time.monotonic() > check_at:
+                check_at = time.monotonic() + 2.0
+                if done_early():
+                    self.cancel()
+                    return 'early'
+            here = None
+            if target and time.monotonic() > stuck_check:
+                stuck_check = time.monotonic() + 0.5
+                here = self.pose()
+            if here:
+                d = math.hypot(target[0] - here[0], target[1] - here[1])
+                if d < best - self.stuck_distance:
+                    best, best_at = d, self.now()
+                elif self.now() - best_at > self.stuck_time:
+                    self.cancel()
+                    return 'stuck'
+        return 'ok' if self.nav.getResult() == TaskResult.SUCCEEDED else 'failed'
+
+    def unstick(self):
+        """Half a turn on the spot: away from what held it, and the LiDAR sees what is around. Too
+        close to a wall to turn (Nav2 refuses: a corner would hit it): back up 0.15 m first."""
+        say('   stuck: turning half a circle on the spot')
+        self.nav.spin(spin_dist=math.pi, time_allowance=30)
+        if self.run_task(40) == 'failed':
+            say('   cannot turn here: backing up 0.15 m the way it came, then turning')
+            self.nav.backup(backup_dist=0.15, backup_speed=0.08, time_allowance=10)
+            self.run_task(15)
+            self.nav.spin(spin_dist=math.pi, time_allowance=30)
+            self.run_task(40)
+
+    def turn_around(self):
+        self.nav.spin(spin_dist=2 * math.pi, time_allowance=60)
+        return self.run_task(80)
+
+    # -------------------------------------------------- exploring
+
+    def explored(self, cx, cy, radius=0.3):
+        """True once no unknown cell is left within radius of the frontier's middle."""
+        g = self.grid()
+        here = g.cell(cx, cy)
+        if here is None:
+            return True
+        k = max(1, round(radius / g.res))
+        r, c = here
+        return not g.open_unknown[max(r - k, 0):r + k + 1, max(c - k, 0):c + k + 1].any()
+
+    def run(self):
+        say(f'explore ({self.mode}): frontiers from {self.min_frontier} m, at {self.speed} m/s, '
+            f'at most {self.time_limit:.0f} s' + (', a full turn at every goal' if self.spin_at_goals else ''))
+        while not self.nav.nav_to_pose_client.wait_for_server(timeout_sec=2.0):
+            say('waiting for Nav2 (navigate_to_pose)')
+        if not self.wait(lambda: self.map is not None and self.pose() is not None, 60.0):
+            raise SystemExit('no /map or no map -> base_link after 60 s: is mapping running?')
+        start, t0, wall0 = self.pose(), self.now(), time.monotonic()
+        area0 = self.grid().known_area()
+        self.set_speed(self.speed)
+        say('turning once to see all around')
+        self.turn_around()
+
+        goals = reached = 0
+        empty_since, complete = None, False
+        try:
+            while self.now() - t0 < self.time_limit and time.monotonic() - wall0 < self.time_limit * 3:
+                self.wait_unpaused()
+                self.spin()
+                x, y, _ = self.pose() or start
+                frontiers = find(self.grid(), x, y, robot_radius=self.robot_radius, min_size=self.min_frontier,
+                                 approach=self.approach, blacklist=self.blacklist)
+                f = choose(frontiers, self.mode)
+                if f is None:      # the map can lag behind the last scans: be sure twice, 3 s apart
+                    if empty_since is None:
+                        empty_since = time.monotonic()
+                    elif time.monotonic() - empty_since > 3.0:
+                        say('no reachable frontier left: the map is complete')
+                        complete = True
+                        break
+                    self.wait(lambda: False, 1.0)
+                    continue
+                empty_since = None
+                goals += 1
+                say(f'goal {goals}: frontier {f.size:.1f} m long at ({f.cx:.2f}, {f.cy:.2f}), '
+                    f'{f.path:.1f} m away; {len(frontiers)} reachable')
+                self.nav.goToPose(self.goal(f.x, f.y, f.yaw))
+                outcome = self.run_task(self.goal_timeout, lambda: self.explored(f.cx, f.cy), target=(f.x, f.y))
+                if outcome in ('failed', 'timeout', 'stuck'):
+                    self.blacklist.append((f.cx, f.cy))
+                    say(f'   {outcome}: leaving that frontier out')
+                    if outcome in ('stuck', 'failed'):
+                        self.unstick()
+                    continue
+                if outcome == 'ok':
+                    reached += 1
+                    if self.spin_at_goals:
+                        self.turn_around()
+                say(f'   {"revealed on the way" if outcome == "early" else outcome}; '
+                    f'{self.grid().known_area():.1f} m² known')
+            else:
+                say(f'time limit ({self.time_limit:.0f} s) reached')
+        finally:
+            self.cancel()
+            self.set_speed(NORMAL_SPEED)
+
+        back = None
+        if self.return_home:
+            say(f'back to the start ({start[0]:.2f}, {start[1]:.2f})')
+            tries = 0
+            outcome = 'paused'
+            while outcome == 'paused' or (outcome in ('stuck', 'failed') and tries < 3):
+                if outcome in ('stuck', 'failed'):
+                    tries += 1
+                    self.unstick()
+                self.nav.goToPose(self.goal(*start))
+                outcome = self.run_task(240, target=start)
+            back = outcome == 'ok'
+            say('   back at the start' if back else f'   NOT back at the start ({outcome})')
+        area = self.grid().known_area()
+        minutes = (self.now() - t0) / 60
+        say(f'explored {area:.1f} m² (+{area - area0:.1f}) in {minutes:.1f} min: {goals} goals, {reached} reached, '
+            f'{len(self.blacklist)} left out')
+        print('RESULT ' + json.dumps({'test': 'explore', 'mode': self.mode, 'area_m2': round(area, 1),
+                                      'time_s': round(self.now() - t0), 'goals': goals, 'reached': reached,
+                                      'left_out': len(self.blacklist), 'complete': complete, 'back': back}), flush=True)
+        # verdicts for the test client: full must leave nothing reachable unmapped, fast must add map
+        if self.mode == 'full':
+            say(f'PASS: every reachable area mapped ({area:.1f} m²)' if complete else
+                f'FAIL: time limit reached with reachable frontiers left ({area:.1f} m² mapped)')
+        else:
+            say(f'PASS: fast map of {area:.1f} m² in {minutes:.1f} min' if area > area0 + 1.0 else
+                f'FAIL: the map hardly grew (+{area - area0:.1f} m²)')
+        if back is False:
+            say('FAIL: did not get back to the start')
+
+
+def main():
+    rclpy.init(args=sys.argv)
+    explorer = Explorer()
+    try:
+        explorer.run()
+    except KeyboardInterrupt:
+        explorer.cancel()
+    finally:
+        explorer.nav.destroy_node()
+        rclpy.try_shutdown()
+
+
+if __name__ == '__main__':
+    main()

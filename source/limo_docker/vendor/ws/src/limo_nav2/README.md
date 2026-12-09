@@ -1,13 +1,18 @@
 # limo_nav2 (T5)
 
 Nav2 for the LIMO, tuned for a robot that cannot see behind it (front-only LiDAR) and turns by
-skidding, plus two nodes of its own: `live_map` keeps the map up to date and `bump_guard` handles
-walls lower than the LiDAR.
+skidding, plus three nodes of its own: `live_map` keeps the map up to date and clean,
+`depth_obstacles` finds obstacles lower than the LiDAR with the depth camera, and `bump_guard`
+handles the ones nothing saw.
 
-- Planner: NavFn (A*). Controller: Regulated Pure Pursuit at 0.5 m/s, turns in place towards the
-  path first (`use_rotate_to_heading`), `allow_reversing: false`.
-- Behavior tree `behavior_trees/navigate_to_pose.xml`: replans every second; recoveries are clear
-  costmaps, wait, spin 90°, wait. No BackUp: the robot cannot see behind it.
+- Planner: NavFn (A*). Controller: Regulated Pure Pursuit at 0.5 m/s and 10 Hz, turns in place
+  towards the path first (`use_rotate_to_heading`, 0.6 rad/s), `allow_reversing: false`.
+- Behavior tree `behavior_trees/navigate_to_pose.xml`: keeps the path while it is valid, for at
+  most 5 s (replanning every second let the path flip between two ways around an obstacle, and the
+  robot turned back and forth); recoveries are clear costmaps, wait, spin 90°, wait. No BackUp in the
+  tree: the robot cannot see behind it. `behavior_server` has a `backup` behaviour only for
+  `limo_mapping explore`, which backs up 0.15 m (along the track it has just driven) where it is too
+  close to a wall to turn; the velocity smoother allows -0.1 m/s for it.
 - Global costmap: a 30 × 30 m window around the robot, not the size of the SLAM map, so it can plan
   while mapping into rooms not seen yet (and the robot is never "outside the costmap").
 - Local costmap and behaviours (spin) use `odom_fused` from `limo_mapping gyro_odom` (heading from
@@ -16,7 +21,8 @@ walls lower than the LiDAR.
   lifecycle_manager can hang for ever on a busy machine).
 - Output: `/nav/nav2_cmd_vel` (through the velocity smoother), the lowest-priority input of `limo_safety`.
 - Global costmap static layer: `/map_live` (below), not slam_toolbox's `/map`. Both obstacle layers
-  also clear from `/scan_clearing`. Local costmap: `virtual_layer` (`/nav/virtual_map`) first.
+  also clear from `/scan_clearing` and mark from `/depth/obstacles`. Local costmap: `virtual_layer`
+  (`/nav/virtual_map`) first.
 - Speed: `FollowPath.desired_linear_vel` is changed at runtime by mission control
   (0.5 search/return, 0.35 guiding).
 
@@ -30,12 +36,38 @@ through (and end at least 0.3 m behind) gets a vote, and after 10 scans (2 s in 
 most 0.15 m of occupied cells along a beam, so a beam that grazes a wall lengthwise when the
 localization is a few cm off does not erase the wall.
 
-New objects need nothing extra: the obstacle layers mark them from `/scan`. To clear them again once
+Noise: a lone occupied cell in free space (a stray return) and a lone unknown cell in free space (a
+gap between beams) are free in `/map_live`.
+
+New objects: a free cell on which beams end (+2 per traced scan, -1 for each scan passing through it)
+is an obstacle in `/map_live` from 5, so the map (and the test client's map view) shows what has
+changed since mapping. Cells within 10 cm of the map's walls never count: with the localization a
+few cm off, beam ends next to a wall would otherwise thicken it. The obstacle layers also mark new
+objects from `/scan`. To clear them again once
 they have gone, every beam must clear up to where it ends, but the real LiDAR gives 0.0 for "no
 return", which Nav2 ignores: beams into open space never cleared. `/scan_clearing` turns runs of 5 or
 more such beams into inf, which the obstacle layers (`inf_is_valid`) trace as free up to 3.5 m.
 Single 0.0 beams (12 % of all beams on the real robot: dark, shiny or glancing surfaces) stay ignored,
 and Nav2 clears before it marks, so whatever `/scan` sees stays marked.
+
+## Lower than the LiDAR (`depth_obstacles`)
+
+The LiDAR scans one plane, 11.6 cm over the floor: a stick, a board or a cable channel lies under it.
+`depth_obstacles` turns the depth image (5 Hz, every 3rd pixel) into points on the robot
+(`base_footprint`), fits the floor in every frame (the camera is never mounted perfectly, and the
+robot rocks when it brakes: at 2 m, 1° is 3.5 cm) and sorts 5 cm cells within 2 m:
+
+| Topic | Cells | Used by |
+|---|---|---|
+| `/depth/obstacles` | something 1.5-28 cm over the floor (+0.6 cm per m away: depth noise grows; the LIMO is 25 cm tall), ≥ 4 points | both obstacle layers (mark and clear) |
+| `/depth/low_obstacles` | the part of those with no point near the LiDAR's height (from TF) | `live_map` |
+| `/depth/floor` | only floor | both obstacle layers (clear), `live_map` |
+
+`live_map` keeps low obstacles in `/map_live` and `/nav/virtual_map` (+2 per frame that shows one,
+-1 per frame that shows floor there): the LiDAR passes over them, so its clearing would erase them
+from the obstacle layers, and from about 0.35 m the camera no longer sees the floor in front of the
+robot. Same topics on the real robot (the Orbbec driver aligns depth to colour); without a camera
+the node waits and `bump_guard` remains the fallback.
 
 ## Getting free (`bump_guard`)
 
@@ -73,7 +105,7 @@ the stop zone to catch them (seen in the sim with a box in the way). Doorways of
 passable.
 
 ```bash
-ros2 service call /live_map/clear_virtual std_srvs/srv/Trigger    # forget every virtual wall
+ros2 service call /live_map/clear_virtual std_srvs/srv/Trigger    # forget every virtual wall and low obstacle
 python3 -m pytest test/                                            # the logic, without ROS
 ```
 

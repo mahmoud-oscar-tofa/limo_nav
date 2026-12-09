@@ -5,6 +5,10 @@ IDLE -> COMMAND -> SEARCH -> LOCALIZE -> RETURN -> ALERT -> GUIDE -> APPROACH ->
 Runs as one loop on a nav2_simple_commander BasicNavigator node. Every wait spins that node, so the
 subscriptions (target class, target pose, user distance, VLN response) stay up to date. Each state
 is a method that returns the next state.
+
+Pause (/safety/pause, from the test client): twist_mux already holds Nav2 and the VLN; the mission
+also stops its Nav2 task and the VLN, waits, and then runs the state it was in again (the search
+goes on from the same point).
 """
 import json
 import math
@@ -20,7 +24,7 @@ from geometry_msgs.msg import PoseStamped
 from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
 from rcl_interfaces.msg import Parameter, ParameterType
 from rcl_interfaces.srv import SetParameters
-from rclpy.qos import DurabilityPolicy, QoSProfile
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.time import Time
 from std_msgs.msg import Bool, Empty, Float32, String
 from tf2_ros import Buffer, TransformException, TransformListener
@@ -33,6 +37,13 @@ INSTRUCTION = 'Go to the {} in front and stop.'
 
 class Cancelled(Exception):
     """Raised inside any wait when /mission/cancel arrives."""
+
+
+class Paused(Exception):
+    """Raised inside any wait when /safety/pause turns on during a mission."""
+
+
+ACTIVE = ('COMMAND', 'SEARCH', 'LOCALIZE', 'RETURN', 'ALERT', 'GUIDE', 'APPROACH')
 
 
 class MissionControl:
@@ -65,6 +76,8 @@ class MissionControl:
         self.vln_stop = False
         self.search_index = 0
         self.result = None                     # JSON {"target", "result"} of the last mission that ended
+        self.paused = False                    # /safety/pause is on
+        self.pause_hit = False                 # ... and it came during a mission state: leave that state
 
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.state_pub = n.create_publisher(String, '/mission/state', latched)
@@ -77,6 +90,8 @@ class MissionControl:
         n.create_subscription(Float32, '/user/distance', self._on_user, 10)
         n.create_subscription(String, 'vln/response', self._on_vln_response, 10)
         n.create_subscription(Empty, '/mission/cancel', self._on_cancel, 10)
+        n.create_subscription(Bool, '/safety/pause', self._on_pause, QoSProfile(
+            depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE))
         n.create_timer(1.0, self._publish_state)
         self.tf = Buffer()
         self.tf_listener = TransformListener(self.tf, n)
@@ -135,11 +150,19 @@ class MissionControl:
             self.cancel = True
             self.search.cancel()
 
+    def _on_pause(self, msg):
+        if msg.data and not self.paused and self.state in ACTIVE:
+            self.pause_hit = True
+            self.search.cancel()
+        self.paused = msg.data
+
     def spin(self, seconds=0.05):
-        """Process callbacks for a moment; raise Cancelled on /mission/cancel."""
+        """Process callbacks for a moment; raise Cancelled on /mission/cancel, Paused on a pause."""
         rclpy.spin_once(self.nav, timeout_sec=seconds)
         if self.cancel:
             raise Cancelled()
+        if self.pause_hit:
+            raise Paused()
 
     def sleep(self, seconds):
         end = time.monotonic() + seconds
@@ -206,6 +229,9 @@ class MissionControl:
             if self.cancel:
                 self.nav.cancelTask()
                 raise Cancelled()
+            if self.paused:
+                self.nav.cancelTask()
+                raise Paused()
             if on_tick is not None:
                 early = on_tick()
                 if early is not None:
@@ -231,7 +257,14 @@ class MissionControl:
         self.log('ready')
         while rclpy.ok():
             try:
+                if self.paused and self.state in ACTIVE:   # e.g. started while paused
+                    raise Paused()
                 nxt = getattr(self, 'state_' + self.state.lower())()
+            except Paused:
+                try:
+                    nxt = self.on_pause()
+                except Cancelled:
+                    nxt = self.on_cancel()
             except Cancelled:
                 nxt = self.on_cancel()
             if nxt != self.state:
@@ -243,6 +276,7 @@ class MissionControl:
 
     def state_idle(self):
         self.cancel = False
+        self.pause_hit = False
         while self.new_target is None:
             rclpy.spin_once(self.nav, timeout_sec=0.1)
         self.target_class, self.new_target = self.new_target, None
@@ -285,7 +319,7 @@ class MissionControl:
         result, self.search_index = self.search.run(self.target_class, self.search_index)
         self.found_at = self.now()
         if result == CANCELLED:
-            raise Cancelled()
+            raise Cancelled() if self.cancel else Paused()
         if result == FOUND:
             return 'LOCALIZE'
         return self.fail(f'{self.target_class} not found')
@@ -445,10 +479,34 @@ class MissionControl:
         self.stop_vln()
         if go_home and self.start_pose is not None:
             self.set_speed(self.p('normal_speed'))
-            if not self.go_to(*self.start_pose):
-                self.nav.get_logger().error('could not get back to the start pose')
+            while True:
+                try:
+                    if not self.go_to(*self.start_pose):
+                        self.nav.get_logger().error('could not get back to the start pose')
+                    break
+                except Paused:
+                    self.wait_unpaused()
         self.play('failed.wav')
         return 'FAILED'
+
+    def wait_unpaused(self):
+        """Stop the Nav2 task and the VLN, then wait (cancel still works) until the pause is off."""
+        if not self.nav.isTaskComplete():
+            self.nav.cancelTask()
+        self.stop_vln()
+        self.log('paused')
+        self.pause_hit = False
+        while self.paused:
+            rclpy.spin_once(self.nav, timeout_sec=0.1)
+            if self.cancel:
+                raise Cancelled()
+        self.pause_hit = False
+        self.log('resumed')
+
+    def on_pause(self):
+        """Wait out the pause, then run the same state again."""
+        self.wait_unpaused()
+        return self.state
 
     def on_cancel(self):
         self.nav.get_logger().warn('mission cancelled')

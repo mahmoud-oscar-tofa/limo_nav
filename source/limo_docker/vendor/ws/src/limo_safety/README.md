@@ -7,12 +7,12 @@ and logs every intervention.
 /nav/teleop_cmd_vel  (100) ┐
 /nav/recovery_cmd_vel (90) │
 /nav/vla_cmd_vel      (50) ├─ twist_mux ─ /cmd_vel_mux ─ collision_monitor ─ /cmd_vel ─ LIMO base
-/nav/nav2_cmd_vel     (10) ┘     ▲ locks /safety/estop and /safety/remote_estop (255)
+/nav/nav2_cmd_vel     (10) ┘     ▲ locks /safety/estop and /safety/remote_estop (255), /safety/pause (95)
 ```
 
 | Node | Does |
 | --- | --- |
-| `twist_mux` | highest-priority source that published in the last 0.5 s wins; `true` on `/safety/estop` (gamepad) or `/safety/remote_estop` (laptop / phone through limo_server) blocks everything until that same topic sends `false` |
+| `twist_mux` | highest-priority source that published in the last 0.5 s wins; `true` on `/safety/estop` (gamepad) or `/safety/remote_estop` (laptop / phone through limo_server) blocks everything until that same topic sends `false`; `true` on `/safety/pause` (limo_server `pause`) holds recovery, VLA and Nav2 but lets teleop through, so the robot can be driven by hand while a test or mission is paused |
 | `collision_monitor` | stop zone 0.20 m, slowdown zone 0.50 m (40 % speed) ahead of the front edge, from `/scan` |
 | `intervention_logger` | JSON on `/safety/intervention` for every stop, slowdown, e-stop and teleop takeover during a mission |
 | `cmd_vel_watchdog` | publishes one zero command when every source went silent after moving |
@@ -32,7 +32,7 @@ ros2 launch limo_safety safety.launch.py use_sim_time:=true
 
 ## Config
 
-- `config/twist_mux.yaml`: sources, priorities, timeouts, e-stop lock.
+- `config/twist_mux.yaml`: sources, priorities, timeouts, e-stop and pause locks.
 - `config/collision_monitor.yaml`: zones are polygons in `base_link`. The front edge is x = 0.161 m:
   change it there (and in `limo_nav2` footprint) once T1 measured the real robot.
 

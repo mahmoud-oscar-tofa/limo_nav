@@ -109,16 +109,17 @@ by STOP and by the watchdog.
 | `safety` | stack, autostart | twist_mux + collision monitor + e-stop locks |
 | `teleop` | stack, autostart | gamepad driving and its e-stop button |
 | `mapping` | stack | slam_toolbox mapping + gyro odometry + Nav2 |
+| `explore` | task | maps by itself while `mapping` runs: `mode=fast` (big open parts first, ~5 min) or `full` (every place it can reach), then back to the start |
 | `save_map` | task | saves the map to `data/maps/<map>` |
 | `localization` | stack | localizes on a saved map + Nav2 |
 | `test_safety` | task | T6 stop distance (box 2–3 m ahead, free space behind) |
 | `test_nav`, `test_return` | task | T5 goals and T9 returns from `data/goals.yaml` |
-| `test_obstacles` | task | a box that is taken away (the map must follow), a board lower than the LiDAR (marked, backed off) |
+| `test_obstacles` | task | a box that is taken away (the map must follow), a board and a stick lower than the LiDAR (marked by the depth camera, or after a bump) |
 | `mission` | task | the whole system (replaces safety, teleop, SLAM while it runs) |
 | `find` | task | sends a target class to the running mission |
 | `test_keepup` | task | T13 keep-up measurement during a mission |
 
-A typical session: `mapping`, drive around with the gamepad, `save_map`, `localization`, write the
+A typical session: `mapping`, drive around with the gamepad (or `explore`), `save_map`, `localization`, write the
 goals into `data/goals.yaml` (poses from the run_irl.py log), then the tests. Results land in `data/results/`.
 To change a job without rebuilding: `cp jobs.yaml data/`, edit `data/jobs.yaml`, `docker compose restart`.
 

@@ -37,6 +37,13 @@ jobs:
       - ros2 launch limo_mapping mapping.launch.py imu_topic:={imu}
       - ros2 launch limo_nav2 nav2.launch.py
 
+  explore:
+    kind: task
+    needs: [mapping]
+    doc: map by itself to the frontiers; mode fast (big open parts first) or full (everything reachable)
+    params: {mode: fast}
+    cmd: ros2 run limo_mapping explore --ros-args -p mode:={mode}
+
   save_map:
     kind: task
     needs: [mapping]
@@ -83,7 +90,7 @@ jobs:
   test_obstacles:
     kind: task
     needs: [localization]
-    doc: "moving objects and walls lower than the LiDAR: part box, gone or low (box / low board on the spot)"
+    doc: "moving objects and obstacles lower than the LiDAR: part box, gone, low or stick (on the spot)"
     params: {part: box, spot: "1.5,0", goal: "3,0"}
     cwd: /data
     cmd: python3 -u /opt/limo/testing/scripts/obstacles.py {part} --spot {spot} --goal {goal}

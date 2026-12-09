@@ -16,7 +16,7 @@ single jobs on the robot: `python3 scripts/run_irl.py`.
 | `scripts/nav_goals.py goals` | final position and heading error of Nav2 goals at 0.5 and 0.35 m/s | ≤ 0.15 m, ≤ 0.25 rad (T5) |
 | `scripts/nav_goals.py return` | error when coming back to the start pose | ≤ 0.3 m (T9) |
 | `scripts/keep_up.py` | time until the robot stops after the user falls behind, and that it resumes | stop ≤ 2 s |
-| `scripts/obstacles.py` | a box is seen and driven around; once it is gone the costmap is free there again; a board lower than the LiDAR is run into, marked (`bump_guard`) and passed | all three |
+| `scripts/obstacles.py` | a box is seen and driven around; once it is gone the costmap is free there again; a board and a stick lower than the LiDAR are marked (the depth camera, or `bump_guard` after running into them) and passed | all four |
 | `scripts/sim_variations.py` | simulation only: how much the robot really moves for a command under a physics variation | — |
 
 Results are written as CSV to `results/`.
@@ -32,23 +32,43 @@ connector `limo_server` with the jobs in `jobs.yaml`. The simulation has the sam
 same jobs, `sim_jobs.yaml`. So the test client is the same for both:
 
 ```bash
-python3 scripts/run_tests.py                  # the real robot: finds it, on the robot's Wi-Fi
+python3 scripts/run_tests.py                  # the connection window: simulation or real robot
 python3 scripts/run_tests.py --only safety nav
 
 bash scripts/run_sim.sh connect               # WSL: the simulated robot behind its connector
-python3 scripts/run_tests.py --sim            # Windows or WSL: the same client on http://localhost:8010
+python3 scripts/run_tests.py --sim            # Windows or WSL: straight to http://127.0.0.1:8010
 ```
 
+The connection window asks for **Simulation** or **Real robot**, the address and the token, and
+remembers them (`~/.limo_tests.json`; untick "remember the token" to keep the robot's token out of
+it). For the robot, **Find robots** looks on the network (broadcast, then a scan) and the address
+gets port 8000 when you leave it out. **Connection** at the top right of the test window brings it
+back, to switch between the simulation and the robot. `--sim` or `--url ... --token ...` skip it.
+
 Steps: check, safety, map, nav, obstacles, mission, keep-up. Each one says how to set up the scene
-and waits for **Start**. The simulation's connector has two jobs more: `scene` puts the robot on the
-start mark, puts a box down or takes it away (what you do by hand at the real robot), `explore` drives
-the house while mapping (on the robot you drive with the gamepad). Where the connector has them the
-client runs them, where not it asks you; with them **Run all** runs every step unattended.
+and waits for **Start**. The map step's `mode` picks how the map is made: `fast` (the robot maps the
+big open parts first, about 5 min), `full` (it drives to every place it can reach) or `manual` (you
+drive it with the gamepad). The simulation's connector has one job more: `scene` puts the robot on the
+start mark, puts a box down or takes it away (what you do by hand at the real robot). Where the
+connector has it the client runs it, where not it asks you; with it **Run all** runs every step
+unattended.
 
 The window looks like urban-scout (light or dark like the system, `--theme` to choose): the tests on
-the left, the live LiDAR and path in the middle with the robot's log under it, a chart per test on the
-right (stop gaps, goal errors, return errors, obstacles, keep-up stop times, with the pass line) and a
-table of every measurement. Results go to `results/<robot>_<time>/`. **STOP is always on screen**: the
+the left; in the middle the live view (the map being built, the LiDAR and the path, in the map frame
+once there is a map) with the drive controls under it and the log under that; on the right the camera
+with the detection boxes, and a chart per test (stop gaps, goal errors, return errors, obstacles,
+keep-up stop times, with the pass line) and a table of every measurement.
+
+- **Pause** (button or P) holds Nav2, the mission and the VLA where they are and the tests wait;
+  **Resume** goes on where they were. Driving by hand still works while paused.
+- **Drive by hand**: hold W A S D or the arrow keys (not while typing in a field), or the arrows
+  under the live view; speed 0.1 to 0.5 m/s. The robot stops 0.5 s after you let go.
+- **View** turns every panel and layer on or off (saved in `~/.limo_tests.json`). Background numbers
+  (position and speed, running jobs) are off by default.
+- **The log** shows only the test that runs now by default; pick another operation, all of them, a
+  source (job), a level or type text to find. Routine ROS lines (path updates, map resizes, solver
+  notes) stay hidden unless you tick "routine lines".
+- The map and the camera need Pillow (`pip install pillow`; Ubuntu: `sudo apt install python3-pil.imagetk`). Results go to `results/<robot>_<time>/`. **STOP is always on screen**: the
 red bar, and a small STOP window that stays above every other window and cannot be closed; Space or
 Esc, Ctrl+C and closing the window stop too. If the window freezes it stops the robot itself, and if
 the laptop goes quiet for 3 s the robot does. Needs tkinter (`sudo apt install python3-tk` on Ubuntu;
@@ -64,6 +84,9 @@ SUBNET, WSL2's networking lost part of the graph after a while. A terminal that 
 topics needs `export ROS_DOMAIN_ID=42 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`. Fast DDS runs over UDP
 only (`FASTDDS_BUILTIN_TRANSPORTS=UDPv4`; `LIMO_DDS_TRANSPORTS=DEFAULT` for shared memory again): on a
 busy machine its shared-memory transport lost wake-ups, so Nav2 took a goal and sat on it.
+Under WSL2 the sim renders on the GPU (Mesa's d3d12 driver, the NVIDIA card): on the CPU, Gazebo
+took 600 % CPU and ran at 0.36x real time, so Nav2's control loop fell to 4 Hz and TF lookups failed;
+on the GPU it takes 75 % and runs at 1.0x. `LIMO_SIM_GPU=false` renders on the CPU again.
 
 One job at a time, in the terminal:
 

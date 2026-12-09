@@ -43,7 +43,7 @@ STOP_KEYS = {' ', 's', 'S', '\r', '\n', '\x1b', '\x03'}
 RESERVED = set('srqlv?')                # job keys skip these letters
 JOB_KEYS = [k for k in '123456789abcdefghijkmnoptuwxyz' if k not in RESERVED]
 # ROS INFO lines from these nodes are shown; other INFO lines only with v (like live_log.py)
-INFO_FROM = ('mission', 'search', 'gyro_odom', 'activate', 'adapter', 'vln', 'nav_goals', 'keep_up',
+INFO_FROM = ('mission', 'search', 'explore', 'gyro_odom', 'activate', 'adapter', 'vln', 'nav_goals', 'keep_up',
              'safety_stop', 'save_map', 'intervention', 'live_map', 'bump_guard', 'obstacles')
 ROS_LINE = re.compile(r'\[(DEBUG|INFO)\] \[[\d.]+\] \[([^\]]*)\]')
 

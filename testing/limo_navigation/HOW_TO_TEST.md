@@ -74,12 +74,13 @@ The same tests in the window you use for the real robot (live view, charts, STOP
 behind the robot's connector:
 
 ```bash
-bash scripts/run_sim.sh connect                       # WSL: limo_server + sim_jobs.yaml on localhost:8010
+bash scripts/run_sim.sh connect                       # WSL: limo_server + sim_jobs.yaml on 127.0.0.1:8010
 python3 scripts/run_tests.py --sim                    # Windows or WSL: press Run all
 ```
 
-The sim connector also has `scene` (puts the robot on the start mark, a box down, ...) and `explore`
-(drives while mapping), so Run all needs nobody at the "robot". Maps, goals and results are in
+The sim connector also has `scene` (puts the robot on the start mark, a box down, ...), and the map
+step maps by itself (`explore`, mode fast or full, as on the robot), so Run all needs nobody at the
+"robot". Maps, goals and results are in
 `~/limo_sim_data`. `limo_server` must be installed once (README, "One client").
 
 What you see while it runs:
@@ -273,6 +274,8 @@ ros2 run limo_sim_tools scene gone    # take it away
 python3 scripts/obstacles.py gone --ros-args -p use_sim_time:=true
 ros2 run limo_sim_tools scene low     # a 6 cm board 1.5 m ahead: lower than the LiDAR
 python3 scripts/obstacles.py low  --ros-args -p use_sim_time:=true
+ros2 run limo_sim_tools scene stick   # a 4 cm stick instead: only the depth camera sees it
+python3 scripts/obstacles.py stick --ros-args -p use_sim_time:=true
 ```
 
 Expect:
@@ -280,7 +283,12 @@ Expect:
   it), the robot drives around it to (3, 0).
 - gone: on the way back the box's cells clear (`cost ... -> 0`), the robot takes the direct way.
 - box and gone fail on any bump: nothing low is in the way there, so a bump is a false alarm.
-- low: `bump_guard` logs `pushing without moving`, `the wheels slipped 0.xx m: told localization the
+- low and stick: `depth_obstacles` logs `N cells lower than the LiDAR in view` and `live_map` logs
+  `depth camera: something lower than the LiDAR, N cells in the map` about 2 m before the spot; the
+  robot goes around it without touching it (`seen by the depth camera`). It stays in the map when
+  the robot is too close for the camera to see it (the LiDAR passes over it, so scans never clear
+  it). If the camera missed it, the bump fallback below takes over.
+- low with a bump: `bump_guard` logs `pushing without moving`, `the wheels slipped 0.xx m: told localization the
   robot is at (...)`, `bump 1 at (...): marked it, backing up 0.15 m`. The wall is on the board
   (x 1.45-1.55), not further: the wheels keep turning against the board, so their distance runs
   ahead. The robot backs up a little, turns and goes around the board (a wide board can take 2-3

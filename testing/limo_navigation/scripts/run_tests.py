@@ -2,22 +2,25 @@
 """Run every test on the LIMO, real or simulated, one after another: live view, charts and a STOP
 button that is always on screen. One client for both; only the connector differs.
 
-  python3 scripts/run_tests.py              the real robot: find it on the network (like run_irl.py)
+  python3 scripts/run_tests.py              opens the connection window: simulation or robot, its
+                                            address and token (remembered; Find robots looks on the network)
+  python3 scripts/run_tests.py --sim        straight to the simulation (first `scripts/run_sim.sh connect` in WSL)
   python3 scripts/run_tests.py --url http://<robot>:8000 --token <token>
-  python3 scripts/run_tests.py --sim        the simulation: first `scripts/run_sim.sh connect` in WSL
   python3 scripts/run_tests.py --only safety nav
+The Connection button (top right) goes back to the connection window to switch.
 
 The connector is limo_server with a jobs file: on the robot source/limo_docker/jobs.yaml, in the
-simulation sim_jobs.yaml (run_sim.sh connect). Both have the same jobs; the simulation's also has
-`scene` (puts the robot on the start mark, puts a box down, ...) and `explore` (drives while mapping).
-Where the connector has them, this client runs them; where not (the real robot), it asks you.
+simulation sim_jobs.yaml (run_sim.sh connect). Both have the same jobs (`explore` maps by itself:
+fast or full); the simulation's also has `scene` (puts the robot on the start mark, puts a box down,
+...). Where the connector has them, this client runs them; where not (the real robot), it asks you.
 
 The steps, in order (each one waits until the scene is set and you press Start):
   check      connection, /odom, /scan, camera, safety layer running
   safety     T6: drive at a box at 0.2 / 0.35 / 0.5 m/s, the safety layer must stop it >= 0.10 m before
-  map        T4: map the test area (you drive it with the gamepad; the sim drives itself), save the map
+  map        T4: map the test area (by itself, fast or full, or you drive it), save the map
   nav        T5 + T9: goals from goals.yaml at both speeds, then go-and-return runs
-  obstacles  a box that is taken away (the map must follow), a board lower than the LiDAR (marked, backed off)
+  obstacles  a box that is taken away (the map must follow), a board and a stick lower than the LiDAR
+             (the depth camera marks them, or bump_guard after running into them)
   mission    T9 + T10: a mission to an object that is there (ARRIVED) and to one that is not (FAILED)
   keepup     T13: a person follows and falls behind three times; the robot must stop within 2 s
 
@@ -30,11 +33,23 @@ STOP, always:
   robot's watchdog e-stops and halts the tasks within 3 s. Gamepad B and the phone page
   (http://<robot>:8000/stop) work as well.
 
+Pause (button or P): Nav2, the mission and the VLA stop where they are (twist_mux holds them) and
+the tests wait; Resume goes on where they were. Driving by hand works meanwhile: hold W A S D or the
+arrow keys (not while typing in a field), or the arrows under the live view.
+
+What is on screen: the View menu turns every panel and layer on or off (saved in ~/.limo_tests.json).
+The live view shows the map the robot builds, the LiDAR and the path; the camera panel the image and
+the detection boxes. The log filters by operation (the test you run), source, level and text, and
+hides routine ROS lines unless "routine lines" is ticked. Map and camera need Pillow
+(pip install pillow; Ubuntu: sudo apt install python3-pil.imagetk).
+
 Results: results/<robot>_<time>/ (results.jsonl: every measurement; log.txt; summary.txt).
 Light or dark follows the system (--theme to choose). Needs tkinter: included in Python from
 python.org (Windows, macOS); Ubuntu: sudo apt install python3-tk.
 """
 import argparse
+import base64
+import io
 import json
 import math
 import os
@@ -45,6 +60,7 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -56,9 +72,15 @@ try:
     from tkinter import messagebox, ttk
 except ImportError:
     tk = None
+try:
+    from PIL import Image, ImageTk
+except ImportError:            # the map and the camera need Pillow; everything else works without
+    Image = ImageTk = None
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))     # testing/limo_navigation
-SIM_URL, SIM_TOKEN = 'http://localhost:8010', 'sim'                    # run_sim.sh connect
+SIM_URL, SIM_TOKEN = 'http://127.0.0.1:8010', 'sim'     # run_sim.sh connect; not localhost: on Windows
+                                                        # that tries IPv6 first, WSL answers IPv4 only (3 s a call)
+ROBOT_PORT = 8000                                       # the robot's connector (source/limo_docker)
 
 # Colours: the urban-scout tokens (warm neutrals, bronze primary), light and dark. Series slots 1-3
 # (one per speed, in this order) checked for colour-blind separation and contrast on both surfaces.
@@ -87,6 +109,23 @@ NAV_READY = re.compile(r'active: .*bt_navigator')    # limo_mapping activate: Na
 ENDED = re.compile(r'^(?:ended with code (-?\d+)|stopped)$')
 LOCALIZING = ('mapping', 'localization', 'mission')  # stacks that must restart when the robot is moved
 
+SETTINGS = os.path.join(os.path.expanduser('~'), '.limo_tests.json')   # View and log filter choices
+VIEW = {        # View menu: key -> (label, shown by default); a separator before the keys in VIEW_GROUPS
+    'map': ('Map (occupancy grid)', True), 'scan': ('LiDAR returns', True), 'trail': ('Path driven', True),
+    'legend': ('Legend on the live view', True), 'readout': ('Position and speed numbers', False),
+    'camera': ('Camera', True), 'boxes': ('Detection boxes on the camera', True),
+    'drive': ('Drive controls', True), 'charts': ('Charts and results table', True), 'log': ('Log', True),
+    'jobs': ('Running jobs in the status bar', False),
+}
+VIEW_GROUPS = ('camera', 'drive', 'jobs')
+CHOICES = {'mode': ('fast', 'full', 'manual')}       # params picked from a list
+DRIVE_KEYS = {'w': (1, 0), 'Up': (1, 0), 's': (-1, 0), 'Down': (-1, 0),     # key -> (forward, left)
+              'a': (0, 1), 'Left': (0, 1), 'd': (0, -1), 'Right': (0, -1)}
+NOISE = re.compile(r'cells of the map are free now|preprocessor\.cc|Waiting for at least \d+ matching|'
+                   r'Navigating to goal|Spinning to angle|Navigating with \d+ poses|StaticLayer: Resizing')
+LEVELS = ('all levels', 'warnings and errors', 'errors only')
+OP_NOW, OP_ALL, OP_IDLE = 'current operation', 'all operations', 'between tests'
+
 
 def icon_of(ok):
     return {True: ('✔', C.good), False: ('✘', C.bad), None: ('⚠', C.warn)}[ok]
@@ -96,6 +135,61 @@ def step_icon(status):
     return {'waiting': ('○', C.muted), 'running': ('▶', C.primary), 'passed': ('✔', C.good),
             'done': ('✔', C.good), 'failed': ('✘', C.bad), 'error': ('✘', C.bad),
             'stopped': ('■', C.warn), 'skipped': ('–', C.muted)}[status]
+
+
+def style_widgets(root):
+    """ttk widgets in the urban-scout colours (both windows)."""
+    s = ttk.Style(root)
+    s.theme_use('clam')
+    s.configure('.', background=C.surface, foreground=C.text, fieldbackground=C.surface,
+                bordercolor=C.border, lightcolor=C.border, darkcolor=C.border, font=(FONT, 10))
+    s.configure('Treeview', background=C.surface, fieldbackground=C.surface, foreground=C.text,
+                rowheight=24, borderwidth=0)
+    s.map('Treeview', background=[('selected', C.alt)], foreground=[('selected', C.text)])
+    s.configure('Treeview.Heading', background=C.surface, foreground=C.muted, relief='flat',
+                font=(FONT, 10, 'bold'))
+    s.map('Treeview.Heading', background=[('active', C.alt)])
+    s.configure('TEntry', foreground=C.text, fieldbackground=C.surface, insertcolor=C.text, padding=5)
+    s.map('TEntry', bordercolor=[('focus', C.primary), ('hover', C.primary)])
+    s.configure('Vertical.TScrollbar', background=C.border, troughcolor=C.surface, arrowsize=0,
+                borderwidth=0, gripcount=0)
+    s.configure('TCombobox', fieldbackground=C.surface, background=C.surface, foreground=C.text,
+                arrowcolor=C.muted, padding=3, insertcolor=C.text)
+    s.map('TCombobox', fieldbackground=[('readonly', C.surface)], foreground=[('readonly', C.text)],
+          selectbackground=[('readonly', C.surface)], selectforeground=[('readonly', C.text)],
+          bordercolor=[('focus', C.primary), ('hover', C.primary)])
+    for opt, value in (('background', C.surface), ('foreground', C.text),
+                       ('selectBackground', C.alt), ('selectForeground', C.text)):
+        root.option_add(f'*TCombobox*Listbox.{opt}', value)
+
+
+def load_settings():
+    try:
+        with open(SETTINGS, encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(settings):
+    try:
+        with open(SETTINGS, 'w', encoding='utf-8') as f:
+            json.dump(settings, f, indent=1)
+    except OSError:
+        pass
+
+
+def map_palette():
+    """Occupancy (0-100) -> colour: free is the border colour, walls the text colour, in between mixed.
+    255 (unknown) stays transparent, so the grid of the live view shows through."""
+    def rgb(h):
+        return [int(h[i:i + 2], 16) for i in (1, 3, 5)]
+    free, wall = rgb(C.border), rgb(C.text)
+    pal = []
+    for v in range(256):
+        t = 0.0 if v <= 25 else 1.0 if v >= 65 else (v - 25) / 40
+        pal += [round(a + (b - a) * t) for a, b in zip(free, wall)]
+    return pal
 
 
 def system_theme():
@@ -126,8 +220,9 @@ class Step:
     ('halt', job); ('user', text) wait for Continue; ('mission', target_param, expected final state);
     ('check',); ('scene', name, text, moves_robot) set the scene: the connector's scene job when it
     has one (simulation), else text for the person (None: done before Start); a scene that moves the
-    robot first stops the localizing stacks; ('drive', job, text) the connector's job (simulation:
-    explore), else text for the person. In params, '$name' is the step's param, anything else as it is."""
+    robot first stops the localizing stacks; ('explore', text) the connector's explore job in the
+    step's mode (fast / full), or text for the person (mode manual, or no explore job). In params,
+    '$name' is the step's param, anything else as it is."""
 
     def __init__(self, key, title, setup, params, actions, drives=True):
         self.key, self.title, self.setup = key, title, setup
@@ -153,14 +248,15 @@ def plan():
               ('task', 'test_safety', {'runs': '$runs', 'speeds': '$speeds'})]),
         Step('map', 'T4  Map the test area',
              'Put the robot where the map should start: nav, obstacles, mission and keep-up start there '
-             'later, so mark the spot and the heading on the floor. After Start, drive it slowly with '
-             'the gamepad (hold LB) around the whole test area and back, then press Continue: the map '
-             'is saved on the robot as maps/<map>.',
-             {'map': 'test_area'},
+             'later, so mark the spot and the heading on the floor. mode: fast maps the big open parts '
+             'first (about 5 min), full drives to every place it can reach (PASS: nothing reachable '
+             'left unmapped), both come back to the start; manual: you drive it with the gamepad (hold '
+             'LB) and press Continue. The map is saved on the robot as maps/<map>.',
+             {'map': 'test_area', 'mode': 'fast'},
              [('scene', 'start', None, True),
               ('start', 'mapping', {}),
-              ('drive', 'explore', 'Drive the whole test area with the gamepad (hold LB), slowly, and '
-                                   'come back to the start. Then press Continue to save the map.'),
+              ('explore', 'Drive the whole test area with the gamepad (hold LB), slowly, and come back '
+                          'to the start. Then press Continue to save the map.'),
               ('task', 'save_map', {'map': '$map'})]),
         Step('nav', 'T5 + T9  Navigation',
              'Put the robot back on the map\'s start mark, facing the same way. The goals are in '
@@ -175,9 +271,11 @@ def plan():
         Step('obstacles', 'Moving objects and low walls',
              'Robot on the start mark, facing the way it faced when mapping. Put a box (higher than '
              '0.15 m) on the spot, straight ahead (default 1.5 m); the goal is further on (3 m), with '
-             'room on both sides to drive around. Have a board 5-8 cm high and about 60 cm wide ready.'
+             'room on both sides to drive around. Have a board 5-8 cm high and a stick 3-4 cm thick, '
+             'both about 60 cm long, ready.'
              '\nPASS: it sees the box and drives around it; once the box is gone the map is free there '
-             'again; it runs into the low board, marks it, backs up and gets past it.',
+             'again; the low board and the stick are marked in the map (by the depth camera, or after '
+             'running into them) and it gets past them.',
              {'map': 'test_area', 'spot': '1.5,0', 'goal': '3,0'},
              [('scene', 'start', None, True),
               ('scene', 'box', None, False),
@@ -186,8 +284,11 @@ def plan():
               ('scene', 'gone', 'Take the box away (the robot waits at the goal), then press Continue.', False),
               ('task', 'test_obstacles', {**spot, 'part': 'gone'}),
               ('scene', 'low', 'Lay the low board (5-8 cm high) across the way on the spot, then press '
-                               'Continue. The robot will run into it.', False),
-              ('task', 'test_obstacles', {**spot, 'part': 'low'})]),
+                               'Continue. The robot may run into it.', False),
+              ('task', 'test_obstacles', {**spot, 'part': 'low'}),
+              ('scene', 'stick', 'Take the board away and lay the stick (3-4 cm thick) across the way on '
+                                 'the spot, then press Continue.', False),
+              ('task', 'test_obstacles', {**spot, 'part': 'stick'})]),
         Step('mission', 'T9 + T10  Missions',
              'Needs the camera: the lab\'s robot.launch.py does not start it (the check step says '
              'whether images arrive). Put the <target> object somewhere in the mapped area, the robot '
@@ -235,7 +336,13 @@ class Link:
         self.lines = []                  # every monitor line (for the runner)
         self.state = {}                  # last monitor: jobs, estop, connected, driving
         self.reachable = True
-        self.odom, self.scan, self.trail = None, None, []
+        self.odom, self.scans, self.trail = None, [], []   # scans: the last two, each with its pose
+        self.pose, self.map_trail = None, []   # base_link in the map (None while there is no map), path there
+        self.grid = None                 # the latest map: map() with the cells unpacked to bytes
+        self.camera, self.boxes, self.camera_note, self.camera_at = None, None, 'no image yet', 0.0
+        self.want = {'map': True, 'camera': True, 'boxes': True}     # what the window shows
+        self.drive_cmd = (0.0, 0.0)      # held keys / buttons: (linear m/s, angular rad/s)
+        self.op = ('', '')               # (the step that runs, what it does now); '' while none runs
         self.results = []
         self.abort = threading.Event()   # set by STOP: the running step ends
         self.cont = threading.Event()    # set by Continue
@@ -253,8 +360,30 @@ class Link:
         """The connector sets the scene itself (the simulation): nobody has to be at the robot."""
         return 'scene' in self.kinds
 
+    @property
+    def paused(self):
+        return bool(self.state.get('paused'))
+
     def post(self, kind, payload=None):
         self.events.put((kind, payload))
+
+    def set_op(self, step, action=''):
+        """What runs now: the step (the operation the log filters by) and what it does."""
+        self.op = (step, action)
+        self.post('op', self.op)
+
+    def set_pause(self, on):
+        """Pause or resume Nav2, the mission, the VLA and the tests; never blocks the caller."""
+        def call():
+            try:
+                self.robot.call('pause', on=on)
+                with self.lock:
+                    self.state = {**self.state, 'paused': on}
+                self.post('note', 'PAUSED: Nav2, the mission and the tests wait; drive by hand meanwhile'
+                          if on else 'resumed')
+            except (OSError, RuntimeError) as e:
+                self.post('note', f'{"pause" if on else "resume"} failed: {e}')
+        threading.Thread(target=call, daemon=True).start()
 
     def save(self, name, text, mode='a'):
         try:
@@ -292,7 +421,7 @@ class Link:
     # -------------------------------------------------- background loops
 
     def start(self):
-        for loop in (self.poll_loop, self.sensor_loop):
+        for loop in (self.poll_loop, self.sensor_loop, self.map_loop, self.camera_loop, self.drive_loop):
             threading.Thread(target=loop, daemon=True).start()
 
     def poll_loop(self):
@@ -343,19 +472,104 @@ class Link:
             self.done.wait(0.4)
 
     def sensor_loop(self):
-        """odom and scan 4 times a second for the live view."""
+        """live() 10 times a second: odom, the robot in the map and the latest scan with where the
+        LiDAR was when it took it. The last two scans are kept, each with its own pose, so the dots
+        stay on the walls while the robot turns and beams without a return do not make them flicker.
+        A connector without live() gets odom, scan and pose one by one."""
+        has_live, pose_at = True, 0.0
         while not self.done.is_set():
             try:
-                o = self.robot.call('odom', wait=1.5)
-                s = self.robot.call('scan', wait=1.5)
+                if has_live:
+                    try:
+                        v = self.robot.call('live', wait=1.5)
+                        o, s, p = v['odom'], v['scan'], v['pose']
+                    except RuntimeError as e:
+                        if not str(e).startswith('404'):
+                            raise
+                        has_live = False
+                        continue
+                else:
+                    o, s, p = self.robot.call('odom', wait=1.5), self.robot.call('scan', wait=1.5), None
+                    s['pose_map'] = s['pose_odom'] = None
+                    if time.monotonic() >= pose_at:
+                        try:
+                            p = self.robot.call('pose', wait=1.0)
+                        except RuntimeError:          # nothing localizes yet: ask again in 2 s
+                            pose_at = time.monotonic() + 2.0
                 with self.lock:
-                    self.odom, self.scan = o, s
-                    if not self.trail or math.dist(self.trail[-1], (o['x'], o['y'])) > 0.02:
-                        self.trail.append((o['x'], o['y']))
-                        del self.trail[:-5000]
+                    self.odom, self.pose = o, p
+                    if not self.scans or self.scans[-1].get('stamp') != s.get('stamp'):
+                        self.scans = (self.scans + [s])[-2:]
+                    for trail, q in ((self.trail, o), (self.map_trail, p)):
+                        if q and (not trail or math.dist(trail[-1], (q['x'], q['y'])) > 0.02):
+                            trail.append((q['x'], q['y']))
+                            del trail[:-5000]
             except (OSError, RuntimeError, KeyError, TypeError):
                 pass
-            self.done.wait(0.25)
+            self.done.wait(0.1)
+
+    def map_loop(self):
+        """The map once a second, only sent again when it changed (map(since=version))."""
+        version = 0
+        while not self.done.is_set():
+            if self.want['map'] and Image is not None:
+                try:
+                    m = self.robot.call('map', wait=4.0, since=version)
+                    if not m.get('unchanged'):
+                        m['cells'] = zlib.decompress(base64.b64decode(m['cells']))
+                        with self.lock:
+                            self.grid = m
+                        version = m['version']
+                except RuntimeError:            # no map (yet)
+                    with self.lock:
+                        self.grid = None
+                    version = 0
+                except (OSError, ValueError, KeyError, zlib.error):
+                    pass
+            self.done.wait(1.0)
+
+    def camera_loop(self):
+        """Camera image and detection boxes twice a second, while the camera panel is shown."""
+        while not self.done.is_set():
+            if self.want['camera'] and Image is not None:
+                try:
+                    snap = self.robot.call('snapshot', wait=3.0)
+                    img = Image.open(io.BytesIO(base64.b64decode(snap['data'])))
+                    img.load()
+                    boxes = None
+                    if self.want['boxes']:
+                        try:
+                            boxes = self.robot.call('detections', wait=2.0)['boxes']
+                        except RuntimeError:    # no detector runs, or nothing from it for 2 s
+                            boxes = None
+                    with self.lock:
+                        self.camera, self.boxes, self.camera_note = img, boxes, ''
+                        self.camera_at = time.monotonic()
+                except RuntimeError as e:
+                    with self.lock:
+                        self.camera, self.camera_note = None, str(e)
+                except (OSError, ValueError, KeyError):
+                    pass
+            self.done.wait(0.5)
+
+    def drive_loop(self):
+        """Direct control: while a key or button is held, drive(v, w) for 0.5 s every 0.15 s, so the
+        robot stops by itself within 0.5 s once this program stops sending; stop() on release."""
+        moving, last_err = False, None
+        while not self.done.is_set():
+            v, w = self.drive_cmd
+            try:
+                if v or w:
+                    self.robot.call('drive', wait=1.0, linear=v, angular=w, duration=0.5)
+                    moving, last_err = True, None
+                elif moving:
+                    self.robot.call('stop', wait=1.0)
+                    moving = False
+            except (OSError, RuntimeError) as e:
+                if str(e) != last_err:
+                    last_err = str(e)
+                    self.post('note', f'drive: {e}')
+            self.done.wait(0.15)
 
     # -------------------------------------------------- helpers for the runner
 
@@ -396,10 +610,13 @@ class Runner:
         link.abort.clear()
         link.cont.clear()
         step.status, step.verdicts = 'running', []
+        link.set_op(step.title, 'starting')
         link.post('step', step)
         try:
             for action in step.actions:
                 link.check_abort()
+                self.wait_unpaused()
+                link.set_op(step.title, self.describe(action))
                 getattr(self, 'do_' + action[0])(*action[1:])
             bad = [v for v in step.verdicts if v[1] is False]
             step.status = 'failed' if bad else ('passed' if step.verdicts else 'done')
@@ -411,8 +628,32 @@ class Runner:
         except (OSError, RuntimeError) as e:
             self.verdict(f'lost the robot: {e}', False)
             step.status = 'error'
+        link.set_op('', '')
         link.post('step', step)
         link.post('step_end', step)
+
+    def describe(self, action):
+        """What an action does, in words, for the status bar."""
+        kind, args = action[0], action[1:]
+        if kind in ('start', 'task'):
+            p = self.params(args[1])
+            return f'{"starting" if kind == "start" else "running"} {args[0]}' + (f' ({p})' if p else '')
+        if kind == 'mission':
+            return f'mission: find {self.values.get(args[0], "?")}'
+        if kind == 'explore':
+            return f'mapping ({self.values.get("mode") or "fast"})'
+        return {'wait': f'waiting for {args[0] if args else ""} to end', 'halt': f'stopping {args[0] if args else ""}',
+                'user': 'waiting for you (Continue)', 'check': 'checking the robot',
+                'scene': f'setting the scene: {args[0] if args else ""}'}.get(kind, kind)
+
+    def wait_unpaused(self):
+        """Between actions: nothing new starts while paused."""
+        if not self.link.paused:
+            return
+        self.link.set_op(self.step.title, 'paused')
+        while self.link.paused:
+            self.link.check_abort()
+            time.sleep(0.2)
 
     # -------------------------------------------------- actions
 
@@ -434,6 +675,8 @@ class Runner:
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             self.link.check_abort()
+            if self.link.paused:       # a pause does not count against the timeout
+                end += 0.2
             lines, cursor = self.link.new_lines(cursor)
             for line in lines:
                 m = LINE.match(line)
@@ -467,7 +710,17 @@ class Runner:
 
     def do_check(self):
         robot = self.link.robot
-        info = robot.call('info')
+        end = time.monotonic() + 30          # a sim or driver that has just started: first messages
+        while True:
+            info = robot.call('info')
+            try:
+                ready = info.get('connected') and robot.call('odom') and robot.call('scan')
+            except RuntimeError:
+                ready = False
+            if ready or time.monotonic() > end:
+                break
+            self.link.check_abort()
+            time.sleep(1.0)
         self.verdict('base driver sends data' if info.get('connected') else
                      'no data from the base: is the driver running? (docker compose logs driver)',
                      True if info.get('connected') else False)
@@ -552,9 +805,10 @@ class Runner:
         elif text:
             self.do_user(text)
 
-    def do_drive(self, job, text):
-        if job in self.link.kinds:
-            self.do_task(job, {})
+    def do_explore(self, text):
+        mode = self.values.get('mode') or 'fast'
+        if mode != 'manual' and 'explore' in self.link.kinds:
+            self.do_task('explore', {'mode': mode})
         else:
             self.do_user(text)
 
@@ -566,6 +820,8 @@ class Runner:
         end = time.monotonic() + 30 * 60
         while time.monotonic() < end:
             self.link.check_abort()
+            if self.link.paused:
+                end += 0.5
             try:
                 state = self.link.robot.call('echo', wait=4.0, topic='/mission/state', timeout=2.0)['data']
             except RuntimeError:
@@ -734,6 +990,192 @@ def dot_chart(canvas, title, unit, points, categories, series_names, limit=None,
             tip.bind(hit, p[3])
 
 
+# ---------------------------------------------------------------------- connecting
+
+def full_url(address, kind):
+    """'10.0.0.5' -> 'http://10.0.0.5:8000' (robot) / ':8010' (simulation); localhost -> 127.0.0.1."""
+    url = address.strip()
+    url = url if '://' in url else f'http://{url}'
+    url = re.sub(r'//localhost\b', '//127.0.0.1', url)
+    if not re.search(r':\d+$', url):
+        url += f':{8010 if kind == "sim" else ROBOT_PORT}'
+    return url
+
+
+def try_connect(kind, address, token):
+    """(url, token, info, kinds) once the connector answers, the token works and it has jobs; else an
+    error text for the person."""
+    url = full_url(address, kind)
+    info = run_irl.Robot(url).health(timeout=2.0)
+    if not info or not info.get('ok'):
+        return f'no LIMO connector answers at {url}' + (
+            '. Start the simulation first, in WSL: bash scripts/run_sim.sh connect' if kind == 'sim' else
+            '. Is the container running on the robot (docker compose ps), and is this laptop on its Wi-Fi?')
+    robot = run_irl.Robot(url, token or None)
+    try:
+        robot.call('info', wait=3.0)
+        kinds = {j['name']: j['kind'] for j in robot.call('jobs', wait=3.0)}
+    except RuntimeError as e:
+        if str(e).startswith('401'):
+            return 'wrong token' if token else 'this connector needs a token'
+        return f'the connector has no jobs ({e}): start the robot container (source/limo_docker) ' \
+               'or scripts/run_sim.sh connect'
+    except OSError as e:
+        return f'cannot reach {url}: {e}'
+    return url, token, info, kinds
+
+
+def connect_window(settings, kind=None, error=''):
+    """The first window: simulation or real robot, its address and token. Returns
+    (kind, url, token, info, kinds), or None when closed."""
+    saved = settings.setdefault('connect', {})
+    root = tk.Tk()
+    root.title('LIMO tests · connect')
+    root.configure(bg=C.bg)
+    root.resizable(False, False)
+    style_widgets(root)
+    out, events = {}, queue.Queue()
+    v_kind = tk.StringVar(root, kind or saved.get('kind', 'sim'))
+    v_url, v_token = tk.StringVar(root), tk.StringVar(root)
+    v_keep = tk.BooleanVar(root, saved.get('remember', True))
+    v_show = tk.BooleanVar(root, False)
+
+    box = tk.Frame(root, bg=C.surface, highlightthickness=1, highlightbackground=C.border, padx=26, pady=22)
+    box.pack(padx=18, pady=18)
+    tk.Label(box, text='Connect to a LIMO', bg=C.surface, fg=C.text, font=(FONT, 15, 'bold')).grid(
+        row=0, column=0, columnspan=3, sticky='w')
+    tk.Label(box, text='The same tests on both: only the connector differs.', bg=C.surface, fg=C.muted,
+             font=(FONT, 10)).grid(row=1, column=0, columnspan=3, sticky='w', pady=(2, 14))
+    kinds_row = tk.Frame(box, bg=C.surface)
+    kinds_row.grid(row=2, column=0, columnspan=3, sticky='w', pady=(0, 12))
+    tabs = {}
+    for k, label in (('sim', 'Simulation'), ('robot', 'Real robot')):
+        b = tk.Label(kinds_row, text=label, bg=C.surface, fg=C.muted, font=(FONT, 10, 'bold'), padx=14, pady=6,
+                     cursor='hand2')
+        b.pack(side='left', padx=(0, 4))
+        b.bind('<Button-1>', lambda e, k=k: v_kind.set(k))
+        tabs[k] = b
+
+    def field(row, label):
+        tk.Label(box, text=label, bg=C.surface, fg=C.muted, font=(FONT, 10)).grid(row=row, column=0, sticky='w',
+                                                                                  padx=(0, 12), pady=4)
+    field(3, 'address')
+    address = ttk.Combobox(box, textvariable=v_url, width=34)
+    address.grid(row=3, column=1, sticky='w', pady=4)
+    find_btn = tk.Button(box, text='Find robots', relief='flat', bd=0, cursor='hand2', padx=12, pady=4,
+                         bg=C.surface, fg=C.text, activebackground=C.alt, highlightthickness=1,
+                         highlightbackground=C.border, font=(FONT, 10), takefocus=0)
+    find_btn.grid(row=3, column=2, sticky='w', padx=(8, 0))
+    field(4, 'token')
+    token = ttk.Entry(box, textvariable=v_token, width=36, show='•')
+    token.grid(row=4, column=1, sticky='w', pady=4)
+    tk.Checkbutton(box, text='show', variable=v_show, bg=C.surface, fg=C.muted, selectcolor=C.surface,
+                   activebackground=C.surface, activeforeground=C.text, font=(FONT, 9), highlightthickness=0,
+                   command=lambda: token.configure(show='' if v_show.get() else '•')).grid(
+        row=4, column=2, sticky='w', padx=(4, 0))
+    tk.Checkbutton(box, text='remember the token on this computer (~/.limo_tests.json)', variable=v_keep,
+                   bg=C.surface, fg=C.muted, selectcolor=C.surface, activebackground=C.surface,
+                   activeforeground=C.text, font=(FONT, 9), highlightthickness=0).grid(
+        row=5, column=1, columnspan=2, sticky='w', pady=(2, 10))
+    hint = tk.Label(box, bg=C.surface, fg=C.muted, font=(FONT, 9), justify='left', wraplength=430, anchor='w')
+    hint.grid(row=6, column=0, columnspan=3, sticky='w')
+    msg = tk.Label(box, text=error, bg=C.surface, fg=C.bad, font=(FONT, 10), justify='left', wraplength=430,
+                   anchor='w')
+    msg.grid(row=7, column=0, columnspan=3, sticky='w', pady=(8, 0))
+    go = tk.Button(box, text='Connect', relief='flat', bd=0, cursor='hand2', padx=18, pady=7, bg=C.primary,
+                   fg=C.on_primary, activebackground=C.primary_hover, activeforeground=C.on_primary,
+                   font=(FONT, 10, 'bold'), takefocus=0)
+    go.grid(row=8, column=0, columnspan=3, sticky='w', pady=(14, 0))
+
+    def fill(*_):
+        k = v_kind.get()
+        for key, b in tabs.items():
+            b.configure(bg=C.alt if key == k else C.surface, fg=C.text if key == k else C.muted)
+        last = saved.get(k, {})
+        recent = [u.replace('http://', '') for u in run_irl.load_recent()]
+        if k == 'sim':
+            v_url.set(last.get('url') or SIM_URL.replace('http://', ''))
+            v_token.set(last.get('token') or SIM_TOKEN)
+            address['values'] = (SIM_URL.replace('http://', ''),)
+            find_btn.grid_remove()
+            hint.configure(text='Start the simulation first, in WSL: bash scripts/run_sim.sh connect '
+                                '(port 8010, token sim).')
+        else:
+            v_url.set(last.get('url') or (recent[0] if recent else ''))
+            v_token.set(last.get('token', ''))
+            address['values'] = recent
+            find_btn.grid()
+            hint.configure(text='The robot\'s address on its Wi-Fi (port 8000 if left out) and the token from '
+                                'its .env (LIMO_TOKEN). Find robots asks the network.')
+        msg.configure(text='')
+    v_kind.trace_add('write', fill)
+    fill()
+    if error:
+        msg.configure(text=error)
+
+    def busy(on, text=''):
+        for b in (go, find_btn):
+            b.configure(state='disabled' if on else 'normal')
+        if text:
+            msg.configure(text=text, fg=C.muted if on else C.bad)
+
+    def find():
+        busy(True, 'looking for robots on the network (up to ~20 s) ...')
+        threading.Thread(target=lambda: events.put(('found', run_irl.find_robots())), daemon=True).start()
+
+    def connect(_e=None):
+        if str(go['state']) == 'disabled':
+            return
+        k, u, t = v_kind.get(), v_url.get(), v_token.get().strip()
+        if not u.strip():
+            msg.configure(text='type the robot\'s address (or Find robots)', fg=C.bad)
+            return
+        busy(True, f'connecting to {full_url(u, k)} ...')
+        threading.Thread(target=lambda: events.put(('connected', (k, u, t, try_connect(k, u, t)))),
+                         daemon=True).start()
+
+    def poll():
+        try:
+            while True:
+                what, data = events.get_nowait()
+                if what == 'found':
+                    busy(False)
+                    urls = [u.replace('http://', '') for u in data]
+                    address['values'] = urls
+                    if urls:
+                        v_url.set(urls[0])
+                        msg.configure(text='found: ' + ', '.join(f'{i.get("name", "?")} ({u})' for u, i in
+                                                                  zip(urls, data.values())), fg=C.good)
+                    else:
+                        msg.configure(text='no robot answered. Is the container running on it? Same Wi-Fi?',
+                                      fg=C.bad)
+                else:
+                    k, u, t, res = data
+                    if isinstance(res, str):
+                        busy(False, res)
+                        continue
+                    url, tok, info, kinds = res
+                    saved['kind'], saved['remember'] = k, v_keep.get()
+                    saved[k] = {'url': u.strip(), **({'token': tok} if v_keep.get() or k == 'sim' else {})}
+                    save_settings(settings)
+                    if k == 'robot':
+                        run_irl.remember(url)
+                    out['result'] = (k, url, tok, info, kinds)
+                    root.destroy()
+                    return
+        except queue.Empty:
+            pass
+        root.after(100, poll)
+    find_btn.configure(command=find)
+    go.configure(command=connect)
+    root.bind('<Return>', connect)
+    root.bind('<Escape>', lambda e: root.destroy())
+    root.after(100, poll)
+    address.focus_set()
+    root.mainloop()
+    return out.get('result')
+
+
 # ---------------------------------------------------------------------- the window
 
 class App:
@@ -745,7 +1187,17 @@ class App:
         self.last_estop = None
         self.sigint = False
         self.run_all = False
+        self.reconnect = False                # Connection pressed: main() opens the connection window again
         self.zoom = 70.0                      # px per m in the live view
+        self.settings = load_settings()
+        saved = self.settings.get('view', {})
+        self.view = {k: tk.BooleanVar(root, saved.get(k, on)) for k, (_, on) in VIEW.items()}
+        self.held, self.keys_down, self.presses = {}, set(), {}    # direct control
+        self.log_entries, self.ops, self.sources = [], [], []      # the log: (op, source, level, noise, text, tag)
+        self.shown_op = ''
+        self.map_cache = (None, None, None)   # (key, PhotoImage, top-left corner in m)
+        self.cam_photo, self.cam_drawn = None, None
+        self._refilter_job = None
         kind = 'simulation' if link.sets_scenes else 'robot'
         root.title(f'LIMO tests · {link.name} ({kind}, {link.robot.url})')
         root.configure(bg=C.bg)
@@ -758,28 +1210,19 @@ class App:
         for widget in (root, self.stop_win):
             widget.bind_all('<space>', lambda e: self.stop('Space'))
             widget.bind_all('<Escape>', lambda e: self.stop('Esc'))
+        root.bind_all('<KeyPress>', self.key_down)          # P: pause; W A S D / arrows: drive
+        root.bind_all('<KeyRelease>', self.key_up)
+        root.bind('<FocusOut>', lambda e: root.after(100, self.check_focus))
         root.protocol('WM_DELETE_WINDOW', self.close)
         signal.signal(signal.SIGINT, lambda *a: setattr(self, 'sigint', True))
         self.select(steps[0])
+        self.apply_view()
         self.tick()
 
     # -------------------------------------------------- widgets in the urban-scout style
 
     def style(self):
-        s = ttk.Style()
-        s.theme_use('clam')
-        s.configure('.', background=C.surface, foreground=C.text, fieldbackground=C.surface,
-                    bordercolor=C.border, lightcolor=C.border, darkcolor=C.border, font=(FONT, 10))
-        s.configure('Treeview', background=C.surface, fieldbackground=C.surface, foreground=C.text,
-                    rowheight=24, borderwidth=0)
-        s.map('Treeview', background=[('selected', C.alt)], foreground=[('selected', C.text)])
-        s.configure('Treeview.Heading', background=C.surface, foreground=C.muted, relief='flat',
-                    font=(FONT, 10, 'bold'))
-        s.map('Treeview.Heading', background=[('active', C.alt)])
-        s.configure('TEntry', foreground=C.text, fieldbackground=C.surface, insertcolor=C.text, padding=5)
-        s.map('TEntry', bordercolor=[('focus', C.primary), ('hover', C.primary)])
-        s.configure('Vertical.TScrollbar', background=C.border, troughcolor=C.surface, arrowsize=0,
-                    borderwidth=0, gripcount=0)
+        style_widgets(self.root)
 
     def panel(self, parent, **kw):
         """A box: surface colour, 1 px border (the rounded boxes of urban-scout, square in tk)."""
@@ -833,13 +1276,27 @@ class App:
         self.status = tk.Label(bar, text='', bg=C.surface, fg=C.text, anchor='w', font=(FONT, 11), pady=8)
         self.status.pack(side='left', fill='x', expand=True)
         self.release_btn = self.button(bar, 'Release e-stop', self.release, 'secondary')
-        self.release_btn.pack(side='right', padx=8, pady=6)
+        self.release_btn.pack(side='right', padx=(4, 8), pady=6)
+        self.pause_btn = self.button(bar, 'Pause  (P)', self.toggle_pause, 'secondary')
+        self.pause_btn.pack(side='right', padx=4, pady=6)
+        self.conn_btn = self.button(bar, 'Connection', self.change_connection, 'quiet')
+        self.conn_btn.pack(side='right', padx=4, pady=6)
+        view = tk.Menubutton(bar, text='View  ▾', relief='flat', bg=C.surface, fg=C.text, activebackground=C.alt,
+                             activeforeground=C.text, font=(FONT, 10), padx=12, pady=6, cursor='hand2', takefocus=0)
+        menu = tk.Menu(view, tearoff=0, bg=C.surface, fg=C.text, activebackground=C.alt, activeforeground=C.text,
+                       selectcolor=C.primary, font=(FONT, 10))
+        for key, (label, _) in VIEW.items():
+            if key in VIEW_GROUPS:
+                menu.add_separator()
+            menu.add_checkbutton(label=label, variable=self.view[key], command=self.apply_view)
+        view['menu'] = menu
+        view.pack(side='right', padx=4)
 
-        body = tk.PanedWindow(r, orient='horizontal', bg=C.bg, sashwidth=8, bd=0, sashrelief='flat')
+        body = self.body = tk.PanedWindow(r, orient='horizontal', bg=C.bg, sashwidth=8, bd=0, sashrelief='flat')
         body.pack(side='top', fill='both', expand=True, padx=8, pady=(0, 8))
 
         # left side panel: the steps and the selected step
-        left = self.panel(body)
+        left = self.left = self.panel(body)
         body.add(left, minsize=380, width=440)
         head = tk.Frame(left, bg=C.surface)
         head.pack(fill='x', padx=6, pady=6)
@@ -891,38 +1348,35 @@ class App:
             self.verdict_box.tag_configure(str(status), foreground=icon_of(status)[1], font=(FONT, 10, 'bold'))
         self.verdict_box.configure(state='disabled')
 
-        # middle: the live view (like the map in urban-scout) with the log under it
-        mid = tk.PanedWindow(body, orient='vertical', bg=C.bg, sashwidth=8, bd=0)
+        # middle: the live view (like the map in urban-scout) with the drive controls, the log under it
+        mid = self.mid = tk.PanedWindow(body, orient='vertical', bg=C.bg, sashwidth=8, bd=0)
         body.add(mid, minsize=380, width=560)
-        live_box = self.panel(mid)
+        live_box = self.live_box = self.panel(mid)
         mid.add(live_box, minsize=260, height=600)
         self.live = tk.Canvas(live_box, bg=C.bg, highlightthickness=0)
+        self.drive_bar = self.build_drive_bar(live_box)
         self.live.pack(fill='both', expand=True)
         self.live.bind('<MouseWheel>', lambda e: self.set_zoom(1.15 if e.delta > 0 else 1 / 1.15))
         self.live.bind('<Button-4>', lambda e: self.set_zoom(1.15))
         self.live.bind('<Button-5>', lambda e: self.set_zoom(1 / 1.15))
-        log_box = self.panel(mid)
-        mid.add(log_box, minsize=120)
-        tk.Label(log_box, text='Robot log', bg=C.surface, fg=C.muted, anchor='w', font=(FONT, 9, 'bold'),
-                 padx=10, pady=4).pack(fill='x')
-        self.log = tk.Text(log_box, bg=C.log, fg=C.muted, relief='flat', wrap='none', font=(MONO, 9),
-                           highlightthickness=0, padx=8, pady=4)
-        scroll = ttk.Scrollbar(log_box, command=self.log.yview)
-        self.log.configure(yscrollcommand=scroll.set)
-        scroll.pack(side='right', fill='y')
-        self.log.pack(side='left', fill='both', expand=True)
-        self.log.tag_configure('err', foreground=C.bad)
-        self.log.tag_configure('warn', foreground=C.warn)
-        self.log.tag_configure('me', foreground=C.text)
-        self.log.configure(state='disabled')
+        self.log_box = self.panel(mid)
+        mid.add(self.log_box, minsize=120)
+        self.build_log(self.log_box)
 
-        # right side panel: tabs (quiet text buttons) over the charts and the table
-        right = self.panel(body)
+        # right side panel: the camera over the tabs (quiet text buttons) with the charts and the table
+        right = self.right = tk.PanedWindow(body, orient='vertical', bg=C.bg, sashwidth=8, bd=0)
         body.add(right, minsize=380, width=540)
-        tabs = tk.Frame(right, bg=C.surface)
+        self.cam_box = self.panel(right)
+        right.add(self.cam_box, minsize=160, height=340)
+        self.cam = tk.Canvas(self.cam_box, bg=C.bg, highlightthickness=0)
+        self.cam.pack(fill='both', expand=True)
+        self.cam.bind('<Configure>', lambda e: setattr(self, 'cam_drawn', None))
+        charts = self.charts_box = self.panel(right)
+        right.add(charts, minsize=200)
+        tabs = tk.Frame(charts, bg=C.surface)
         tabs.pack(fill='x', padx=6, pady=6)
-        tk.Frame(right, bg=C.border, height=1).pack(fill='x')
-        self.tab_body = tk.Frame(right, bg=C.surface)
+        tk.Frame(charts, bg=C.border, height=1).pack(fill='x')
+        self.tab_body = tk.Frame(charts, bg=C.surface)
         self.tab_body.pack(fill='both', expand=True)
         self.tab_buttons, self.tab_pages = {}, {}
         self.charts = {}
@@ -940,6 +1394,184 @@ class App:
         self.table.pack(fill='both', expand=True, padx=6, pady=6)
         self.add_tab(tabs, 'table', 'Table', table)
         self.show_tab('safety')
+
+    def build_drive_bar(self, parent):
+        """Drive by hand: hold an arrow (here, or W A S D / the arrow keys); works while paused."""
+        f = tk.Frame(parent, bg=C.surface)
+        tk.Frame(f, bg=C.border, height=1).pack(fill='x')
+        row = tk.Frame(f, bg=C.surface)
+        row.pack(fill='x', padx=10, pady=6)
+        tk.Label(row, text='Drive', bg=C.surface, fg=C.text, font=(FONT, 10, 'bold')).pack(side='left')
+        for text, key in (('◀', 'Left'), ('▲', 'Up'), ('▼', 'Down'), ('▶', 'Right'), ('■', None)):
+            b = tk.Label(row, text=text, width=3, bg=C.alt, fg=C.text, font=(FONT, 11, 'bold'), cursor='hand2')
+            b.pack(side='left', padx=(6 if key == 'Left' else 2, 0), ipady=2)
+            if key:
+                b.bind('<ButtonPress-1>', lambda e, k=key: self.hold('button', k, True))
+                b.bind('<ButtonRelease-1>', lambda e, k=key: self.hold('button', k, False))
+            else:
+                b.bind('<ButtonPress-1>', lambda e: self.release_all())
+        tk.Label(row, text='speed', bg=C.surface, fg=C.muted, font=(FONT, 9)).pack(side='left', padx=(14, 4))
+        self.speed = tk.StringVar(self.root, str(self.settings.get('speed', '0.2')))
+        box = ttk.Combobox(row, textvariable=self.speed, values=('0.1', '0.2', '0.3', '0.5'), width=4,
+                           state='readonly')
+        box.pack(side='left')
+        box.bind('<<ComboboxSelected>>', lambda e: (self.root.focus_set(), self.save_settings()))
+        tk.Label(row, text='m/s  ·  keys W A S D', bg=C.surface, fg=C.muted, font=(FONT, 9)).pack(side='left', padx=4)
+        return f
+
+    def build_log(self, box):
+        """The log with its filters: operation (the test it came from), source, level, routine lines, text."""
+        head = tk.Frame(box, bg=C.surface)
+        head.pack(fill='x', padx=6, pady=(4, 0))
+        head2 = tk.Frame(box, bg=C.surface)          # second row: never cut off in a narrow column
+        head2.pack(fill='x', padx=6, pady=(2, 4))
+        tk.Label(head, text='Log', bg=C.surface, fg=C.muted, font=(FONT, 9, 'bold')).pack(side='left', padx=(4, 8))
+        saved = self.settings.get('log', {})
+        self.f_op = tk.StringVar(self.root, OP_NOW)
+        self.f_src = tk.StringVar(self.root, 'all sources')
+        self.f_level = tk.StringVar(self.root, saved.get('level', LEVELS[0]))
+        self.f_noise = tk.BooleanVar(self.root, saved.get('noise', False))
+        self.f_text = tk.StringVar(self.root, '')
+        self.op_box = ttk.Combobox(head, textvariable=self.f_op, width=22, state='readonly', values=(OP_NOW, OP_ALL))
+        self.src_box = ttk.Combobox(head, textvariable=self.f_src, width=12, state='readonly', values=('all sources',))
+        level_box = ttk.Combobox(head, textvariable=self.f_level, width=17, state='readonly', values=LEVELS)
+        for b in (self.op_box, self.src_box, level_box):
+            b.pack(side='left', padx=2)
+            b.bind('<<ComboboxSelected>>', lambda e: (self.root.focus_set(), self.refilter()))
+        tk.Label(head2, text='find', bg=C.surface, fg=C.muted, font=(FONT, 9)).pack(side='left', padx=(38, 4))
+        ttk.Entry(head2, textvariable=self.f_text, width=22).pack(side='left')
+        tk.Checkbutton(head2, text='routine lines too', variable=self.f_noise, command=self.refilter, bg=C.surface,
+                       fg=C.muted, selectcolor=C.surface, activebackground=C.surface, activeforeground=C.text,
+                       font=(FONT, 9), takefocus=0, highlightthickness=0).pack(side='left', padx=10)
+        self.f_text.trace_add('write', lambda *a: self.refilter_soon())
+        body = tk.Frame(box, bg=C.surface)
+        body.pack(fill='both', expand=True)
+        self.log = tk.Text(body, bg=C.log, fg=C.muted, relief='flat', wrap='none', font=(MONO, 9),
+                           highlightthickness=0, padx=8, pady=4)
+        scroll = ttk.Scrollbar(body, command=self.log.yview)
+        self.log.configure(yscrollcommand=scroll.set)
+        scroll.pack(side='right', fill='y')
+        self.log.pack(side='left', fill='both', expand=True)
+        self.log.tag_configure('err', foreground=C.bad)
+        self.log.tag_configure('warn', foreground=C.warn)
+        self.log.tag_configure('me', foreground=C.text)
+        self.log.configure(state='disabled')
+
+    # -------------------------------------------------- what is shown (View menu), settings
+
+    @staticmethod
+    def show_pane(pw, pane, on, order, **kw):
+        """Show or hide a pane of a PanedWindow, keeping the panes in order."""
+        present = [str(p) for p in pw.panes()]
+        if on and str(pane) not in present:
+            later = [p for p in order[order.index(pane) + 1:] if str(p) in present]
+            pw.add(pane, **({'before': later[0]} if later else {}), **kw)
+        elif not on and str(pane) in present:
+            pw.forget(pane)
+
+    def apply_view(self):
+        v = {k: var.get() for k, var in self.view.items()}
+        self.link.want.update(map=v['map'], camera=v['camera'], boxes=v['boxes'])
+        self.show_pane(self.mid, self.log_box, v['log'], [self.live_box, self.log_box], minsize=120)
+        order = [self.cam_box, self.charts_box]
+        self.show_pane(self.right, self.cam_box, v['camera'], order, minsize=160, height=340)
+        self.show_pane(self.right, self.charts_box, v['charts'], order, minsize=200)
+        self.show_pane(self.body, self.right, v['camera'] or v['charts'], [self.left, self.mid, self.right],
+                       minsize=380, width=540)
+        if v['drive']:
+            self.drive_bar.pack(side='bottom', fill='x', before=self.live)
+        else:
+            self.drive_bar.pack_forget()
+            self.release_all()
+        self.cam_drawn = None
+        self.save_settings()
+
+    def save_settings(self):
+        self.settings = {**load_settings(), **self.settings}      # keep what the connection window saved
+        self.settings['view'] = {k: var.get() for k, var in self.view.items()}
+        if hasattr(self, 'f_level'):
+            self.settings['log'] = {'level': self.f_level.get(), 'noise': self.f_noise.get()}
+        if hasattr(self, 'speed'):
+            self.settings['speed'] = self.speed.get()
+        save_settings(self.settings)
+
+    def change_connection(self):
+        """Back to the connection window (simulation or robot, address, token)."""
+        if self.busy():
+            self.show_error('A test runs', 'Stop it first (STOP), then change the connection.', parent=self.root)
+            return
+        self.reconnect = True
+        self.quit()
+
+    # -------------------------------------------------- pause and driving by hand
+
+    def toggle_pause(self):
+        self.link.set_pause(not self.link.paused)
+
+    def typing(self):
+        """Keyboard focus is in a field you type in: keys are text there, not commands."""
+        try:
+            w = self.root.focus_get()
+        except (KeyError, tk.TclError):         # focus in a combobox list
+            return True
+        return isinstance(w, (tk.Entry, ttk.Entry)) and str(w.cget('state')) != 'readonly'
+
+    @staticmethod
+    def key_name(e):
+        return e.keysym if len(e.keysym) > 1 else e.keysym.lower()
+
+    def key_down(self, e):
+        k = self.key_name(e)
+        if (k != 'p' and k not in DRIVE_KEYS) or self.typing():
+            return
+        self.presses[k] = self.presses.get(k, 0) + 1
+        if k in self.keys_down:                 # key repeat
+            return
+        self.keys_down.add(k)
+        if k == 'p':
+            self.toggle_pause()
+        elif self.view['drive'].get():
+            self.hold('key ' + k, k, True)
+
+    def key_up(self, e):
+        k = self.key_name(e)
+        if k not in self.keys_down:
+            return
+        n = self.presses.get(k, 0)
+
+        def up():                               # on Linux a held key repeats as release + press:
+            if self.presses.get(k, 0) == n:     # only a release without a new press is real
+                self.keys_down.discard(k)
+                self.hold('key ' + k, k, False)
+        self.root.after(40, up)
+
+    def hold(self, source, key, on):
+        if on:
+            self.held[source + key] = key
+        else:
+            self.held.pop(source + key, None)
+        dirs = {DRIVE_KEYS[k] for k in self.held.values()}
+        fwd = max(-1, min(1, sum(d[0] for d in dirs)))
+        left = max(-1, min(1, sum(d[1] for d in dirs)))
+        try:
+            v = float(self.speed.get())
+        except ValueError:
+            v = 0.2
+        self.link.drive_cmd = (fwd * v, left * min(1.0, 2.5 * v))
+
+    def release_all(self):
+        self.held.clear()
+        self.keys_down.clear()
+        self.link.drive_cmd = (0.0, 0.0)
+
+    def check_focus(self):
+        """The window lost the keyboard: no key release will come, so let go of everything."""
+        try:
+            focused = self.root.focus_get()
+        except (KeyError, tk.TclError):
+            focused = True
+        if focused is None:
+            self.release_all()
 
     def add_tab(self, bar, key, name, page):
         b = self.button(bar, name, lambda: self.show_tab(key), 'quiet')
@@ -1001,6 +1633,7 @@ class App:
 
     def stop(self, reason):
         self.run_all = False
+        self.release_all()
         self.link.stop(reason)
         self.show_stop('STOPPING ...', STOP_DARK)
         self.add_log(f'STOP ({reason}): sending e-stop and halting every task', 'err')
@@ -1036,8 +1669,13 @@ class App:
         for i, (key, default) in enumerate(step.params.items()):
             tk.Label(self.param_frame, text=key, bg=C.surface, fg=C.muted, font=(FONT, 10)).grid(
                 row=i, column=0, sticky='w', padx=(0, 10))
-            e = ttk.Entry(self.param_frame, width=28)
-            e.insert(0, default)
+            if key in CHOICES:
+                e = ttk.Combobox(self.param_frame, width=26, state='readonly', values=CHOICES[key])
+                e.set(default if default in CHOICES[key] else CHOICES[key][0])
+                e.bind('<<ComboboxSelected>>', lambda ev: self.root.focus_set())
+            else:
+                e = ttk.Entry(self.param_frame, width=28)
+                e.insert(0, default)
             e.grid(row=i, column=1, sticky='w', pady=3)
             self.entries[key] = e
         self.show_verdicts()
@@ -1059,7 +1697,7 @@ class App:
             values = {k: e.get().strip() for k, e in self.entries.items()}
         else:
             values = dict(step.params)
-        bad = [k for k, v in values.items() if not PARAM.match(v)]
+        bad = [k for k, v in values.items() if not PARAM.match(v) or (k in CHOICES and v not in CHOICES[k])]
         if bad:
             self.show_error('Check the values', f'{", ".join(bad)}: letters, digits and _ . , / - only, '
                                  'no spaces', parent=self.root)
@@ -1140,21 +1778,82 @@ class App:
     # -------------------------------------------------- log, charts, live view
 
     def add_log(self, text, tag=None):
-        self.log.configure(state='normal')
-        self.log.insert('end', text + '\n', tag or ())
-        if int(self.log.index('end-1c').split('.')[0]) > 3000:
-            self.log.delete('1.0', '500.0')
-        self.log.see('end')
-        self.log.configure(state='disabled')
+        """A line of this program's own (notes, verdicts, STOP)."""
+        level = {'err': 'error', 'warn': 'warn'}.get(tag, 'info')
+        self.add_entry(f'{datetime.now():%H:%M:%S} {text}', level, 'client', False, tag or 'me')
 
     def show_line(self, line):
-        m = run_irl.ROS_LINE.search(line)
-        if m and (m[1] == 'DEBUG' or not any(k in m[2] for k in run_irl.INFO_FROM)):
-            return
-        if '[launch]' in line and '[INFO]' in line:
-            return
-        tag = 'err' if ('ERROR' in line or 'FATAL' in line or '[watchdog]' in line) else ('warn' if 'WARN' in line else None)
-        self.add_log(line, tag)
+        """A robot log line: its source is the job, routine ROS lines are marked as noise."""
+        m = LINE.match(line)
+        ros = run_irl.ROS_LINE.search(line)
+        noise = (bool(ros) and (ros[1] == 'DEBUG' or not any(k in ros[2] for k in run_irl.INFO_FROM))) \
+            or ('[launch]' in line and '[INFO]' in line) or bool(NOISE.search(line))
+        if 'ERROR' in line or 'FATAL' in line or '[watchdog]' in line or ' FAIL:' in line:
+            level, tag = 'error', 'err'
+        elif 'WARN' in line:
+            level, tag = 'warn', 'warn'
+        else:
+            level, tag = 'info', ('me' if ' PASS:' in line else None)
+        self.add_entry(line, level, m[1] if m else 'robot', noise, tag)
+
+    def add_entry(self, text, level, source, noise, tag):
+        e = (self.link.op[0] or OP_IDLE, source, level, noise, text, tag)
+        self.log_entries.append(e)
+        if len(self.log_entries) > 30000:
+            del self.log_entries[:5000]
+        if source not in self.sources:
+            self.sources.append(source)
+            self.src_box['values'] = ('all sources', *sorted(self.sources))
+        if self.shows(e):
+            self.log.configure(state='normal')
+            self.log.insert('end', text + '\n', tag or ())
+            if int(self.log.index('end-1c').split('.')[0]) > 3000:
+                self.log.delete('1.0', '500.0')
+            self.log.see('end')
+            self.log.configure(state='disabled')
+
+    def shows(self, e):
+        op, source, level, noise, text, _ = e
+        want = self.f_op.get()
+        if want == OP_NOW:
+            if op != (self.link.op[0] or OP_IDLE):
+                return False
+        elif want != OP_ALL and op != want:
+            return False
+        if self.f_src.get() != 'all sources' and source != self.f_src.get():
+            return False
+        if (self.f_level.get() == LEVELS[1] and level == 'info') or (self.f_level.get() == LEVELS[2] and level != 'error'):
+            return False
+        if noise and not self.f_noise.get():
+            return False
+        find = self.f_text.get().strip().lower()
+        return not find or find in text.lower()
+
+    def refilter(self):
+        shown = [e for e in self.log_entries if self.shows(e)][-3000:]
+        self.log.configure(state='normal')
+        self.log.delete('1.0', 'end')
+        for e in shown:
+            self.log.insert('end', e[4] + '\n', e[5] or ())
+        self.log.see('end')
+        self.log.configure(state='disabled')
+        self.save_settings()
+
+    def refilter_soon(self):
+        if self._refilter_job:
+            self.root.after_cancel(self._refilter_job)
+        self._refilter_job = self.root.after(250, self.refilter)
+
+    def on_op(self, op):
+        step, _ = op
+        name = step or OP_IDLE
+        if name not in self.ops:
+            self.ops.append(name)
+            self.op_box['values'] = (OP_NOW, OP_ALL, *self.ops)
+        if name != self.shown_op:
+            self.shown_op = name
+            if self.f_op.get() == OP_NOW:
+                self.refilter()
 
     def draw_charts(self):
         with self.link.lock:
@@ -1237,52 +1936,145 @@ class App:
         c = self.live
         c.delete('all')
         w, h = c.winfo_width(), c.winfo_height()
+        v = {k: var.get() for k, var in self.view.items()}
         with self.link.lock:
-            odom, scan, trail = self.link.odom, self.link.scan, list(self.link.trail)
-        title = [('Live view', C.text, True), ('LiDAR and path, odom frame', C.muted, False)]
+            odom, scans, pose, grid = self.link.odom, list(self.link.scans), self.link.pose, self.link.grid
+            trail = list(self.link.map_trail if pose else self.link.trail)
+        in_map = pose is not None
+        show_map = v['map'] and in_map and grid is not None and Image is not None
+        layers = [n for n, on in (('map', show_map), ('LiDAR', v['scan']), ('path', v['trail'])) if on]
+        title = [('Live view', C.text, True),
+                 (f'{", ".join(layers) or "robot only"} · {"map" if in_map else "odom"} frame · wheel: zoom',
+                  C.muted, False)]
+        if v['map'] and not show_map:
+            title.append(('no map yet' if Image is not None else 'map needs Pillow (pip install pillow)',
+                          C.muted, False))
         if odom is None:
             c.create_text(w / 2, h / 2, text='no /odom yet', fill=C.muted, font=(FONT, 11))
             card(c, 12, 12, title)
             return
-        ox, oy, yaw = odom['x'], odom['y'], odom['yaw']
+        rx, ry, yaw = (pose['x'], pose['y'], pose['yaw']) if in_map else (odom['x'], odom['y'], odom['yaw'])
         cx, cy, k = w / 2, h / 2 + 10, self.zoom
 
-        def px(x, y):                            # odom (m) -> screen, the robot in the middle, x up
-            return cx - (y - oy) * k, cy - (x - ox) * k
+        def px(x, y):                            # frame (m) -> screen, the robot in the middle, x up
+            return cx - (y - ry) * k, cy - (x - rx) * k
         step = 1.0 if k >= 30 else 5.0           # hairline grid every metre (5 m zoomed out)
         span = max(w, h) / k / 2 + step
-        gx = math.floor((ox - span) / step) * step
-        while gx < ox + span:
-            c.create_line(*px(gx, oy - span), *px(gx, oy + span), fill=C.border)
+        gx = math.floor((rx - span) / step) * step
+        while gx < rx + span:
+            c.create_line(*px(gx, ry - span), *px(gx, ry + span), fill=C.border)
             gx += step
-        gy = math.floor((oy - span) / step) * step
-        while gy < oy + span:
-            c.create_line(*px(ox - span, gy), *px(ox + span, gy), fill=C.border)
+        gy = math.floor((ry - span) / step) * step
+        while gy < ry + span:
+            c.create_line(*px(rx - span, gy), *px(rx + span, gy), fill=C.border)
             gy += step
-        if len(trail) > 1:
-            c.create_line(*[v for p in trail for v in px(*p)], fill=C.muted, width=2)
-        if scan:
+        if show_map:
+            self.draw_map(c, grid, rx, ry, k, w, h, px)
+        if v['trail'] and len(trail) > 1:
+            c.create_line(*[q for p in trail for q in px(*p)], fill=C.muted, width=2)
+        for scan in scans if v['scan'] else []:
+            at = scan.get('pose_map' if in_map else 'pose_odom')
+            if at:                  # where the LiDAR was when it took this scan
+                lx, ly, lyaw = at['x'], at['y'], at['yaw']
+            else:                   # an older connector: the robot now, LiDAR LASER_X ahead of its centre
+                lx, ly, lyaw = rx + LASER_X * math.cos(yaw), ry + LASER_X * math.sin(yaw), yaw
             a, inc = scan['angle_min'], scan['angle_increment']
-            lx, ly = ox + LASER_X * math.cos(yaw), oy + LASER_X * math.sin(yaw)
             for i, r in enumerate(scan['ranges']):
                 if r is None:
                     continue
-                t = yaw + a + i * inc
+                t = lyaw + a + i * inc
                 x, y = px(lx + r * math.cos(t), ly + r * math.sin(t))
                 c.create_rectangle(x - 1.5, y - 1.5, x + 1.5, y + 1.5, fill=C.series[0], outline='')
         corners = [(FRONT, HALF_WIDTH), (FRONT, -HALF_WIDTH), (-FRONT, -HALF_WIDTH), (-FRONT, HALF_WIDTH)]
-        pts = [v for fx, fy in corners for v in px(ox + fx * math.cos(yaw) - fy * math.sin(yaw),
-                                                    oy + fx * math.sin(yaw) + fy * math.cos(yaw))]
+        pts = [q for fx, fy in corners for q in px(rx + fx * math.cos(yaw) - fy * math.sin(yaw),
+                                                    ry + fx * math.sin(yaw) + fy * math.cos(yaw))]
         c.create_polygon(*pts, fill=C.primary, outline=C.surface, width=2)
-        c.create_line(*px(ox, oy), *px(ox + 0.3 * math.cos(yaw), oy + 0.3 * math.sin(yaw)),
+        c.create_line(*px(rx, ry), *px(rx + 0.3 * math.cos(yaw), ry + 0.3 * math.sin(yaw)),
                       fill=C.text, width=2, arrow='last')
         # floating cards last, so the data never covers them
         card(c, 12, 12, title)
-        card(c, w - 12, 12, [('dot', C.series[0], 'LiDAR returns'), ('line', C.muted, 'path driven'),
-                             ('dot', C.primary, 'the robot')], anchor='ne')
-        card(c, 12, h - 12, [(f'x {ox:.2f}   y {oy:.2f}   heading {math.degrees(yaw):.0f}°', C.text, False),
-                             (f'{odom["linear"]:.2f} m/s   {odom["angular"]:.2f} rad/s   grid {step:g} m   '
-                              'wheel: zoom', C.muted, False)], anchor='sw')
+        if v['legend']:
+            legend = [('dot', C.text, 'wall (map)'), ('dot', C.border, 'free (map)')] if show_map else []
+            legend += [('dot', C.series[0], 'LiDAR returns')] if v['scan'] else []
+            legend += [('line', C.muted, 'path driven')] if v['trail'] else []
+            card(c, w - 12, 12, legend + [('dot', C.primary, 'the robot')], anchor='ne')
+        if v['readout']:
+            card(c, 12, h - 12, [(f'x {rx:.2f}   y {ry:.2f}   heading {math.degrees(yaw):.0f}°', C.text, False),
+                                 (f'{odom["linear"]:.2f} m/s   {odom["angular"]:.2f} rad/s   grid {step:g} m',
+                                  C.muted, False)], anchor='sw')
+        if self.link.paused:
+            card(c, w / 2 - 60, h - 12, [('⏸ PAUSED', C.warn, True)], anchor='sw')
+
+    def draw_map(self, c, g, rx, ry, k, w, h, px):
+        """The map as one image under everything else. Only the part around the robot (1.5 screens)
+        is scaled, and kept while the robot stays within half a screen of where it was made."""
+        res, W, H = g['resolution'], g['width'], g['height']
+        span = max(w, h) / k                    # one screen, in m
+        snap = span / 2
+        mx, my = round(rx / snap) * snap, round(ry / snap) * snap
+        i0 = max(0, int((mx - 0.75 * span - g['origin_x']) / res))
+        i1 = min(W, int((mx + 0.75 * span - g['origin_x']) / res) + 1)
+        j0 = max(0, int((my - 0.75 * span - g['origin_y']) / res))
+        j1 = min(H, int((my + 0.75 * span - g['origin_y']) / res) + 1)
+        if i1 <= i0 or j1 <= j0:
+            return
+        key = (g['version'], g.get('source'), round(k, 4), i0, i1, j0, j1, C.border)
+        if self.map_cache[0] != key:
+            img = Image.frombytes('P', (W, H), g['cells']).crop((i0, j0, i1, j1))
+            # rows are y, columns x; on screen x points up and y left: flip over the anti-diagonal
+            img = img.transpose(Image.Transpose.TRANSVERSE)
+            img = img.resize((max(1, round((j1 - j0) * res * k)), max(1, round((i1 - i0) * res * k))),
+                             Image.Resampling.NEAREST)
+            img.putpalette(map_palette())
+            img.info['transparency'] = 255
+            corner = (g['origin_x'] + i1 * res, g['origin_y'] + j1 * res)    # top left: biggest x and y
+            self.map_cache = (key, ImageTk.PhotoImage(img.convert('RGBA')), corner)
+        _, photo, (x, y) = self.map_cache
+        c.create_image(*px(x, y), image=photo, anchor='nw')
+
+    def draw_camera(self):
+        c = self.cam
+        with self.link.lock:
+            img, boxes, note, at = self.link.camera, self.link.boxes, self.link.camera_note, self.link.camera_at
+        w, h = c.winfo_width(), c.winfo_height()
+        show_boxes = self.view['boxes'].get()
+        age = time.monotonic() - at if at else None
+        key = (id(img), at, w, h, show_boxes, age is not None and age > 3)
+        if key == self.cam_drawn:
+            return
+        self.cam_drawn = key
+        c.delete('all')
+        if img is None:
+            msg = 'the camera needs Pillow: pip install pillow' if Image is None else \
+                f'no camera image ({note or "none yet"})'
+            c.create_text(w / 2, h / 2, text=msg, fill=C.muted, font=(FONT, 10), width=max(100, w - 40))
+            card(c, 12, 12, [('Camera', C.text, True)])
+            return
+        s = min(w / img.width, h / img.height)
+        dw, dh = max(1, int(img.width * s)), max(1, int(img.height * s))
+        self.cam_photo = ImageTk.PhotoImage(img.convert('RGB').resize((dw, dh), Image.Resampling.BILINEAR))
+        x0, y0 = (w - dw) / 2, (h - dh) / 2
+        c.create_image(x0, y0, image=self.cam_photo, anchor='nw')
+        if show_boxes and boxes:
+            for b in boxes:
+                bx0, by0 = x0 + (b['cx'] - b['w'] / 2) * s, y0 + (b['cy'] - b['h'] / 2) * s
+                bx1, by1 = x0 + (b['cx'] + b['w'] / 2) * s, y0 + (b['cy'] + b['h'] / 2) * s
+                c.create_rectangle(bx0, by0, bx1, by1, outline=C.primary, width=2)
+                label = f'{b["class_id"]}' + (f' {b["score"]:.2f}' if b.get('score') is not None else '')
+                t = c.create_text(bx0 + 6, by0 - 4, text=label, fill=C.text, anchor='sw', font=(FONT, 9, 'bold'))
+                tx0, ty0, tx1, ty1 = c.bbox(t)
+                c.tag_lower(c.create_rectangle(tx0 - 4, ty0 - 1, tx1 + 4, ty1 + 1, fill=C.surface,
+                                               outline=C.primary), t)
+        if not show_boxes:
+            info = 'boxes hidden (View)'
+        elif boxes is None:
+            info = 'no detector running'
+        else:
+            info = f'{len(boxes)} detection{"" if len(boxes) == 1 else "s"}'
+        lines = [('Camera', C.text, True), (info, C.muted, False)]
+        if age is not None and age > 3:
+            lines.append((f'image {age:.0f} s old', C.warn, False))
+        card(c, 12, 12, lines)
 
     # -------------------------------------------------- the GUI loop
 
@@ -1299,19 +2091,23 @@ class App:
         except queue.Empty:
             pass
         self.update_status()
-        if not hasattr(self, '_live_at') or time.monotonic() - self._live_at > 0.2:
+        if not hasattr(self, '_live_at') or time.monotonic() - self._live_at > 0.09:
             self._live_at = time.monotonic()
             self.draw_live()
+            if self.view['camera'].get():
+                self.draw_camera()
         if not hasattr(self, '_top_at') or time.monotonic() - self._top_at > 1.0:
             self._top_at = time.monotonic()
             self.stop_win.attributes('-topmost', True)       # some programs take "topmost" away
             self.stop_win.deiconify()
             self.stop_win.lift()
-        self.root.after(100, self.tick)
+        self.root.after(50, self.tick)
 
     def handle(self, kind, data):
         if kind == 'line':
             self.show_line(data)
+        elif kind == 'op':
+            self.on_op(data)
         elif kind == 'result':
             if data.get('test') != 'mission':
                 self.add_result(data)
@@ -1375,14 +2171,24 @@ class App:
             icon, text, colour = '⚠', 'NO CONTACT with the robot: its watchdog stops it within 3 s', C.warn
         elif s.get('estop'):
             icon, text, colour = '■', 'E-STOP ON: nothing can drive', C.bad
+        elif s.get('paused'):
+            icon, text, colour = '⏸', 'PAUSED: Nav2, the mission and the tests wait (driving by hand works)', C.warn
         else:
             icon, text, colour = '●', 'e-stop off: the robot can drive', C.good
-        running = [n for n, st in s.get('jobs', {}).items() if st in ('running', 'stopping')]
-        base = 'base data ok' if s.get('connected') else 'NO data from the base'
+        step, action = link.op
+        parts = [text, f'Now: {step}  ›  {action}' if step else 'Now: no test runs']
+        if s and not s.get('connected'):
+            parts.append('NO data from the base')
+        if self.view['jobs'].get():
+            running = [n for n, st in s.get('jobs', {}).items() if st in ('running', 'stopping')]
+            parts.append(f'running: {", ".join(running) or "-"}')
         self.status_icon.configure(text=icon, fg=colour)
-        self.status.configure(text=f'{text}     ·     running: {", ".join(running) or "-"}     ·     {base}')
+        self.status.configure(text='     ·     '.join(parts))
         if str(self.release_btn['state']) != ('normal' if s.get('estop') else 'disabled'):
             self.enable(self.release_btn, bool(s.get('estop')))
+        label = 'Resume  (P)' if s.get('paused') else 'Pause  (P)'
+        if self.pause_btn['text'] != label:
+            self.pause_btn.configure(text=label)
         if self.last_estop and s.get('estop') is False:      # released (here, on the phone or gamepad)
             self.show_stop('STOP   (Space / Esc)', STOP_RED)
         if s:
@@ -1400,6 +2206,8 @@ class App:
 
     def quit(self):
         self.write_summary()
+        self.save_settings()
+        self.link.drive_cmd = (0.0, 0.0)
         self.link.done.set()
         self.root.destroy()
 
@@ -1408,70 +2216,61 @@ class App:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--url', default=os.environ.get('LIMO_URL'), help='robot address, skips the search (env LIMO_URL)')
-    parser.add_argument('--token', help='access token (env LIMO_TOKEN; asked when missing)')
+    parser.add_argument('--url', default=os.environ.get('LIMO_URL'), help='robot address, skips the connection '
+                        'window (env LIMO_URL)')
+    parser.add_argument('--token', help='access token (env LIMO_TOKEN)')
     parser.add_argument('--sim', action='store_true',
-                        help=f'the simulation (run_sim.sh connect): --url {SIM_URL} --token {SIM_TOKEN}')
+                        help=f'the simulation (run_sim.sh connect) without the connection window: {SIM_URL}')
     parser.add_argument('--only', nargs='+', choices=[s.key for s in plan()], help='only these steps')
     parser.add_argument('--theme', choices=['light', 'dark'], help='default: like the system')
     args = parser.parse_args()
     if tk is None:
         print('tkinter is missing: on Ubuntu sudo apt install python3-tk; on Windows use Python from python.org')
         return 1
-    if args.sim:
-        args.url = args.url or SIM_URL
-        args.token = args.token or os.environ.get('LIMO_TOKEN') or SIM_TOKEN
     C.__dict__.update(THEMES[args.theme or system_theme()])
-
-    with run_irl.Keys() as keys:
-        if args.url:
-            url = args.url if '://' in args.url else f'http://{args.url}'
-            info = run_irl.Robot(url).health()
-            if not info:
-                print(f'no LIMO connector answers at {url}' +
-                      ('  (start the simulation first: scripts/run_sim.sh connect, in WSL)' if args.sim else ''))
-                return 1
-        else:
-            url, info = run_irl.choose_robot(keys)
-            if url is None:
-                return 0
-        robot = run_irl.Robot(url)
-        if not run_irl.get_token(robot, info, args.token, keys):
-            return 1
-    if not args.sim:
-        run_irl.remember(url)
-    try:
-        kinds = {j['name']: j['kind'] for j in robot.call('jobs')}
-    except RuntimeError as e:
-        print(f'this connector has no jobs ({e}): start the robot container (source/limo_docker) '
-              'or scripts/run_sim.sh connect')
-        return 1
-    steps = [s for s in plan() if not args.only or s.key in args.only]
-    needed = {a[1] for s in steps for a in s.actions if a[0] in ('start', 'task', 'wait')}
-    missing = needed - set(kinds)
-    if missing:
-        print(f'the connector has no job {", ".join(sorted(missing))}: update it (robot: git pull && bash setup.sh)')
-
-    name = info.get('name', 'limo')
-    out_dir = os.path.join(HERE, 'results', f'{re.sub(r"[^A-Za-z0-9_-]", "_", name)}_{datetime.now():%Y%m%d_%H%M%S}')
-    link = Link(robot, name, out_dir)
-    link.kinds = kinds
     if os.name == 'nt':
         try:
             import ctypes
             ctypes.windll.shcore.SetProcessDpiAwareness(1)     # sharp text on scaled screens
         except (AttributeError, OSError):
             pass
-    root = tk.Tk()
-    App(root, link, steps)
-    link.start()
-    print(f'test window open; results go to {out_dir}')
-    try:
-        root.mainloop()
-    finally:
-        link.done.set()
-    print(f'results: {out_dir}')
-    return 0
+
+    direct, error = None, ''
+    if args.sim or args.url:            # straight there; the connection window only if that fails
+        kind = 'sim' if args.sim else 'robot'
+        token = args.token or os.environ.get('LIMO_TOKEN') or (SIM_TOKEN if args.sim else '')
+        res = try_connect(kind, args.url or SIM_URL, token)
+        if isinstance(res, str):
+            error = res
+        else:
+            direct = (kind, *res)
+    while True:
+        conn = direct or connect_window(load_settings(), error=error)
+        direct, error = None, ''
+        if conn is None:
+            return 0
+        kind, url, token, info, kinds = conn
+        robot = run_irl.Robot(url, token or None)
+        steps = [s for s in plan() if not args.only or s.key in args.only]
+        needed = {a[1] for s in steps for a in s.actions if a[0] in ('start', 'task', 'wait')}
+        missing = needed - set(kinds)
+        if missing:
+            print(f'the connector has no job {", ".join(sorted(missing))}: update it (robot: git pull && bash setup.sh)')
+        name = info.get('name', 'limo')
+        out_dir = os.path.join(HERE, 'results', f'{re.sub(r"[^A-Za-z0-9_-]", "_", name)}_{datetime.now():%Y%m%d_%H%M%S}')
+        link = Link(robot, name, out_dir)
+        link.kinds = kinds
+        root = tk.Tk()
+        app = App(root, link, steps)
+        link.start()
+        print(f'connected to {name} ({url}); results go to {out_dir}')
+        try:
+            root.mainloop()
+        finally:
+            link.done.set()
+        print(f'results: {out_dir}')
+        if not app.reconnect:
+            return 0
 
 
 if __name__ == '__main__':

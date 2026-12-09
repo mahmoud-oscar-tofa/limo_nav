@@ -91,6 +91,7 @@ ros2 topic echo /odom --once
 | -------- | ------- | ------- |
 | `rviz` | `false` | Also open RViz2 with the robot, scan, color and depth image |
 | `gui` | `true` | `false` runs Gazebo without its window (faster) |
+| `gpu` | `true` | WSL2: render the LiDAR and camera on the GPU through d3d12 (`false`: on the CPU, about 3x slower than real time) |
 | `x`, `y`, `yaw` | `0.0` | Spawn pose in the world (m, m, rad) |
 | `world` | small house | Path to another `.world` / `.sdf` file |
 | `odom` | `limo` | `limo`: `/odom` like the real base (heading from the gyro, distance from the wheels); `wheels`: from the wheel turns only (drifts much more in turns); `exact`: the true pose |

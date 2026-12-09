@@ -2,7 +2,8 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import AppendEnvironmentVariable, DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import (AppendEnvironmentVariable, DeclareLaunchArgument, IncludeLaunchDescription,
+                            SetEnvironmentVariable)
 from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import Command, LaunchConfiguration, PythonExpression
@@ -58,6 +59,16 @@ def generate_launch_description():
                               description='Drive calibration error: > 1 drives slower than commanded'),
 
         AppendEnvironmentVariable('GZ_SIM_RESOURCE_PATH', os.path.join(house, 'models')),
+
+        # WSL2: OpenGL runs on the CPU (llvmpipe) unless Mesa is told to use the GPU through d3d12.
+        # Gazebo renders the LiDAR and the camera: on the CPU 600 % CPU and 0.36x real time, on the GPU
+        # 75 % and 1.0x. A GALLIUM_DRIVER already set (or gpu:=false) is left alone.
+        DeclareLaunchArgument('gpu', default_value='true',
+                              description='WSL2: render the LiDAR and camera on the GPU (d3d12)'),
+        *([SetEnvironmentVariable('GALLIUM_DRIVER', 'd3d12', condition=IfCondition(LaunchConfiguration('gpu'))),
+           SetEnvironmentVariable('MESA_D3D12_DEFAULT_ADAPTER_NAME', 'NVIDIA',
+                                  condition=IfCondition(LaunchConfiguration('gpu')))]
+          if os.path.exists('/dev/dxg') and 'GALLIUM_DRIVER' not in os.environ else []),
 
         gazebo(['-r ', world], IfCondition(gui)),
         gazebo(['-r -s ', world], UnlessCondition(gui)),

@@ -7,6 +7,8 @@ robot (carry it to the start mark, put a box down, take it away).
   ros2 run limo_sim_tools scene gone       the box taken away
   ros2 run limo_sim_tools scene low        a board 0.06 m high, 0.6 m wide across the way at the spot
                                            (the LiDAR at 0.116 m does not see it; the bumper hits it)
+  ros2 run limo_sim_tools scene stick      a stick 0.03 m thick, 0.6 m long across the way at the spot
+                                           (only the depth camera sees it: limo_nav2 depth_obstacles)
 
 Moving the robot is like carrying it: the wheels do not turn, so /odom does not jump (the real
 robot's /odom does not either). Stop mapping / localization first and start them again afterwards,
@@ -22,7 +24,7 @@ WORLD = 'default'
 ROBOT = 'limo'
 SPOT = (1.5, 0.0)
 POSES = {'start': (0.0, 0.0, 0.0), 'safety': (-6.5, -3.0, math.pi)}
-OBJECTS = ('test_box', 'test_low_board')
+OBJECTS = ('test_box', 'test_low_board', 'test_stick')
 
 
 def gz(service, reqtype, reptype, req, timeout=5000):
@@ -82,7 +84,7 @@ def place_robot(x, y, yaw):
 
 
 def main():
-    names = ('start', 'safety', 'box', 'gone', 'low')
+    names = ('start', 'safety', 'box', 'gone', 'low', 'stick')
     name = sys.argv[1] if len(sys.argv) > 1 else ''
     if name not in names:
         print(__doc__)
@@ -100,9 +102,14 @@ def main():
         ok = remove('test_box')
         print(f'box {"taken away" if ok else "NOT taken away"}', flush=True)
     else:
-        remove('test_box')
-        ok = spawn('test_low_board', (0.1, 0.6, 0.06), *SPOT, '0.3 0.3 0.3 1')
-        print(f'low board {"put" if ok else "NOT put"} across the way at ({SPOT[0]}, {SPOT[1]})', flush=True)
+        for obj in OBJECTS:
+            remove(obj)
+        if name == 'low':
+            ok = spawn('test_low_board', (0.1, 0.6, 0.06), *SPOT, '0.3 0.3 0.3 1')
+            print(f'low board {"put" if ok else "NOT put"} across the way at ({SPOT[0]}, {SPOT[1]})', flush=True)
+        else:
+            ok = spawn('test_stick', (0.03, 0.6, 0.03), *SPOT, '0.55 0.35 0.15 1')
+            print(f'stick {"put" if ok else "NOT put"} across the way at ({SPOT[0]}, {SPOT[1]})', flush=True)
     return 0 if ok else 1
 
 

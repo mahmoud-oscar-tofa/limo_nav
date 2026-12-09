@@ -9,7 +9,8 @@ handles the ones nothing saw.
   towards the path first (`use_rotate_to_heading`, 0.6 rad/s), `allow_reversing: false`.
 - Behavior tree `behavior_trees/navigate_to_pose.xml`: keeps the path while it is valid, for at
   most 5 s (replanning every second let the path flip between two ways around an obstacle, and the
-  robot turned back and forth); recoveries are clear costmaps, wait, spin 90°, wait. No BackUp in the
+  robot turned back and forth); recoveries are clear costmaps, wait 1 s, spin 90°, wait 1 s, at most
+  4 rounds, and the controller gives up after 10 s without 0.3 m of progress. No BackUp in the
   tree: the robot cannot see behind it. `behavior_server` has a `backup` behaviour only for
   `limo_mapping explore`, which backs up 0.15 m (along the track it has just driven) where it is too
   close to a wall to turn; the velocity smoother allows -0.1 m/s for it.

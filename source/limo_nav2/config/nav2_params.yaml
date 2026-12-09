@@ -33,7 +33,9 @@ controller_server:
     progress_checker:
       plugin: "nav2_controller::SimpleProgressChecker"
       required_movement_radius: 0.3
-      movement_time_allowance: 15.0     # turning in place on carpet can be slow
+      # 0.3 m within this, or the controller gives up and the recoveries start. A half turn on the
+      # spot takes ~6 s; with 15 s the robot sat stuck for 15 s before anything happened
+      movement_time_allowance: 10.0
     general_goal_checker:
       plugin: "nav2_controller::SimpleGoalChecker"
       stateful: true

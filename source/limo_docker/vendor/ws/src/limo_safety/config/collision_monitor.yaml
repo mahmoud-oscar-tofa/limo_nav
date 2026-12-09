@@ -1,4 +1,4 @@
-# Last check before the wheels: /cmd_vel_mux in, /cmd_vel out, using /scan.
+# Last check before the wheels: /cmd_vel_mux in, /cmd_vel out, using /scan and the depth camera.
 # Footprint 0.322 x 0.22 m, base_link in its centre, so the front edge is at x = 0.161.
 # The LiDAR only sees the front 180°: the zones are ahead of the robot only.
 collision_monitor:
@@ -15,7 +15,7 @@ collision_monitor:
     base_shift_correction: true
     stop_pub_timeout: 2.0
     use_realtime_priority: false
-    polygons: [stop_zone, slowdown_zone]
+    polygons: [stop_zone, slowdown_zone, low_stop_zone]
     # Velocity polygons: the zone depends on the commanded motion. A fixed zone would also block
     # turning and backing away once something is inside it, so the robot could never get free.
     # Reversing has no zone (the LiDAR cannot see behind); only the joystick ever reverses.
@@ -77,8 +77,50 @@ collision_monitor:
         linear_max: 10.0
         theta_min: -10.0
         theta_max: 10.0
-    observation_sources: [scan]
+    # Things lower than the LiDAR (0.116 m) that the depth camera sees (limo_nav2 depth_obstacles):
+    # low_stop_zone below, which uses only them (sources_names). The zones above use every source.
+    low_stop_zone:
+      type: velocity_polygon
+      action_type: stop
+      # one 5 cm cell is enough: the 3 cm stick of the obstacle test is one cell deep
+      min_points: 1
+      visualize: true
+      polygon_pub_topic: /safety/low_stop_zone
+      enabled: true
+      holonomic: false
+      sources_names: [depth_low]
+      velocity_polygons: [forward, other]
+      forward:
+        # 0.39 m ahead of the front edge (x 0.55), footprint width + 2 cm each side. Longer than the
+        # LiDAR stop zone on purpose: the camera (0.19 m up, 0.17 m ahead, looking straight on) loses
+        # a 3 cm object below ~0.55 m and a 10 cm one below ~0.38 m. Stopping here stops the robot
+        # while the camera still sees the object, so live_map marks it and Nav2 plans around it.
+        # Driving on would take it into the blind spot and onto the object.
+        points: "[[0.55, 0.13], [0.55, -0.13], [0.161, -0.13], [0.161, 0.13]]"
+        linear_min: 0.01
+        linear_max: 2.0
+        theta_min: -3.0
+        theta_max: 3.0
+      other:
+        # standing, turning on the spot, reversing: no zone (the camera does not see beside the robot)
+        points: "[[0.01, 0.01], [0.01, -0.01], [-0.01, -0.01], [-0.01, 0.01]]"
+        linear_min: -10.0
+        linear_max: 10.0
+        theta_min: -10.0
+        theta_max: 10.0
+    observation_sources: [scan, depth_low]
     scan:
       type: scan
       topic: /scan
       enabled: true
+    depth_low:
+      type: pointcloud
+      topic: /depth/low_obstacles
+      # depth_obstacles has picked the points already (between the floor and the LiDAR); the
+      # collision monitor measures heights in base_link (0.15 m up): let all of them through
+      min_height: -0.5
+      max_height: 0.5
+      enabled: true
+      # 0: no camera, or the camera stops, does not stop the robot (it drives on the LiDAR alone,
+      # as before). With the global 1.0 s a missing camera would hold the robot forever.
+      source_timeout: 0.0

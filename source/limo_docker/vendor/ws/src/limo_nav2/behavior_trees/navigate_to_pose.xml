@@ -4,10 +4,12 @@
      the track it just drove; that is outside this tree.)
      The path is kept while it is valid, for at most 5 s, unless the goal changes (Nav2's
      replanning_only_if_path_becomes_invalid): replanning every second let the path flip between two
-     ways around an obstacle, and the robot turned back and forth between them. -->
+     ways around an obstacle, and the robot turned back and forth between them.
+     Recoveries are short (Wait 1 s, 4 retries; was 3 s and 6): the waits are for people walking
+     past, and explore gives up on a goal and picks another one sooner than long retries help. -->
 <root BTCPP_format="4" main_tree_to_execute="MainTree">
   <BehaviorTree ID="MainTree">
-    <RecoveryNode number_of_retries="6" name="NavigateRecovery">
+    <RecoveryNode number_of_retries="4" name="NavigateRecovery">
       <PipelineSequence name="NavigateWithReplanning">
         <ControllerSelector selected_controller="{selected_controller}" default_controller="FollowPath" topic_name="controller_selector"/>
         <PlannerSelector selected_planner="{selected_planner}" default_planner="GridBased" topic_name="planner_selector"/>
@@ -40,9 +42,9 @@
             <ClearEntireCostmap name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_entirely_local_costmap"/>
             <ClearEntireCostmap name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_entirely_global_costmap"/>
           </Sequence>
-          <Wait wait_duration="3.0"/>
+          <Wait wait_duration="1.0"/>
           <Spin spin_dist="1.57"/>
-          <Wait wait_duration="3.0"/>
+          <Wait wait_duration="1.0"/>
         </RoundRobin>
       </ReactiveFallback>
     </RecoveryNode>

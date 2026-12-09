@@ -44,7 +44,8 @@ behind it) is split into pieces, each with its own middle and direction: as one 
 would be where the robot already stands. After reaching a goal it waits for the next map, and a
 frontier that is still there after the robot stood in front of it is left out (glass, black
 surfaces, too far for the LiDAR). A pause (`/safety/pause`, the Pause button of the test client)
-cancels the goal; afterwards the next frontier is chosen again. The frontier search is `limo_mapping/frontier.py` (numpy, tested
+cancels the goal; afterwards the next frontier is chosen again. Ctrl+C cancels the Nav2 goal before `explore`
+stops, so the robot does not drive on to it. The frontier search is `limo_mapping/frontier.py` (numpy, tested
 in `test/test_frontier.py`).
 
 ## Localize
@@ -87,4 +88,13 @@ Check on the robot: turn it on the spot by hand 360° with the joystick and comp
 ## Config
 
 `config/mapping.yaml`, `config/localization.yaml`: slam_toolbox parameters (5 cm cells, LiDAR up to
-8 m, a new scan every 0.2 m or 0.2 rad, odometry frame `odom_fused`).
+6 m, a new scan every 0.2 m or 0.2 rad, odometry frame `odom_fused`).
+
+The position comes from the LiDAR: each scan is matched against the map near where the odometry says
+the robot is. The heading from `odom_fused` is trusted: on the real robot the gyro, the wheels and
+slam_toolbox agreed within 1-2° over 90° turns, so a match that turns the robot more than ~10° away
+from it scores low (`angle_variance_penalty` 0.05, `minimum_angle_penalty` 0.3; slam_toolbox's 1.0
+and 0.9 let a match 30° off cost only 10 %, and in a busy classroom part of the map was drawn 35°
+rotated). Loop closures only snap on clear matches (response 0.5 / 0.6), a cell is a wall only when a
+quarter of the beams through it end there (`occupancy_threshold` 0.25: people walking past are not
+drawn), and returns past 6 m (through windows and doors) are not used.

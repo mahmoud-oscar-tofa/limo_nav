@@ -13,7 +13,7 @@ and logs every intervention.
 | Node | Does |
 | --- | --- |
 | `twist_mux` | highest-priority source that published in the last 0.5 s wins; `true` on `/safety/estop` (gamepad) or `/safety/remote_estop` (laptop / phone through limo_server) blocks everything until that same topic sends `false`; `true` on `/safety/pause` (limo_server `pause`) holds recovery, VLA and Nav2 but lets teleop through, so the robot can be driven by hand while a test or mission is paused |
-| `collision_monitor` | stop zone 0.20 m, slowdown zone 0.50 m (40 % speed) ahead of the front edge, from `/scan` |
+| `collision_monitor` | stop zone 0.20 m, slowdown zone 0.50 m (40 % speed) ahead of the front edge, from `/scan`; low stop zone 0.39 m ahead from the depth camera (`/depth/low_obstacles`, things lower than the LiDAR): it stops the robot while the camera still sees them, so Nav2 plans around instead of driving into the camera's blind spot. No camera: LiDAR zones only |
 | `intervention_logger` | JSON on `/safety/intervention` for every stop, slowdown, e-stop and teleop takeover during a mission |
 | `cmd_vel_watchdog` | publishes one zero command when every source went silent after moving |
 

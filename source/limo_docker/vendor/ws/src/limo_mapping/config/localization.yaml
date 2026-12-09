@@ -28,7 +28,9 @@ slam_toolbox:
     map_update_interval: 2.0
     resolution: 0.05               # T4: 5 cm per cell
     min_laser_range: 0.1
-    max_laser_range: 8.0           # indoor; the T-mini Pro reaches 12 m but far returns are noisy
+    # indoor; the T-mini Pro reaches 12 m but far returns are noisy, and beams through windows and
+    # open doors draw walls that are not there (8.0 before)
+    max_laser_range: 6.0
     minimum_time_interval: 0.3
     # map -> odom is stamped "last scan + this": with the LiDAR at ~10 Hz and slam_toolbox's delay,
     # 0.2 s ran out between scans and Nav2's controller failed its TF lookups ("extrapolation into
@@ -42,6 +44,11 @@ slam_toolbox:
     use_scan_barycenter: true
     minimum_travel_distance: 0.2   # add a scan every 20 cm or 0.2 rad: the LIMO is slow
     minimum_travel_heading: 0.2
+    # Without this slam_toolbox only adds a scan after 0.2 m of driving and minimum_travel_heading
+    # is ignored (shouldProcessScan checks the distance only): turning on the spot added nothing to
+    # the map, so the back of the room stayed unknown after a full turn, and the heading was never
+    # corrected by the LiDAR while turning. Now a turn of 0.2 rad adds a scan too.
+    check_min_dist_and_heading_precisely: true
     scan_buffer_size: 10
     scan_buffer_maximum_scan_distance: 10.0
     link_match_minimum_response_fine: 0.1
@@ -55,8 +62,8 @@ slam_toolbox:
     scan_queue_size: 1             # localization: always use the newest scan
     loop_match_minimum_chain_size: 10
     loop_match_maximum_variance_coarse: 3.0
-    loop_match_minimum_response_coarse: 0.5   # mapping: 0.35
-    loop_match_minimum_response_fine: 0.6     # mapping: 0.45
+    loop_match_minimum_response_coarse: 0.5
+    loop_match_minimum_response_fine: 0.6
 
     correlation_search_space_dimension: 0.5
     correlation_search_space_resolution: 0.01
@@ -66,12 +73,19 @@ slam_toolbox:
     loop_search_space_smear_deviation: 0.03
 
     distance_variance_penalty: 0.5
-    angle_variance_penalty: 1.0
+    # Trust the gyro's heading (gyro_odom, measured on the robot: within 1-2 deg of the IMU over a
+    # 90 deg turn). The matcher scores a rotation dθ away from it with 1 - 0.2 dθ²/this, never below
+    # minimum_angle_penalty. With 1.0 and 0.9 a match 30 deg off the gyro lost only 10 %: in a busy
+    # classroom a part of the map got drawn 35 deg rotated. Now 5 deg costs 3 %, 10 deg 12 %, 15 deg
+    # and more 30 % or more.
+    angle_variance_penalty: 0.05   # default 1.0
     fine_search_angle_offset: 0.00349
-    coarse_search_angle_offset: 0.349
+    coarse_search_angle_offset: 0.262   # +-15 deg (default 0.349, +-20): the gyro is not that far off
     coarse_angle_resolution: 0.0349
-    minimum_angle_penalty: 0.9
+    minimum_angle_penalty: 0.3     # default 0.9
     minimum_distance_penalty: 0.5
     use_response_expansion: true
     min_pass_through: 2
-    occupancy_threshold: 0.1
+    # share of the beams through a cell that must hit it to draw it as a wall: people walking
+    # past and stray returns are hit by a few beams only (default 0.1)
+    occupancy_threshold: 0.25

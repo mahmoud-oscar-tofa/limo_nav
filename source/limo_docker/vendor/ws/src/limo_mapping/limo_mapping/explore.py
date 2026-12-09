@@ -27,12 +27,13 @@ Parameters (-1 = the mode's default):
   robot_radius    m: gaps narrower than twice this are not driven through (0.22)
   approach       m: how far from a frontier the robot may stand (0.6)
   goal_timeout    s for one goal (90)
-  stuck_time      s without getting stuck_distance closer to the goal: stuck (25)
+  stuck_time      s without getting stuck_distance closer to the goal: stuck (15)
   stuck_distance  m (0.15)
   return_home     drive back to where it started (true)
 """
 import json
 import math
+import signal
 import sys
 import time
 
@@ -43,6 +44,7 @@ from nav_msgs.msg import OccupancyGrid
 from rcl_interfaces.msg import Parameter, ParameterType
 from rcl_interfaces.srv import SetParameters
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from rclpy.signals import SignalHandlerOptions
 from rclpy.time import Time
 from std_msgs.msg import Bool
 from tf2_ros import Buffer, TransformException, TransformListener
@@ -75,7 +77,7 @@ class Explorer:
         self.robot_radius = p('robot_radius', 0.22)
         self.approach = p('approach', 0.6)
         self.goal_timeout = p('goal_timeout', 90.0)
-        self.stuck_time = p('stuck_time', 25.0)
+        self.stuck_time = p('stuck_time', 15.0)
         self.stuck_distance = p('stuck_distance', 0.15)
         self.return_home = p('return_home', True)
         self.spin_at_goals = d['spin_at_goals']
@@ -317,8 +319,18 @@ class Explorer:
             say('FAIL: did not get back to the start')
 
 
+def interrupt(signum, frame):
+    raise KeyboardInterrupt
+
+
 def main():
-    rclpy.init(args=sys.argv)
+    # Ctrl+C and stop (SIGINT, SIGTERM) must not shut ROS down before the cleanup in run() (cancel
+    # the Nav2 goal, reset the speed): with rclpy's own handler the context was gone first, the goal
+    # kept driving and the cleanup crashed ("context is invalid"). Now both are a KeyboardInterrupt.
+    # Set here, not left to Python: a process started in the background by a script ignores SIGINT.
+    rclpy.init(args=sys.argv, signal_handler_options=SignalHandlerOptions.NO)
+    signal.signal(signal.SIGINT, interrupt)
+    signal.signal(signal.SIGTERM, interrupt)
     explorer = Explorer()
     try:
         explorer.run()

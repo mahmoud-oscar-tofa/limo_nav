@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Obstacles lower than the LiDAR, from the depth camera: a stick, a board, a cable channel.
+
+  /camera/depth/image_raw + camera info -> /depth/obstacles       everything between min_height and
+                                                                   max_height over the floor (costmaps)
+                                        -> /depth/low_obstacles   the part the LiDAR does not see
+                                                                   (live_map keeps it in the map)
+                                        -> /depth/floor           cells that show only floor (clearing)
+
+All three are PointCloud2 in base_frame, one point per 5 cm cell (its centre, at the height of its
+highest point), stamped like the depth image. The floor is fitted in every frame (camera mounting and
+the robot rocking on its wheels), and a cell needs min_points points, so single noisy pixels do not
+make obstacles. Runs at most `rate` Hz on every `stride`-th pixel.
+"""
+import os
+import sys
+
+import numpy as np
+import rclpy
+from rclpy.duration import Duration
+from rclpy.executors import ExternalShutdownException
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from rclpy.time import Time
+from sensor_msgs.msg import CameraInfo, Image, PointCloud2
+from sensor_msgs_py import point_cloud2
+from std_msgs.msg import Header
+from tf2_ros import Buffer, TransformException, TransformListener
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from depth_obstacles_core import back_project, classify, depth_array, fit_floor, rotation  # noqa: E402
+
+
+class DepthObstacles(Node):
+    def __init__(self):
+        super().__init__('depth_obstacles')
+        p = self.declare_parameter
+        self.base_frame = p('base_frame', 'base_footprint').value
+        self.laser_frame = p('laser_frame', 'laser_link').value
+        self.period = 1.0 / p('rate', 5.0).value
+        self.stride = p('stride', 3).value
+        self.near, self.far = p('near', 0.25).value, p('far', 2.5).value
+        self.opts = dict(cell=p('cell', 0.05).value, min_height=p('min_height', 0.015).value,
+                         height_per_m=p('height_per_m', 0.006).value, max_height=p('max_height', 0.28).value,
+                         floor_tolerance=p('floor_tolerance', 0.012).value, min_range=p('min_range', 0.2).value,
+                         max_range=p('max_range', 2.0).value, min_points=p('min_points', 4).value,
+                         lidar_height=p('lidar_height', 0.116).value)
+        self.info = None
+        self.last = None
+        self.lidar_known = False
+        self.frames = 0
+
+        self.tf = Buffer()
+        TransformListener(self.tf, self)
+        self.obst_pub = self.create_publisher(PointCloud2, '/depth/obstacles', 5)
+        self.low_pub = self.create_publisher(PointCloud2, '/depth/low_obstacles', 5)
+        self.floor_pub = self.create_publisher(PointCloud2, '/depth/floor', 5)
+        self.create_subscription(CameraInfo, p('info_topic', '/camera/color/camera_info').value,
+                                 self.on_info, qos_profile_sensor_data)
+        self.create_subscription(Image, p('depth_topic', '/camera/depth/image_raw').value,
+                                 self.on_depth, qos_profile_sensor_data)
+
+    def on_info(self, msg):
+        self.info = (msg.k[0], msg.k[4], msg.k[2], msg.k[5], msg.width, msg.height)
+
+    def transform(self, frame, stamp):
+        """base_frame <- frame at stamp (the latest one if that is not there)."""
+        for t in (Time.from_msg(stamp), Time()):
+            try:
+                return self.tf.lookup_transform(self.base_frame, frame, t, timeout=Duration(seconds=0.02))
+            except TransformException:
+                continue
+        return None
+
+    def find_lidar_height(self):
+        """The LiDAR's height on this robot, from TF (once); the parameter until then."""
+        try:
+            t = self.tf.lookup_transform(self.base_frame, self.laser_frame, Time())
+        except TransformException:
+            return
+        self.opts['lidar_height'] = t.transform.translation.z
+        self.lidar_known = True
+        self.get_logger().info(f'LiDAR at {self.opts["lidar_height"]:.3f} m: lower obstacles go into the map')
+
+    def on_depth(self, msg):
+        now = self.get_clock().now()
+        if self.info is None or (self.last is not None and (now - self.last).nanoseconds < self.period * 1e9):
+            return
+        self.last = now
+        if not self.lidar_known:
+            self.find_lidar_height()
+        t = self.transform(msg.header.frame_id, msg.header.stamp)
+        if t is None:
+            return
+        fx, fy, cx, cy, w, h = self.info
+        if (w, h) != (msg.width, msg.height):          # depth at another resolution than the colour image
+            sx, sy = msg.width / w, msg.height / h
+            fx, cx, fy, cy = fx * sx, cx * sx, fy * sy, cy * sy
+        try:
+            depth = depth_array(msg.data, msg.encoding, msg.width, msg.height, msg.step)
+        except ValueError as e:
+            self.get_logger().error(str(e), throttle_duration_sec=30.0)
+            return
+        pts = back_project(depth, fx, fy, cx, cy, self.stride, self.near, self.far)
+        if len(pts) == 0:
+            return
+        q, tr = t.transform.rotation, t.transform.translation
+        pts = pts @ rotation(q.x, q.y, q.z, q.w).T + np.array([tr.x, tr.y, tr.z])
+        obstacles, low, floor = classify(pts, fit_floor(pts), **self.opts)
+        header = Header(stamp=msg.header.stamp, frame_id=self.base_frame)
+        for pub, cloud in ((self.obst_pub, obstacles), (self.low_pub, low), (self.floor_pub, floor)):
+            pub.publish(point_cloud2.create_cloud_xyz32(header, cloud.astype(np.float32)))
+        self.frames += 1
+        if len(low):
+            self.get_logger().info(f'{len(low)} cells lower than the LiDAR in view', throttle_duration_sec=5.0)
+
+
+def main():
+    rclpy.init()
+    node = DepthObstacles()
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    finally:
+        try:
+            node.destroy_node()
+            rclpy.try_shutdown()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == '__main__':
+    main()

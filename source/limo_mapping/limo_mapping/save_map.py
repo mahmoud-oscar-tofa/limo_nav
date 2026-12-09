@@ -23,9 +23,15 @@ def main():
     base = os.path.join(os.path.abspath(os.path.expanduser(args.dir)), args.name)
     os.makedirs(os.path.dirname(base), exist_ok=True)
 
-    image = subprocess.run(
-        ['ros2', 'run', 'nav2_map_server', 'map_saver_cli', '-f', base,
-         '--ros-args', '-p', f'use_sim_time:={str(args.use_sim_time).lower()}'], check=False)
+    # map_saver waits 2 s for /map by default: too short for a big map (a whole house is a few hundred
+    # kB over UDP) right after the node starts. 10 s, and once more if it still missed it.
+    for _ in range(2):
+        image = subprocess.run(
+            ['ros2', 'run', 'nav2_map_server', 'map_saver_cli', '-f', base,
+             '--ros-args', '-p', f'use_sim_time:={str(args.use_sim_time).lower()}', '-p', 'save_map_timeout:=10.0'],
+            check=False)
+        if image.returncode == 0:
+            break
 
     rclpy.init()
     node = rclpy.create_node('save_map')

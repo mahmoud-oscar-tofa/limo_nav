@@ -18,13 +18,19 @@ import rclpy
 from geometry_msgs.msg import Twist, Vector3
 from rclpy.node import Node
 
-from common import Sensors, init, now, result, spin_for, summary, wait_for, write_csv
+from common import Sensors, init, now, pause_of, result, spin_for, summary, wait_for, write_csv
 
 
 def drive(node, pub, sensors, v, until, timeout):
-    """Publish v at 20 Hz until until() is true or timeout; then stop."""
+    """Publish v at 20 Hz until until() is true or timeout; then stop. While paused it sends nothing
+    (this drives on the teleop input, which a pause does not hold) and goes on afterwards."""
+    pause = pause_of(node)
     end = now(node) + timeout
     while now(node) < end and not until():
+        if pause.on:
+            for _ in range(3):
+                pub.publish(Twist())
+            end += pause.wait(node)
         pub.publish(Twist(linear=Vector3(x=v)))
         rclpy.spin_once(node, timeout_sec=0.05)
     for _ in range(3):

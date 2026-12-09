@@ -4,8 +4,8 @@
 #   sim      Gazebo with the LIMO and the real drivers' output (/scan with 0.0, /imu, /odom): the robot
 #            being switched on
 #   scene    what a person does by hand on the real robot: carry it to the start mark, put a box down
-#   explore  drives the house while mapping (on the real robot a person drives it with the gamepad)
-# The client runs scene and explore when the connector has them, and asks the person when not.
+# The client runs scene when the connector has it, and asks the person when not. explore (maps by
+# itself, fast or full) is the same job as on the real robot, only on sim time.
 #
 # run_sim.sh sets: LIMO_TESTS (testing/limo_navigation), LIMO_DATA (like /data on the robot: maps/,
 # goals.yaml, results/), LIMO_GAZEBO (true: Gazebo window), LIMO_SIM_ARGS (variations, e.g. mass:=4.5).
@@ -29,7 +29,7 @@ jobs:
   scene:
     kind: task
     needs: [sim]
-    doc: "set the scene: start (start mark), safety (in front of a wall), box, gone, low"
+    doc: "set the scene: start (start mark), safety (in front of a wall), box, gone, low, stick"
     params: {name: start}
     cmd: ros2 run limo_sim_tools scene {name}
 
@@ -46,11 +46,9 @@ jobs:
   explore:
     kind: task
     needs: [mapping]
-    doc: drive the house while mapping (a turn on the spot, then every goal of goals.yaml)
-    cmd: >-
-      cd "$LIMO_DATA" &&
-      timeout 180 ros2 action send_goal /spin nav2_msgs/action/Spin "{target_yaw: 6.28, time_allowance: {sec: 90}}" > /dev/null;
-      python3 -u "$LIMO_TESTS/scripts/nav_goals.py" goals --goals goals.yaml --speeds 0.5 --ros-args -p use_sim_time:=true
+    doc: map by itself to the frontiers; mode fast (big open parts first) or full (everything reachable)
+    params: {mode: fast}
+    cmd: ros2 run limo_mapping explore --ros-args -p mode:={mode} -p use_sim_time:=true
 
   save_map:
     kind: task
@@ -101,7 +99,7 @@ jobs:
   test_obstacles:
     kind: task
     needs: [localization]
-    doc: "moving objects and walls lower than the LiDAR: part box, gone or low (scripts/obstacles.py)"
+    doc: "moving objects and obstacles lower than the LiDAR: part box, gone, low or stick (scripts/obstacles.py)"
     params: {part: box, spot: "1.5,0", goal: "3,0"}
     cmd: >-
       cd "$LIMO_DATA" && python3 -u "$LIMO_TESTS/scripts/obstacles.py" {part} --spot {spot} --goal {goal}

@@ -110,6 +110,7 @@ by STOP and by the watchdog.
 | --- | --- | --- |
 | `safety` | stack, autostart | twist_mux + collision monitor + e-stop locks |
 | `teleop` | stack, autostart | gamepad driving and its e-stop button |
+| `objects` | stack, autostart | YOLO26 (`yolo26n.onnx`, CPU, up to `rate` Hz) on the camera, and every chair, bottle, cup, backpack and laptop it sees put on the map while `mapping` or `localization` runs (live view: View → Objects found) |
 | `mapping` | stack | slam_toolbox mapping + gyro odometry + Nav2 |
 | `explore` | task | maps by itself while `mapping` runs: `mode=fast` (big open parts first, ~5 min) or `full` (every place it can reach), then back to the start |
 | `save_map` | task | saves the map to `data/maps/<map>` |
@@ -174,6 +175,10 @@ git add source/limo_docker/vendor && git commit -m "build: vendor packages for t
 ```
 
 Then `git pull && docker compose up -d --build` on the robot.
+
+The first build after `objects` was added also downloads Ultralytics and PyTorch (CPU) in a separate
+stage, to export `yolo26n.onnx`; only the `.onnx` file (10 MB) goes into the robot image. Another model:
+`docker compose build --build-arg YOLO_MODEL=yolo26s limo`, then run `objects` with `model=yolo26s.onnx`.
 
 ## Status
 

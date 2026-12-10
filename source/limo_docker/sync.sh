@@ -11,7 +11,8 @@ REPO=$(git -C "$HERE" rev-parse --show-toplevel)
 REF=origin
 [ "${1:-}" = --ref ] && REF=$2
 
-PACKAGES=(limo_safety limo_mapping limo_nav2 limo_teleop limo_vln_adapter target_search mission_control)
+PACKAGES=(limo_safety limo_mapping limo_nav2 limo_teleop limo_vln_adapter target_search mission_control
+          object_detection object_localization)
 # the connector server, under its old or new branch and folder name (onboard -> connector rename)
 SERVERS=(source-connector-server:source/connector/server source-connector-server:source/onboard/server
          source-onboard-server:source/connector/server source-onboard-server:source/onboard/server)

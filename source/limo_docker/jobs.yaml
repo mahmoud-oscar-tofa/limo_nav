@@ -27,6 +27,15 @@ jobs:
     doc: gamepad drive (hold the deadman) and its e-stop button B / release Start
     cmd: ros2 launch limo_teleop teleop.launch.py
 
+  objects:
+    kind: stack
+    autostart: true
+    doc: YOLO26 on the camera (/detections) and the objects it finds on the map (/objects), while a map exists
+    params: {model: yolo26n.onnx, rate: "5"}
+    cmd:
+      - ros2 launch object_detection detection.launch.py model:={model} max_rate:={rate}
+      - ros2 launch object_localization localization.launch.py
+
   mapping:
     kind: stack
     needs: [safety]

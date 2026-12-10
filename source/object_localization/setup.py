@@ -19,6 +19,7 @@ setup(
     entry_points={
         'console_scripts': [
             'object_localization = object_localization.node:main',
+            'save_objects = object_localization.save_objects:main',
         ],
     },
 )

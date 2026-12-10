@@ -160,13 +160,14 @@ def costmap(nav, timeout=10.0):
     return approach.Grid.from_msg(got['m']) if 'm' in got else None
 
 
-def plan_approach(nav, sensors, obj, tries=8):
-    """The nearest safe pose in front of obj that Nav2 can plan a path to: (gap, x, y, yaw) or None."""
+def plan_approach(nav, sensors, obj, tries=8, farther_than=0.0):
+    """The nearest safe pose in front of obj (gap > farther_than) that Nav2 can plan a path to:
+    (gap, x, y, yaw) or None."""
     grid = costmap(nav)
     if grid is None:
         print('   no /global_costmap/costmap', flush=True)
         return None
-    poses = approach.approach_poses(grid, obj)
+    poses = [p for p in approach.approach_poses(grid, obj) if p[0] > farther_than + 1e-6]
     here = sensors.map_pose()
     start = pose_msg(nav, *here) if here else None
     for gap, x, y, yaw in poses[:tries * 3:3] if len(poses) > tries else poses:
@@ -175,23 +176,52 @@ def plan_approach(nav, sensors, obj, tries=8):
     return None
 
 
+APPROACH_TRIES = 3       # poses tried per object, each RETRY_STEP farther than the last
+RETRY_STEP = 0.1         # m
+BACK_OFF = 0.3           # m reversed after an object is reached: right in front of it, the camera
+                         # puts it in the costmap and Nav2's controller will not turn away from it
+
+
+def back_off(nav):
+    nav.backup(backup_dist=BACK_OFF, backup_speed=0.1, time_allowance=10)
+    end = time.monotonic() + 15.0
+    while not nav.isTaskComplete() and time.monotonic() < end:
+        pass
+    if not nav.isTaskComplete():
+        cancel(nav)
+
+
 def approach_object(nav, sensors, obj, speed, run, rows):
     print(f'approach {run} at {speed} m/s: {obj["id"]} ({obj["class"]}) at ({obj["x"]:.2f}, {obj["y"]:.2f})',
           flush=True)
-    planned = plan_approach(nav, sensors, obj)
-    if planned is None:
+    planned, row, spent, gap = None, None, 0.0, -RETRY_STEP
+    for attempt in range(APPROACH_TRIES):  # not there (stuck, blocked): a pose a bit farther away
+        if attempt:
+            back_off(nav)               # out of the inflated zone it got stuck in, or nothing plans
+        planned = plan_approach(nav, sensors, obj, farther_than=gap + RETRY_STEP if attempt else 0.0)
+        if planned is None and not attempt:
+            back_off(nav)               # the last test may have left it too close to something
+            planned = plan_approach(nav, sensors, obj)
+        if planned is None:
+            break
+        gap, x, y, yaw = planned
+        print(f'   to ({x:.2f}, {y:.2f}), {gap:.2f} m in front of it', flush=True)
+        row = go(nav, sensors, (x, y, yaw), None)
+        spent += row[1]
+        if row[0]:
+            break
+    if row is None:
         print('   no safe pose Nav2 can reach in front of it: counts as not reached', flush=True)
         result('approach', speed=speed, run=run, object=obj['id'], cls=obj['class'], reached=False, no_pose=True)
         rows.append([speed, run, round(obj['x'], 3), round(obj['y'], 3), False] + [float('nan')] * 4)
         return
-    gap, x, y, yaw = planned
-    print(f'   to ({x:.2f}, {y:.2f}), {gap:.2f} m in front of it', flush=True)
-    row = go(nav, sensors, (x, y, yaw), None)
+    row[1] = round(spent, 1)
     mp = sensors.map_pose()
     got = round(approach.front_gap(mp, obj), 3) if mp else float('nan')
     print(f'   gap left in front of it: {got} m (planned {gap})', flush=True)
     if row[0]:
         GAPS.append(got)
+        back_off(nav)
     rows.append([speed, run, round(x, 3), round(y, 3), *row])
     result('nav', speed=speed, goal=run, reached=row[0], time_s=row[1], pos_err_m=row[2], yaw_err_deg=row[3])
     result('approach', speed=speed, run=run, object=obj['id'], cls=obj['class'], reached=row[0],
@@ -248,12 +278,18 @@ def main():
         set_speed(nav, 0.5)
     else:
         set_speed(nav, 0.5)
+        here = sensors.map_pose()
+        if math.hypot(here[0], here[1]) > 0.3:   # missions start on the start mark: where mapping began,
+            print('to the start mark (0, 0) first', flush=True)    # free, unlike the last test's goal
+            if objects:
+                back_off(nav)
+            go(nav, sensors, (0.0, 0.0, 0.0))
         for run in range(1, args.runs + 1):
             start = sensors.map_pose()
             truth_start = sensors.truth_pose()
             if objects:
                 obj = rng.choice(objects)
-                planned = plan_approach(nav, sensors, obj)
+                planned = plan_approach(nav, sensors, obj, farther_than=0.45)  # this test is the way back
                 g = planned[1:] if planned else None
                 print(f'return {run}/{args.runs}: out to {obj["id"]}', flush=True)
             else:
@@ -263,6 +299,8 @@ def main():
             else:
                 print(f'return {run}/{args.runs}: out to ({g[0]:.1f}, {g[1]:.1f})', flush=True)
                 go(nav, sensors, g)
+                if objects:
+                    back_off(nav)
             print(f'return {run}/{args.runs}: back to the start ({start[0]:.2f}, {start[1]:.2f})', flush=True)
             row = go(nav, sensors, start, truth_start)
             rows.append([0.5, run, round(start[0], 3), round(start[1], 3), *row])

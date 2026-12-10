@@ -3,8 +3,14 @@
 Puts the detections of `object_detection` on the map with the depth camera (issue O4), and keeps a
 map of every demo object it has seen.
 
-For each box: the median depth over the inner 50 % of the box (0.3–4.0 m), back-projected with the
-camera intrinsics, moved to `map` with TF at the image's own time. The colour box is carried over to
+For each box: the depth of the object in the inner 50 % of the box (0.3–4.0 m), back-projected with
+the camera intrinsics, moved half the object's size further along the ray (the camera sees the front,
+the map wants the centre), and moved to `map` with TF at the image's own time.
+
+The depth is not O4's plain median. A chair's box also holds the table or wall seen between its legs,
+often more pixels than the chair, and the median then put chairs on the table behind them. It is the
+nearest 10 cm depth band that holds at least 15 % of the window's valid pixels (with its neighbours),
+and the median within that band. The colour box is carried over to
 the depth image through normalised image coordinates, so the two cameras may differ in resolution
 and field of view (on the Orbbec Dabai the depth image is not registered to the colour one).
 
@@ -40,5 +46,11 @@ and `live()` give the object map to the laptop, which draws it on the live view 
 
 ## Status
 
-Tested in the simulation with the real YOLO26 on the sim camera. Not run on the robot yet. O4's
-"done when" (mean error ≤ 0.3 m over 10 placements against tape-measured positions) is still to be measured there.
+Simulation, real YOLO26 on the sim camera, mapping with `explore` (fast, 6 min) in the small house:
+5 of its 8 chairs on the map, 0.03–0.24 m from their true positions. The other objects found were
+YOLO26 taking other furniture for demo classes on the Gazebo renders (the round trash bin as a cup,
+a tablet as a laptop); their positions were right (0.12 m for the bin). With the plain median, only
+2 chairs were within 0.5 m.
+
+Not run on the robot yet. O4's "done when" (mean error ≤ 0.3 m over 10 placements against
+tape-measured positions) is still to be measured there.

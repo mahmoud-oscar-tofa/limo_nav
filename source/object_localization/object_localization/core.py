@@ -28,8 +28,14 @@ def box_to_depth(box, color_k, depth_k):
             (x2 - cx) / fx * dfx + dcx, (y2 - cy) / fy * dfy + dcy)
 
 
-def box_depth(depth, box, min_depth=0.3, max_depth=4.0, min_valid=0.2):
-    """Median depth (m) over the inner 50 % of the box; None when too few pixels are valid."""
+def box_depth(depth, box, min_depth=0.3, max_depth=4.0, min_valid=0.2, share=0.15, bin_size=0.1):
+    """Depth (m) of the object in the inner 50 % of the box; None when too few pixels are valid.
+
+    Not the plain median: a chair's box also holds the table or wall seen between its legs and through
+    its back, often more pixels than the chair itself. The object is the nearest surface that fills a
+    real part of the window: the nearest 10 cm depth band holding at least `share` of the valid pixels
+    (with its neighbours), and the median within that band.
+    """
     h, w = depth.shape
     x1, y1, x2, y2 = box
     cx, cy, hw, hh = (x1 + x2) / 2, (y1 + y2) / 2, (x2 - x1) / 4, (y2 - y1) / 4
@@ -41,13 +47,29 @@ def box_depth(depth, box, min_depth=0.3, max_depth=4.0, min_valid=0.2):
     valid = patch[np.isfinite(patch) & (patch >= min_depth) & (patch <= max_depth)]
     if len(valid) < max(3, min_valid * len(patch)):
         return None
-    return float(np.median(valid))
+    bins = np.floor((valid - min_depth) / bin_size).astype(int)
+    counts = np.bincount(bins)
+    near = np.convolve(counts, [1, 1, 1], mode='same')        # a band and its two neighbours
+    first = np.nonzero(near >= share * len(valid))[0]
+    if len(first) == 0:
+        return float(np.median(valid))
+    b = first[0]
+    band = valid[(bins >= b - 1) & (bins <= b + 1)]
+    return float(np.median(band))
 
 
 def back_project(u, v, z, k):
     """Pixel (u, v) at depth z (along the optical axis) -> point in the camera's optical frame."""
     fx, fy, cx, cy = k
     return ((u - cx) / fx * z, (v - cy) / fy * z, z)
+
+
+def to_centre(p, depth_of_object):
+    """The depth camera sees the object's front; its centre lies about half the object's depth further
+    along the same ray (a 0.5 m chair would otherwise be mapped 0.25 m too close to the camera)."""
+    n = math.sqrt(p[0] ** 2 + p[1] ** 2 + p[2] ** 2)
+    k = (n + depth_of_object / 2) / n if n > 0 else 1.0
+    return (p[0] * k, p[1] * k, p[2] * k)
 
 
 @dataclass
@@ -68,10 +90,11 @@ class MappedObject:
 class ObjectMap:
     """Objects in the map frame. A sighting near an object of the same class refines it; anything else
     is a new object. An object counts (is published) once seen min_hits times, so a single wrong
-    detection never shows up, and it is dropped after `max_misses` frames in which the camera clearly
-    looked at its spot and did not see it (someone took it away)."""
+    detection never shows up. It is dropped after frames in which the camera clearly looked at its spot
+    and did not see it (someone took it away): at least max_misses of them in a row, and at least as many
+    as the times it was seen (up to 30), so a chair seen often is not dropped because a person stood in front of it."""
 
-    def __init__(self, merge_dist=0.5, min_hits=3, max_misses=8, forget_unconfirmed=10.0):
+    def __init__(self, merge_dist=0.5, min_hits=3, max_misses=10, forget_unconfirmed=10.0):
         self.merge_dist = merge_dist
         self.min_hits = min_hits
         self.max_misses = max_misses
@@ -105,7 +128,7 @@ class ObjectMap:
 
     def missed(self, o):
         o.misses += 1
-        if o.misses >= (self.max_misses if o.hits >= self.min_hits else 2):
+        if o.misses >= (max(self.max_misses, min(o.hits, 30)) if o.hits >= self.min_hits else 2):
             self.objects.remove(o)
             self.version += 1
 

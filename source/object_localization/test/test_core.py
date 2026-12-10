@@ -13,6 +13,14 @@ def test_box_depth_uses_inner_half_and_ignores_bad_pixels():
     assert box_depth(np.zeros((10, 10), np.float32), (0, 0, 10, 10)) is None
 
 
+def test_box_depth_prefers_the_near_object_over_more_background():
+    depth = np.full((100, 100), 3.0, np.float32)    # table behind, 64 % of the window
+    depth[25:75, 25:43] = 1.5                       # chair legs and back, 36 %
+    assert abs(box_depth(depth, (0, 0, 100, 100)) - 1.5) < 1e-6
+    depth[50, 50] = 0.6                             # one noisy pixel in front is not the object
+    assert abs(box_depth(depth, (0, 0, 100, 100)) - 1.5) < 1e-6
+
+
 def test_box_to_depth_through_normalised_coordinates():
     color = (500.0, 500.0, 320.0, 240.0)
     depth = (250.0, 250.0, 160.0, 120.0)            # half the resolution
@@ -63,3 +71,21 @@ def test_target_track_needs_five_close_sightings():
     x, y = t.add(1.0, 1.04, now=1.0)
     assert math.isclose(x, 1.0) and math.isclose(y, 1.02)
     assert t.add(1.6, 1.0, now=1.2) is None         # spread now > 0.2 m
+
+
+def test_centre_is_behind_the_seen_front():
+    from object_localization.core import to_centre
+    x, y, z = to_centre((0.0, 0.0, 2.0), 0.5)
+    assert (x, y, round(z, 6)) == (0.0, 0.0, 2.25)
+
+
+def test_often_seen_object_needs_more_misses():
+    m = ObjectMap(min_hits=3, max_misses=10)
+    o = None
+    for i in range(30):
+        o = m.add('chair', 0, 0, 0, 0.5, 0.9, now=i)
+    for _ in range(29):
+        m.missed(o)
+    assert m.objects
+    m.missed(o)
+    assert not m.objects

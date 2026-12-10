@@ -28,7 +28,7 @@ from vision_msgs.msg import Detection2DArray, Detection3D, Detection3DArray, Obj
 from visualization_msgs.msg import Marker, MarkerArray
 
 from object_localization.core import (ObjectMap, TargetTrack, back_project, box_depth, box_to_depth,
-                                      depth_in_m)
+                                      depth_in_m, to_centre)
 
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
 MAPPED_CLASSES = ['bottle', 'cup', 'backpack', 'laptop', 'chair']
@@ -67,10 +67,11 @@ class ObjectLocalization(Node):
         self.base_frame = p('base_frame', 'base_footprint').value
         self.min_depth = p('min_depth', 0.3).value
         self.max_depth = p('max_depth', 4.0).value
-        self.view_depth = p('view_depth', 3.0).value      # objects closer than this must be seen when in view
+        self.view_depth = p('view_depth', 2.5).value      # objects closer than this must be seen when in view
+        self.max_object_depth = p('max_object_depth', 0.5).value   # front-to-centre correction at most half this
         self.classes = set(p('classes', MAPPED_CLASSES).value)
         self.objects = ObjectMap(merge_dist=p('merge_dist', 0.5).value, min_hits=p('min_hits', 3).value,
-                                 max_misses=p('max_misses', 8).value)
+                                 max_misses=p('max_misses', 10).value)
         self.target = TargetTrack(n=p('target_frames', 5).value, max_spread=p('target_spread', 0.2).value)
         self.target_class = ''
         self.target_seen = 0.0
@@ -163,8 +164,8 @@ class ObjectLocalization(Node):
             if z is None:
                 continue
             u, v = (dbox[0] + dbox[2]) / 2, (dbox[1] + dbox[3]) / 2
-            p_cam = back_project(u, v, z, depth_k)
             size = det.bbox.size_x / self.color_k[0] * z
+            p_cam = to_centre(back_project(u, v, z, depth_k), min(size, self.max_object_depth))
             if cls == self.target_class and to_base is not None:
                 bx, by, _ = transform_point(to_base, p_cam)
                 self.dist_pub.publish(Float32(data=float(math.hypot(bx, by))))

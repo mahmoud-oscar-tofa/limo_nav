@@ -33,9 +33,12 @@ def load_points(path):
 
 class TargetSearch:
     def __init__(self, navigator, points, detections_topic='/detections', window=10, needed=5,
-                 min_confidence=0.5, spin_angle=2 * math.pi, spin_time=40.0, point_time=120.0):
+                 min_confidence=0.5, spin_angle=2 * math.pi, spin_time=40.0, point_time=120.0,
+                 in_range=None):
         """navigator: nav2_simple_commander BasicNavigator (also used to receive detections).
-        points: (frame, [(x, y), ...]) from load_points."""
+        points: (frame, [(x, y), ...]) from load_points. in_range: () -> bool, whether the target
+        can be localized now (e.g. a recent /mission/target_pose). Without it a target seen far
+        beyond the depth range would stop the search where it can never be localized."""
         self.nav = navigator
         self.frame, self.points = points
         self.confirmer = TargetConfirmer(window, needed, min_confidence)
@@ -44,6 +47,7 @@ class TargetSearch:
         self.target = None
         self.cancel_requested = False
         self.deadline = None
+        self.in_range = in_range or (lambda: True)
         navigator.create_subscription(Detection2DArray, detections_topic, self._on_detections, 10)
 
     def _on_detections(self, msg):
@@ -69,7 +73,7 @@ class TargetSearch:
         at the deadline, or (drive: a goToPose) once the robot is stuck."""
         progress = Progress(self._now(), limit=self.point_time) if drive else None
         while not self.nav.isTaskComplete():
-            if self.confirmer.confirmed:
+            if self.found():
                 self.nav.cancelTask()
                 return FOUND
             if self.cancel_requested:
@@ -87,7 +91,10 @@ class TargetSearch:
                     self.nav.get_logger().warn(f'search point given up: {why}')
                     self.nav.cancelTask()
                     return STUCK
-        return FOUND if self.confirmer.confirmed else self.nav.getResult()
+        return FOUND if self.found() else self.nav.getResult()
+
+    def found(self):
+        return self.confirmer.confirmed and self.in_range()
 
     def run(self, target_class, start=0, deadline=None):
         """Returns (result, index of the point where it ended). deadline: node time (s) to give up."""

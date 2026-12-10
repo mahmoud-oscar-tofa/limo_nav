@@ -2,6 +2,8 @@
 
 Find an object by visiting pre-mapped search points with Nav2 and turning a full circle at each.
 
+- `in_range` (optional): also required before FOUND. mission_control passes "a `/mission/target_pose`
+  in the last 3 s", so a target seen beyond the depth camera's range keeps the search going.
 - Confirmed when the target class has confidence ≥ 0.5 in at least 5 of the last 10 frames on
   `/detections` (`target_search.confirm`). Checked all the time, also while driving: Nav2 is
   cancelled at once.

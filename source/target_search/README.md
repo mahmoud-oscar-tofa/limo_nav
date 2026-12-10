@@ -5,9 +5,11 @@ Find an object by visiting pre-mapped search points with Nav2 and turning a full
 - Confirmed when the target class has confidence ≥ 0.5 in at least 5 of the last 10 frames on
   `/detections` (`target_search.confirm`). Checked all the time, also while driving: Nav2 is
   cancelled at once.
-- A point Nav2 cannot reach is skipped (the robot turns where it stands instead).
+- A point Nav2 cannot reach is skipped (the robot turns where it stands instead). So is a point
+  the robot gets stuck on: not 0.25 m closer in 30 s, or more than `point_time` (120 s) on the way
+  (`target_search.progress`; Nav2's own recoveries could otherwise go on for minutes).
 - Result: `FOUND` (with the index of the point, so a search can continue there), `NOT_FOUND`,
-  or `CANCELLED`.
+  `CANCELLED`, or `TIMEOUT` when `run(..., deadline=t)` passes node time `t`.
 
 ```python
 from target_search.search import TargetSearch, load_points

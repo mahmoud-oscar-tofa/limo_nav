@@ -2,12 +2,15 @@
 
 Visits each search point with Nav2, turns a full circle there and watches /detections meanwhile.
 Returns FOUND as soon as the target is confirmed (also while driving), NOT_FOUND after the last
-point. A point Nav2 cannot reach is skipped, so one blocked doorway does not end the search.
+point, TIMEOUT once the deadline has passed. A point Nav2 cannot reach is skipped, so one blocked
+doorway does not end the search; so is a point the robot stops getting closer to (stuck, see
+progress.py) or that takes longer than point_time.
 
     nav = BasicNavigator()
     search = TargetSearch(nav, load_points('search_points_test_area.yaml'))
     result, index = search.run('bottle')                 # FOUND / NOT_FOUND / CANCELLED
     result, index = search.run('bottle', start=index)    # continue from the same point
+    result, index = search.run('bottle', deadline=t)     # give up at node time t (s)
 """
 import math
 
@@ -17,8 +20,9 @@ from nav2_simple_commander.robot_navigator import TaskResult
 from vision_msgs.msg import Detection2DArray
 
 from target_search.confirm import TargetConfirmer, frame_has
+from target_search.progress import Progress
 
-FOUND, NOT_FOUND, CANCELLED = 'FOUND', 'NOT_FOUND', 'CANCELLED'
+FOUND, NOT_FOUND, CANCELLED, TIMEOUT, STUCK = 'FOUND', 'NOT_FOUND', 'CANCELLED', 'TIMEOUT', 'STUCK'
 
 
 def load_points(path):
@@ -29,9 +33,12 @@ def load_points(path):
 
 class TargetSearch:
     def __init__(self, navigator, points, detections_topic='/detections', window=10, needed=5,
-                 min_confidence=0.5, spin_angle=2 * math.pi, spin_time=40.0, point_time=120.0):
+                 min_confidence=0.5, spin_angle=2 * math.pi, spin_time=40.0, point_time=120.0,
+                 in_range=None):
         """navigator: nav2_simple_commander BasicNavigator (also used to receive detections).
-        points: (frame, [(x, y), ...]) from load_points."""
+        points: (frame, [(x, y), ...]) from load_points. in_range: () -> bool, whether the target
+        can be localized now (e.g. a recent /mission/target_pose). Without it a target seen far
+        beyond the depth range would stop the search where it can never be localized."""
         self.nav = navigator
         self.frame, self.points = points
         self.confirmer = TargetConfirmer(window, needed, min_confidence)
@@ -39,6 +46,8 @@ class TargetSearch:
         self.spin_angle, self.spin_time, self.point_time = spin_angle, spin_time, point_time
         self.target = None
         self.cancel_requested = False
+        self.deadline = None
+        self.in_range = in_range or (lambda: True)
         navigator.create_subscription(Detection2DArray, detections_topic, self._on_detections, 10)
 
     def _on_detections(self, msg):
@@ -56,19 +65,40 @@ class TargetSearch:
         p.pose.orientation.z, p.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
         return p
 
-    def _wait(self):
-        """Wait for the current Nav2 task; stop it early when the target is confirmed or on cancel."""
+    def _now(self):
+        return self.nav.get_clock().now().nanoseconds / 1e9
+
+    def _wait(self, drive=False):
+        """Wait for the current Nav2 task; stop it early when the target is confirmed, on cancel,
+        at the deadline, or (drive: a goToPose) once the robot is stuck."""
+        progress = Progress(self._now(), limit=self.point_time) if drive else None
         while not self.nav.isTaskComplete():
-            if self.confirmer.confirmed:
+            if self.found():
                 self.nav.cancelTask()
                 return FOUND
             if self.cancel_requested:
                 self.nav.cancelTask()
                 return CANCELLED
-        return FOUND if self.confirmer.confirmed else self.nav.getResult()
+            now = self._now()
+            if self.deadline is not None and now > self.deadline:
+                self.nav.cancelTask()
+                return TIMEOUT
+            if progress is not None:
+                fb = self.nav.getFeedback()
+                progress.update(now, getattr(fb, 'distance_remaining', None))
+                why = progress.stuck(now)
+                if why:
+                    self.nav.get_logger().warn(f'search point given up: {why}')
+                    self.nav.cancelTask()
+                    return STUCK
+        return FOUND if self.found() else self.nav.getResult()
 
-    def run(self, target_class, start=0):
-        """Returns (result, index of the point where it ended)."""
+    def found(self):
+        return self.confirmer.confirmed and self.in_range()
+
+    def run(self, target_class, start=0, deadline=None):
+        """Returns (result, index of the point where it ended). deadline: node time (s) to give up."""
+        self.deadline = deadline
         self.target = target_class
         self.confirmer.reset()
         self.cancel_requested = False
@@ -79,13 +109,13 @@ class TargetSearch:
             yaw = math.atan2(nxt[1] - y, nxt[0] - x)
             log.info(f'search point {i + 1}/{len(self.points)}: ({x:.2f}, {y:.2f})')
             self.nav.goToPose(self._pose(x, y, yaw))
-            result = self._wait()
-            if result in (FOUND, CANCELLED):
+            result = self._wait(drive=True)
+            if result in (FOUND, CANCELLED, TIMEOUT):
                 return result, i
             if result != TaskResult.SUCCEEDED:
                 log.warn(f'search point {i + 1} not reached ({result}), turning here instead')
             self.nav.spin(spin_dist=self.spin_angle, time_allowance=int(self.spin_time))
             result = self._wait()
-            if result in (FOUND, CANCELLED):
+            if result in (FOUND, CANCELLED, TIMEOUT):
                 return result, i
         return NOT_FOUND, len(self.points) - 1

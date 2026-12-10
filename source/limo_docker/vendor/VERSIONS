@@ -3,9 +3,9 @@ ws/src/limo_mapping  origin/source-limo_mapping 94bd510
 ws/src/limo_nav2  origin/source-limo_nav2 fc7daa6
 ws/src/limo_teleop  origin/source-limo_teleop c742b03
 ws/src/limo_vln_adapter  origin/source-limo_vln_adapter d0263b0
-ws/src/target_search  origin/source-target_search cbc1b53
-ws/src/mission_control  origin/source-mission_control 8c67d6c
+ws/src/target_search  origin/source-target_search a7b3864
+ws/src/mission_control  origin/source-mission_control 7b7f00d
 ws/src/object_detection  origin/source-object_detection 3be94d1
-ws/src/object_localization  origin/source-object_localization d85a82c
+ws/src/object_localization  origin/source-object_localization 80ac0cc
 server  origin/source-onboard-server befcbcd
-testing  origin/testing-limo_navigation 997a69a
+testing  origin/testing-limo_navigation 973bb70

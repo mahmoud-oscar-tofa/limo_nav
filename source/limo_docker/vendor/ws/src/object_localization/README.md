@@ -40,6 +40,10 @@ ros2 launch object_localization localization.launch.py [use_sim_time:=true]
 The robot's `objects` job starts it together with `object_detection`. The connector's `objects()`
 and `live()` give the object map to the laptop, which draws it on the live view (View → Objects found).
 
+`save_objects <file.yaml>` writes the object map to a file (the robot's `save_map` job saves it as
+`maps/<map>.objects.yaml`), so the navigation test can drive to the objects when localizing on that
+map later, before the camera has seen them again.
+
 ## Tests
 
 `python3 -m pytest test` (depth window, back-projection, merging, misses, target rule).

@@ -224,11 +224,13 @@ class Step:
     has one (simulation), else text for the person (None: done before Start); a scene that moves the
     robot first stops the localizing stacks; ('explore', text) the connector's explore job in the
     step's mode (fast / full), or text for the person (mode manual, or no explore job). In params,
-    '$name' is the step's param, anything else as it is."""
+    '$name' is the step's param, anything else as it is. sim: params that replace the defaults in
+    the simulation (its objects are not the lab's)."""
 
-    def __init__(self, key, title, setup, params, actions, drives=True):
+    def __init__(self, key, title, setup, params, actions, drives=True, sim=None):
         self.key, self.title, self.setup = key, title, setup
         self.params, self.actions, self.drives = params, actions, drives
+        self.sim = sim or {}
         self.status = 'waiting'
         self.verdicts = []          # (text, ok): ok True / False / None (a warning)
 
@@ -261,15 +263,17 @@ def plan():
                           'to the start. Then press Continue to save the map.'),
               ('task', 'save_map', {'map': '$map'})]),
         Step('nav', 'T5 + T9  Navigation',
-             'Put the robot back on the map\'s start mark, facing the same way. The goals are in '
-             'goals.yaml on the robot (x, y, yaw in the map) and must lie in the test area. It drives '
-             'to every goal at each speed, then out to a goal and back to the start, runs times.'
-             '\nPASS: every goal reached.',
-             {'map': 'test_area', 'goals': 'goals.yaml', 'speeds': '0.5,0.35', 'runs': '5'},
+             'Put the robot back on the map\'s start mark, facing the same way. It drives to random '
+             'objects found while mapping (chairs, bottles, ...: saved with the map), approaches times at '
+             'each speed, as close as is safe (the safety layer\'s stop zone, 0.25 m; 0.45 m for objects '
+             'lower than the LiDAR) and facing them; then out to a random object and back to the start, '
+             'runs times. Without objects on the map: the goals in goals.yaml on the robot.'
+             '\nPASS: every object (goal) reached.',
+             {'map': 'test_area', 'goals': 'goals.yaml', 'speeds': '0.5,0.35', 'approaches': '4', 'runs': '5'},
              [('scene', 'start', None, True),
               ('start', 'localization', {'map': '$map'}),
-              ('task', 'test_nav', {'goals': '$goals', 'speeds': '$speeds'}),
-              ('task', 'test_return', {'goals': '$goals', 'runs': '$runs'})]),
+              ('task', 'test_approach', {'map': '$map', 'goals': '$goals', 'speeds': '$speeds', 'runs': '$approaches'}),
+              ('task', 'test_return', {'map': '$map', 'goals': '$goals', 'runs': '$runs'})]),
         Step('obstacles', 'Moving objects and low walls',
              'Robot on the start mark, facing the way it faced when mapping. Put a box (higher than '
              '0.15 m) on the spot, straight ahead (default 1.5 m); the goal is further on (3 m), with '
@@ -301,7 +305,8 @@ def plan():
               ('start', 'mission', {'map': '$map'}),
               ('mission', 'target', 'ARRIVED'),
               ('mission', 'missing', 'FAILED'),
-              ('halt', 'mission')]),
+              ('halt', 'mission')],
+             sim={'target': 'chair'}),     # the small house has no real bottle, only chairs YOLO can see
         Step('keepup', 'T13  Keep up with the user',
              'Needs the camera and a person. Robot on the start mark, the <target> object in the area. '
              'When the robot guides you to it, walk behind it and fall back three times (stand still '
@@ -1938,14 +1943,14 @@ class App:
                and not math.isnan(r['pos_err_m'])]
         nav_speeds = sorted({r['speed'] for r in nav}, reverse=True)[:3]
         goals = sorted({r['goal'] for r in nav})
-        dot_chart(self.charts['nav'], 'Position error at each goal (map)', 'error (m)',
+        dot_chart(self.charts['nav'], 'Position error at each object or goal (map)', 'error (m)',
                   [(f'goal {r["goal"]}', r['pos_err_m'], nav_speeds.index(r['speed']),
                     f'goal {r["goal"]} at {r["speed"]} m/s: {"reached" if r["reached"] else "NOT reached"}, '
                     f'off by {r["pos_err_m"]:.3f} m and {r["yaw_err_deg"]}°, {r["time_s"]} s', bool(r['reached']))
                    for r in nav if r['speed'] in nav_speeds],
                   [f'goal {g}' for g in goals], [f'{v} m/s' for v in nav_speeds],
                   limit=0.08, limit_label='Nav2 goal tolerance 0.08 m  (hollow = not reached)',
-                  verdict=step_verdict('nav', 'test_nav'))
+                  verdict=step_verdict('nav', 'test_approach'))
 
         ret = [r for r in results if r.get('test') == 'return' and r.get('pos_err_m') is not None
                and not math.isnan(r['pos_err_m'])]
@@ -2342,6 +2347,9 @@ def main():
         kind, url, token, info, kinds = conn
         robot = run_irl.Robot(url, token or None)
         steps = [s for s in plan() if not args.only or s.key in args.only]
+        for s in steps:
+            if 'scene' in kinds:            # the simulation (Link.sets_scenes)
+                s.params.update(s.sim)
         needed = {a[1] for s in steps for a in s.actions if a[0] in ('start', 'task', 'wait')}
         missing = needed - set(kinds)
         if missing:

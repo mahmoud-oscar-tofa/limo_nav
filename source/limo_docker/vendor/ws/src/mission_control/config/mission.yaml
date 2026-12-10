@@ -8,6 +8,7 @@ mission_control:
     localize_timeout: 5.0      # s without /mission/target_pose -> search again from the same point
     localize_lookback: 3.0     # s of target poses before "confirmed" that still count
     localize_attempts: 3       # searches that find but cannot localize the target before FAILED
+    localize_map_range: 4.0    # m: no steady target pose, so take the object map's one if this close
     alert_wait: 3.0            # s after found.wav before guiding starts
     handover_distance: 1.5     # m in front of the object, facing it
     keep_up_stop: 1.5          # m: user farther (or not seen) -> stop and wait

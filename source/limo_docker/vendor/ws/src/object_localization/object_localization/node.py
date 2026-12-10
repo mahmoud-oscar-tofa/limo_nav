@@ -1,0 +1,285 @@
+"""Puts the detections from /detections on the map.
+
+For every box: median depth over its inner 50 %, back-projected with the camera intrinsics, moved to
+the map with TF at the image's own time. Then:
+- /objects (vision_msgs/Detection3DArray, map frame, latched): every object seen at least min_hits
+  times, so the map knows where the chairs, bottles, ... are. Also /objects/markers for RViz2.
+- /mission/target_pose: the object of /mission/target_class, once 5 sightings agree within 0.2 m,
+  facing it from the robot. /target/distance: its distance from the robot (NaN after 1 s unseen).
+The object map starts empty with every new map (no map -> base for 5 s), or on /objects/clear.
+"""
+import math
+import time
+from collections import deque
+
+import numpy as np
+import rclpy
+from geometry_msgs.msg import PoseStamped
+from rclpy.duration import Duration
+from rclpy.executors import ExternalShutdownException
+from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
+from rclpy.time import Time
+from sensor_msgs.msg import CameraInfo, Image
+from std_msgs.msg import Float32, String
+from std_srvs.srv import Empty
+from tf2_ros import Buffer, TransformException, TransformListener
+from vision_msgs.msg import Detection2DArray, Detection3D, Detection3DArray, ObjectHypothesisWithPose
+from visualization_msgs.msg import Marker, MarkerArray
+
+from object_localization.core import (ObjectMap, TargetTrack, back_project, box_depth, box_to_depth,
+                                      depth_in_m, to_centre)
+
+LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
+MAPPED_CLASSES = ['bottle', 'cup', 'backpack', 'laptop', 'chair']
+COLORS = {'bottle': (0.2, 0.6, 1.0), 'cup': (1.0, 0.6, 0.1), 'backpack': (0.6, 0.3, 0.9),
+          'laptop': (0.1, 0.8, 0.5), 'chair': (0.9, 0.2, 0.3)}
+
+
+def transform_point(t, p):
+    """Apply a geometry_msgs TransformStamped to a point (x, y, z)."""
+    q, tr = t.transform.rotation, t.transform.translation
+    x, y, z = p
+    # v' = v + 2w (q x v) + 2 q x (q x v)
+    cx, cy, cz = q.y * z - q.z * y, q.z * x - q.x * z, q.x * y - q.y * x
+    ccx, ccy, ccz = q.y * cz - q.z * cy, q.z * cx - q.x * cz, q.x * cy - q.y * cx
+    return (x + 2 * (q.w * cx + ccx) + tr.x, y + 2 * (q.w * cy + ccy) + tr.y, z + 2 * (q.w * cz + ccz) + tr.z)
+
+
+def invert(t):
+    """Inverse of a TransformStamped as a function point -> point."""
+    q, tr = t.transform.rotation, t.transform.translation
+    inv = type(t)()
+    inv.transform.rotation.x, inv.transform.rotation.y, inv.transform.rotation.z = -q.x, -q.y, -q.z
+    inv.transform.rotation.w = q.w
+    return lambda p: transform_point(inv, (p[0] - tr.x, p[1] - tr.y, p[2] - tr.z))
+
+
+def intrinsics(info):
+    return (info.k[0], info.k[4], info.k[2], info.k[5])
+
+
+class ObjectLocalization(Node):
+    def __init__(self):
+        super().__init__('object_localization')
+        p = self.declare_parameter
+        self.map_frame = p('map_frame', 'map').value
+        self.base_frame = p('base_frame', 'base_footprint').value
+        self.min_depth = p('min_depth', 0.3).value
+        self.max_depth = p('max_depth', 4.0).value
+        self.view_depth = p('view_depth', 2.5).value      # objects closer than this must be seen when in view
+        self.max_object_depth = p('max_object_depth', 0.5).value   # front-to-centre correction at most half this
+        self.classes = set(p('classes', MAPPED_CLASSES).value)
+        self.objects = ObjectMap(merge_dist=p('merge_dist', 0.5).value, min_hits=p('min_hits', 3).value,
+                                 max_misses=p('max_misses', 10).value)
+        self.target = TargetTrack(n=p('target_frames', 5).value, max_spread=p('target_spread', 0.2).value)
+        self.target_class = ''
+        self.target_seen = 0.0
+
+        self.color_k = self.depth_k = None
+        self.depth_size = None
+        self.depths = deque(maxlen=15)
+        self.tf = Buffer(cache_time=Duration(seconds=10.0))
+        self.tf_listener = TransformListener(self.tf, self)
+        self.create_subscription(CameraInfo, p('color_info_topic', '/camera/color/camera_info').value,
+                                 self.on_color_info, qos_profile_sensor_data)
+        self.create_subscription(CameraInfo, p('depth_info_topic', '/camera/depth/camera_info').value,
+                                 self.on_depth_info, qos_profile_sensor_data)
+        self.create_subscription(Image, p('depth_topic', '/camera/depth/image_raw').value,
+                                 self.on_depth, qos_profile_sensor_data)
+        self.create_subscription(Detection2DArray, '/detections', self.on_detections, 10)
+        self.create_subscription(String, '/mission/target_class', self.on_target_class, 10)
+        self.objects_pub = self.create_publisher(Detection3DArray, '/objects', LATCHED)
+        self.markers_pub = self.create_publisher(MarkerArray, '/objects/markers', LATCHED)
+        self.pose_pub = self.create_publisher(PoseStamped, '/mission/target_pose', 10)
+        self.dist_pub = self.create_publisher(Float32, '/target/distance', 10)
+        self.create_service(Empty, '/objects/clear', self.on_clear)
+        self.published_version = -1
+        self.map_lost_since = None
+        self.create_timer(0.5, self.tick)
+        self.get_logger().info(f'mapping {sorted(self.classes)} in {self.map_frame}')
+
+    # --- inputs -----------------------------------------------------------------------------------
+    def on_color_info(self, msg):
+        self.color_k = intrinsics(msg)
+
+    def on_depth_info(self, msg):
+        self.depth_k = intrinsics(msg)
+
+    def on_depth(self, msg):
+        dtype = np.uint16 if msg.encoding in ('16UC1', 'mono16') else np.float32
+        data = np.frombuffer(msg.data, dtype).reshape(msg.height, msg.step // np.dtype(dtype).itemsize)
+        self.depths.append((Time.from_msg(msg.header.stamp), msg.header.frame_id,
+                            depth_in_m(msg.encoding, data[:, :msg.width])))
+
+    def on_target_class(self, msg):
+        if msg.data.strip() != self.target_class:
+            self.target_class = msg.data.strip()
+            self.target.reset()
+
+    def on_clear(self, request, response):
+        self.objects.clear()
+        self.get_logger().info('object map cleared')
+        return response
+
+    # --- per detection message --------------------------------------------------------------------
+    def nearest_depth(self, stamp):
+        best = min(self.depths, key=lambda d: abs((d[0] - stamp).nanoseconds), default=None)
+        if best is None or abs((best[0] - stamp).nanoseconds) > 0.25e9:
+            return None
+        return best
+
+    def lookup(self, target, source, stamp):
+        for when in (stamp, Time()):           # at the image's time, else the latest
+            try:
+                return self.tf.lookup_transform(target, source, when, timeout=Duration(seconds=0.05))
+            except TransformException:
+                continue
+        return None
+
+    def on_detections(self, msg):
+        if self.color_k is None:
+            return
+        stamp = Time.from_msg(msg.header.stamp)
+        got = self.nearest_depth(stamp)
+        if got is None:
+            return
+        d_stamp, d_frame, depth = got
+        depth_k = self.depth_k or self.color_k
+        to_map = self.lookup(self.map_frame, d_frame, d_stamp)
+        to_base = self.lookup(self.base_frame, d_frame, d_stamp)
+        now = time.monotonic()
+        seen = []                              # (cls, map point) of this frame
+        for det in msg.detections:
+            best = max(det.results, key=lambda r: r.hypothesis.score, default=None)
+            cls = best.hypothesis.class_id if best else det.id
+            score = best.hypothesis.score if best else 0.0
+            if cls not in self.classes and cls != self.target_class:
+                continue
+            c = det.bbox.center.position
+            box = (c.x - det.bbox.size_x / 2, c.y - det.bbox.size_y / 2,
+                   c.x + det.bbox.size_x / 2, c.y + det.bbox.size_y / 2)
+            dbox = box_to_depth(box, self.color_k, depth_k)
+            z = box_depth(depth, dbox, self.min_depth, self.max_depth)
+            if z is None:
+                continue
+            u, v = (dbox[0] + dbox[2]) / 2, (dbox[1] + dbox[3]) / 2
+            size = det.bbox.size_x / self.color_k[0] * z
+            p_cam = to_centre(back_project(u, v, z, depth_k), min(size, self.max_object_depth))
+            if cls == self.target_class and to_base is not None:
+                bx, by, _ = transform_point(to_base, p_cam)
+                self.dist_pub.publish(Float32(data=float(math.hypot(bx, by))))
+                self.target_seen = now
+            if to_map is None:
+                continue
+            p_map = transform_point(to_map, p_cam)
+            if not -0.2 <= p_map[2] <= 2.0:   # under the floor or in the ceiling: a bad depth
+                continue
+            seen.append((cls, p_map))
+            if cls in self.classes:
+                self.objects.add(cls, p_map[0], p_map[1], p_map[2], size, score, now)
+            if cls == self.target_class:
+                self.publish_target(self.target.add(p_map[0], p_map[1], now), to_map, msg.header.stamp)
+        if to_map is not None:
+            self.check_missing(to_map, depth, depth_k, seen)
+
+    def check_missing(self, to_map, depth, depth_k, seen):
+        """Count a miss for each mapped object the camera clearly looks at now but did not detect."""
+        to_cam = invert(to_map)
+        h, w = depth.shape
+        for o in list(self.objects.objects):
+            if any(cls == o.cls and math.hypot(p[0] - o.x, p[1] - o.y) <= max(self.objects.merge_dist, o.size)
+                   for cls, p in seen):
+                continue
+            x, y, z = to_cam((o.x, o.y, o.z))
+            if not self.min_depth + 0.2 < z < self.view_depth:
+                continue
+            u, v = depth_k[0] * x / z + depth_k[2], depth_k[1] * y / z + depth_k[3]
+            if not (0.1 * w < u < 0.9 * w and 0.1 * h < v < 0.9 * h):
+                continue
+            r0, c0 = int(v) - 3, int(u) - 3
+            patch = depth[max(0, r0):r0 + 7, max(0, c0):c0 + 7]
+            valid = patch[np.isfinite(patch) & (patch > 0)]
+            if len(valid) == 0 or float(np.median(valid)) < z - 0.4:
+                continue                       # hidden behind something closer: not a miss
+            self.objects.missed(o)
+
+    def publish_target(self, xy, to_map, stamp):
+        if xy is None:
+            return
+        rx, ry = to_map.transform.translation.x, to_map.transform.translation.y
+        yaw = math.atan2(xy[1] - ry, xy[0] - rx)
+        msg = PoseStamped()
+        msg.header.stamp, msg.header.frame_id = stamp, self.map_frame
+        msg.pose.position.x, msg.pose.position.y = xy
+        msg.pose.orientation.z, msg.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
+        self.pose_pub.publish(msg)
+
+    # --- every 0.5 s ------------------------------------------------------------------------------
+    def tick(self):
+        now = time.monotonic()
+        if self.target_class and self.target_seen and now - self.target_seen > 1.0:
+            self.dist_pub.publish(Float32(data=float('nan')))
+            self.target_seen = 0.0
+        if self.tf.can_transform(self.map_frame, self.base_frame, Time()):
+            try:
+                t = self.tf.lookup_transform(self.map_frame, self.base_frame, Time())
+                fresh = (self.get_clock().now() - Time.from_msg(t.header.stamp)).nanoseconds < 5e9
+            except TransformException:
+                fresh = False
+        else:
+            fresh = False
+        if fresh:
+            self.map_lost_since = None
+        elif self.objects.objects:
+            self.map_lost_since = self.map_lost_since or now
+            if now - self.map_lost_since > 5.0:
+                self.objects.clear()
+                self.get_logger().info(f'no {self.map_frame} for 5 s: object map cleared for the next map')
+        self.objects.prune(now)
+        if self.objects.version != self.published_version:
+            self.published_version = self.objects.version
+            self.publish_objects()
+
+    def publish_objects(self):
+        stamp = self.get_clock().now().to_msg()
+        arr = Detection3DArray()
+        arr.header.stamp, arr.header.frame_id = stamp, self.map_frame
+        markers = MarkerArray(markers=[Marker(action=Marker.DELETEALL)])
+        for i, o in enumerate(self.objects.confirmed()):
+            d = Detection3D()
+            d.header = arr.header
+            d.id = o.id
+            h = ObjectHypothesisWithPose()
+            h.hypothesis.class_id, h.hypothesis.score = o.cls, float(o.score)
+            h.pose.pose.position.x, h.pose.pose.position.y, h.pose.pose.position.z = o.x, o.y, o.z
+            h.pose.pose.orientation.w = 1.0
+            d.results.append(h)
+            d.bbox.center.position = h.pose.pose.position
+            d.bbox.center.orientation.w = 1.0
+            d.bbox.size.x = d.bbox.size.y = d.bbox.size.z = float(o.size)
+            arr.detections.append(d)
+            r, g, b = COLORS.get(o.cls, (0.8, 0.8, 0.8))
+            for kind, mid in ((Marker.CYLINDER, 2 * i), (Marker.TEXT_VIEW_FACING, 2 * i + 1)):
+                m = Marker(type=kind, id=mid, ns='objects', action=Marker.ADD)
+                m.header = arr.header
+                m.pose.position.x, m.pose.position.y = o.x, o.y
+                m.pose.position.z = 0.1 if kind == Marker.CYLINDER else 0.45
+                m.pose.orientation.w = 1.0
+                m.scale.x = m.scale.y = max(0.1, o.size) if kind == Marker.CYLINDER else 0.15
+                m.scale.z = 0.2 if kind == Marker.CYLINDER else 0.15
+                m.color.r, m.color.g, m.color.b, m.color.a = r, g, b, 0.8
+                if kind == Marker.TEXT_VIEW_FACING:
+                    m.text = o.id
+                markers.markers.append(m)
+        self.objects_pub.publish(arr)
+        self.markers_pub.publish(markers)
+
+
+def main():
+    rclpy.init()
+    node = ObjectLocalization()
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass

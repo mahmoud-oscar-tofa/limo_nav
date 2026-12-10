@@ -58,6 +58,11 @@ class Backend(ABC):
         image pixels. Unavailable while no detector publishes."""
         raise Unavailable("no detector running")
 
+    def objects(self) -> dict:
+        """Objects on the map: stamp, frame_id and objects [{id, class_id, score, x, y, z, size}] in
+        the map frame. Unavailable while no object localization publishes."""
+        raise Unavailable("no object map")
+
     def set_pause(self, on: bool) -> None:
         """on: hold the autonomous velocity sources (Nav2, VLA, recovery) but not teleop; off: release."""
 
@@ -68,6 +73,14 @@ class Backend(ABC):
     def hold_zero(self) -> None:
         """Called at 20 Hz while the e-stop is on: zero velocity straight to the base."""
         self.set_velocity(0.0, 0.0)
+
+    def get_param(self, node: str, name: str) -> float:
+        """A number parameter of a running ROS 2 node. Unavailable while the node does not run."""
+        raise Unavailable(f"{node} does not run")
+
+    def set_param(self, node: str, name: str, value: float) -> None:
+        """Set a number parameter of a running ROS 2 node. Unavailable while the node does not run."""
+        raise Unavailable(f"{node} does not run")
 
     def close(self) -> None:
         pass

@@ -5,5 +5,7 @@ ws/src/limo_teleop  origin/source-limo_teleop c742b03
 ws/src/limo_vln_adapter  origin/source-limo_vln_adapter d0263b0
 ws/src/target_search  origin/source-target_search cbc1b53
 ws/src/mission_control  origin/source-mission_control 8c67d6c
-server  origin/source-onboard-server 765aa28
-testing  origin/testing-limo_navigation 57f5c1c
+ws/src/object_detection  origin/source-object_detection 3be94d1
+ws/src/object_localization  origin/source-object_localization d85a82c
+server  origin/source-onboard-server befcbcd
+testing  origin/testing-limo_navigation 997a69a

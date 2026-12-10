@@ -46,6 +46,7 @@ class MockBackend(Backend):
         self._v = self._w = 0.0
         self.estop = False
         self.paused = False
+        self.params = {}           # (node, name) -> value: pretend nodes that always run
         self._t = time.monotonic()
         self._grid = None
 
@@ -72,6 +73,12 @@ class MockBackend(Backend):
 
     def set_estop(self, on: bool) -> None:
         self.estop = on
+
+    def get_param(self, node: str, name: str) -> float:
+        return self.params.get((node, name), 0.01)
+
+    def set_param(self, node: str, name: str, value: float) -> None:
+        self.params[(node, name)] = float(value)
 
     def set_pause(self, on: bool) -> None:
         self.paused = on
@@ -108,6 +115,13 @@ class MockBackend(Backend):
             stripe = _stripe(self._yaw)
         return {"stamp": time.time(), "frame_id": "camera_color_optical_frame",
                 "boxes": [{"class_id": "marker", "score": 0.9, "cx": stripe, "cy": CAMERA_H / 2, "w": 14, "h": 40}]}
+
+    def objects(self) -> dict:
+        return {"stamp": time.time(), "frame_id": "map",
+                "objects": [{"id": "chair_1", "class_id": "chair", "score": 0.8, "x": 1.0, "y": 0.5, "z": 0.4,
+                             "size": 0.45},
+                            {"id": "bottle_1", "class_id": "bottle", "score": 0.7, "x": -0.8, "y": 1.2, "z": 0.1,
+                             "size": 0.08}]}
 
     def odom(self) -> dict:
         with self._lock:

@@ -66,10 +66,25 @@ def green(text):
 
 # ---------------------------------------------------------------------- talking to a robot
 
+# Calls the server answers at once: how long they take is the link's round trip (ping), not work
+QUICK = {'monitor', 'live', 'drive', 'stop', 'estop', 'pause', 'pose', 'odom', 'clearance', 'info'}
+
+
 class Robot:
     def __init__(self, url, token=None):
         self.url = url.rstrip('/')
         self.token = token
+        self.rtt = None          # s, smoothed round trip of the quick calls
+        self.rtt_peak = None     # s, the slowest recent one (follows a spike at once, forgets it in ~10 s)
+
+    def note_rtt(self, seconds):
+        self.rtt = seconds if self.rtt is None else 0.8 * self.rtt + 0.2 * seconds
+        self.rtt_peak = seconds if self.rtt_peak is None else max(seconds, 0.99 * self.rtt_peak)
+
+    def patience(self, base):
+        """A timeout for a call: base on a fast link, three times the recent slowest round trip on a
+        slow one, so a slow but working link is not taken for a lost one."""
+        return max(base, 3.0 * (self.rtt_peak or 0.0))
 
     def request(self, method, path, body=None, timeout=3.0):
         headers = {'Content-Type': 'application/json'}
@@ -86,7 +101,11 @@ class Robot:
         func is positional-only and the timeout is called wait, so that server params such as
         name or timeout can be passed as keywords."""
         try:
-            return self.request('POST', f'/call/{func}', kwargs, wait)['result']
+            start = time.monotonic()
+            result = self.request('POST', f'/call/{func}', kwargs, wait)['result']
+            if func in QUICK:
+                self.note_rtt(time.monotonic() - start)
+            return result
         except urllib.error.HTTPError as e:
             try:
                 detail = json.loads(e.read())['detail']

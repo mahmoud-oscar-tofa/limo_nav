@@ -1,0 +1,91 @@
+import math
+
+import numpy as np
+
+from object_localization.core import ObjectMap, TargetTrack, back_project, box_depth, box_to_depth
+
+
+def test_box_depth_uses_inner_half_and_ignores_bad_pixels():
+    depth = np.full((100, 100), 3.0, np.float32)    # wall behind
+    depth[30:70, 30:70] = 1.2                       # the object
+    depth[45:50, 45:50] = 0.0                       # no reading
+    assert abs(box_depth(depth, (20, 20, 80, 80)) - 1.2) < 1e-6
+    assert box_depth(np.zeros((10, 10), np.float32), (0, 0, 10, 10)) is None
+
+
+def test_box_depth_prefers_the_near_object_over_more_background():
+    depth = np.full((100, 100), 3.0, np.float32)    # table behind, 64 % of the window
+    depth[25:75, 25:43] = 1.5                       # chair legs and back, 36 %
+    assert abs(box_depth(depth, (0, 0, 100, 100)) - 1.5) < 1e-6
+    depth[50, 50] = 0.6                             # one noisy pixel in front is not the object
+    assert abs(box_depth(depth, (0, 0, 100, 100)) - 1.5) < 1e-6
+
+
+def test_box_to_depth_through_normalised_coordinates():
+    color = (500.0, 500.0, 320.0, 240.0)
+    depth = (250.0, 250.0, 160.0, 120.0)            # half the resolution
+    assert box_to_depth((320, 240, 420, 340), color, depth) == (160.0, 120.0, 210.0, 170.0)
+
+
+def test_back_project():
+    x, y, z = back_project(420, 240, 2.0, (500.0, 500.0, 320.0, 240.0))
+    assert (round(x, 6), y, z) == (0.4, 0.0, 2.0)
+
+
+def test_object_needs_three_sightings_and_merges():
+    m = ObjectMap(merge_dist=0.5, min_hits=3)
+    for i in range(2):
+        m.add('chair', 1.0 + 0.02 * i, 2.0, 0.3, 0.5, 0.8, now=i)
+    assert m.confirmed() == []
+    m.add('chair', 1.04, 2.0, 0.3, 0.5, 0.8, now=2)
+    m.add('cup', 1.0, 2.0, 0.3, 0.1, 0.8, now=2)    # other class: its own object
+    (chair,) = m.confirmed()
+    assert chair.id == 'chair_1' and abs(chair.x - 1.02) < 1e-9
+    m.add('chair', 4.0, 2.0, 0.3, 0.5, 0.8, now=3)  # far away: a second chair
+    assert [o.id for o in m.objects if o.cls == 'chair'] == ['chair_1', 'chair_2']
+
+
+def test_missed_objects_are_dropped():
+    m = ObjectMap(min_hits=1, max_misses=3)
+    o = m.add('bottle', 0, 0, 0, 0.1, 0.9)
+    for _ in range(2):
+        m.missed(o)
+    assert m.objects
+    m.missed(o)
+    assert not m.objects
+
+
+def test_unconfirmed_are_forgotten():
+    m = ObjectMap(min_hits=3, forget_unconfirmed=10.0)
+    m.add('cup', 0, 0, 0, 0.1, 0.9, now=0)
+    m.prune(now=5)
+    assert m.objects
+    m.prune(now=11)
+    assert not m.objects
+
+
+def test_target_track_needs_five_close_sightings():
+    t = TargetTrack()
+    for i in range(4):
+        assert t.add(1.0, 1.0 + 0.01 * i, now=i * 0.2) is None
+    x, y = t.add(1.0, 1.04, now=1.0)
+    assert math.isclose(x, 1.0) and math.isclose(y, 1.02)
+    assert t.add(1.6, 1.0, now=1.2) is None         # spread now > 0.2 m
+
+
+def test_centre_is_behind_the_seen_front():
+    from object_localization.core import to_centre
+    x, y, z = to_centre((0.0, 0.0, 2.0), 0.5)
+    assert (x, y, round(z, 6)) == (0.0, 0.0, 2.25)
+
+
+def test_often_seen_object_needs_more_misses():
+    m = ObjectMap(min_hits=3, max_misses=10)
+    o = None
+    for i in range(30):
+        o = m.add('chair', 0, 0, 0, 0.5, 0.9, now=i)
+    for _ in range(29):
+        m.missed(o)
+    assert m.objects
+    m.missed(o)
+    assert not m.objects

@@ -14,6 +14,10 @@ from .backends.base import Backend
 from .registry import Unavailable, expose
 
 STOP_REPEATS = 3
+# clearance(): Nav2's costmaps, whose footprint_padding makes the robot this much bigger on every side
+CLEARANCE_NODES = ("/local_costmap/local_costmap", "/global_costmap/global_costmap")
+MAX_CLEARANCE = 0.3     # m: more and the LIMO no longer fits through a 1 m door
+CLEARANCE_CHECK = 3.0   # s between checks that Nav2 (restarted since) still has it
 
 
 class MotionGuard:
@@ -90,10 +94,36 @@ class LimoFuncs:
         self._estop = False
         self._paused = False
         self._motion = MotionGuard(backend.set_velocity, hold=backend.hold_zero)
+        self._clearance = None     # m, set by clearance(); None: Nav2 keeps its own config
+        self._closed = threading.Event()
+        threading.Thread(target=self._keep_clearance, daemon=True).start()
 
     def close(self) -> None:
+        self._closed.set()
         self._motion.close()
         self._backend.close()
+
+    def _apply_clearance(self) -> dict:
+        """Each costmap's footprint_padding, set to the chosen clearance where it differs; None for
+        a costmap that does not run (Nav2 not started)."""
+        out = {}
+        for node in CLEARANCE_NODES:
+            try:
+                now = self._backend.get_param(node, "footprint_padding")
+                if self._clearance is not None and abs(now - self._clearance) > 1e-4:
+                    self._backend.set_param(node, "footprint_padding", self._clearance)
+                    now = self._clearance
+                out[node] = round(now, 3)
+            except (Unavailable, ValueError):
+                out[node] = None
+        return out
+
+    def _keep_clearance(self) -> None:
+        """Nav2 restarts with its own config (every mapping / localization / mission start): give it
+        the chosen clearance again."""
+        while not self._closed.wait(CLEARANCE_CHECK):
+            if self._clearance is not None:
+                self._apply_clearance()
 
     def state(self) -> dict:
         """Short state for the job monitor and discovery (not a client function)."""
@@ -169,6 +199,22 @@ class LimoFuncs:
 
     # sensors
 
+    # navigation
+
+    @expose("navigation")
+    def clearance(self, distance: float = -1.0) -> dict:
+        """Smallest gap in m that Nav2 keeps between the robot and obstacles, 0 to 0.3.
+
+        Nav2 plans and drives as if the robot were this much bigger on every side (footprint_padding
+        of both costmaps). The value is kept and given to Nav2 again whenever it restarts. Without
+        distance (or negative) it only reports: distance is the chosen value (None: Nav2's own config),
+        nav2 what each costmap has now (None: not running). The safety layer's stop zone (0.20 m
+        ahead) is separate and always on.
+        """
+        if distance >= 0:
+            self._clearance = round(min(distance, MAX_CLEARANCE), 3)
+        return {"distance": self._clearance, "nav2": self._apply_clearance()}
+
     @expose("sensors", readonly=True)
     def odom(self) -> dict:
         """Pose (x, y in m, yaw in rad) in the odom frame and current speed (linear m/s, angular rad/s)."""
@@ -187,8 +233,9 @@ class LimoFuncs:
     @expose("sensors", readonly=True)
     def live(self, step: int = 1) -> dict:
         """odom, the latest scan, and where the LiDAR was when it took it (scan.pose_map while
-        something localizes, scan.pose_odom) plus the robot's pose in the map: one call for a live
-        view in which scan and robot line up."""
+        something localizes, scan.pose_odom), the robot's pose in the map and the objects on the map
+        (see objects; None without object localization): one call for a live view in which scan,
+        robot and objects line up."""
         o = self._backend.odom()
         s = self.scan(step)
         for key, frame in (("pose_map", "map"), ("pose_odom", o.get("frame_id") or "odom")):
@@ -200,7 +247,11 @@ class LimoFuncs:
             pose = self._backend.pose()
         except Unavailable:
             pose = None
-        return {"odom": o, "scan": s, "pose": pose}
+        try:
+            objects = self._backend.objects()["objects"]
+        except Unavailable:
+            objects = None
+        return {"odom": o, "scan": s, "pose": pose, "objects": objects}
 
     @expose("sensors", readonly=True)
     def pose(self) -> dict:
@@ -223,6 +274,12 @@ class LimoFuncs:
     def detections(self) -> dict:
         """Latest object detections in camera image pixels: boxes [{class_id, score, cx, cy, w, h}]."""
         return self._backend.detections()
+
+    @expose("sensors", readonly=True)
+    def objects(self) -> dict:
+        """Objects found so far on the map (each seen at least 3 times): objects [{id, class_id,
+        score, x, y, z, size}] in m in the map frame."""
+        return self._backend.objects()
 
     @expose("sensors", readonly=True)
     def snapshot(self) -> dict:

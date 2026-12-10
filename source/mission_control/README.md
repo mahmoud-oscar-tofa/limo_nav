@@ -25,6 +25,16 @@ Every state is published on `/mission/state`, and how the last mission ended on 
 (`{"target": "bottle", "result": "ARRIVED"}`, also FAILED or CANCELLED; both latched and repeated every
 second). `/mission/cancel` (std_msgs/Empty) stops any mission.
 
+**Never stuck for long.** A Nav2 goal (search point, return, guiding) is given up when the robot
+has not got 0.25 m closer in `goal_stuck_time` (30 s) or after `goal_time` (180 s): Nav2's own
+recoveries could otherwise keep it bumping into the same spot for minutes. The whole mission ends in
+FAILED after `mission_timeout` (600 s), also while it waits for the user, and drives back to the start.
+
+**Known objects.** If the target class is already on the object map (`/objects` from
+`object_localization`, e.g. found while mapping), the mission skips SEARCH and LOCALIZE and guides
+to the nearest one. A class that is on no map and not found at any search point ends in FAILED
+after the last point.
+
 **Pause.** `/safety/pause` (std_msgs/Bool, latched; the test client's Pause button) holds Nav2 and the
 VLN in twist_mux. The mission also stops its Nav2 task and the VLN, waits, and once the pause is off
 runs the same state again (the search goes on from the point it was at). Cancel still works while

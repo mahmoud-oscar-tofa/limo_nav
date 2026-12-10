@@ -62,3 +62,9 @@ def handover_pose(obj, robot, costmap=None, distances=(1.5, 1.2, 1.0)):
 def mean_position(points):
     xs, ys = zip(*points)
     return sum(xs) / len(xs), sum(ys) / len(ys)
+
+
+def nearest_of_class(objects, cls, robot):
+    """(x, y) of the nearest object of class cls in [(class, x, y)], or None."""
+    found = [(x, y) for c, x, y in objects if c == cls]
+    return min(found, key=lambda p: math.dist(p, robot)) if found else None

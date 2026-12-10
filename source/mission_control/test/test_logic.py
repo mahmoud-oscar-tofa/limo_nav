@@ -1,7 +1,7 @@
 import math
 from types import SimpleNamespace
 
-from mission_control.logic import cost_at, handover_pose, keep_up_wait, ray_free
+from mission_control.logic import cost_at, handover_pose, keep_up_wait, nearest_of_class, ray_free
 
 NAN = float('nan')
 
@@ -44,3 +44,9 @@ def test_handover_swings_round_a_wall():
     assert ray_free(cm, (x, y), (0.0, 0.0))
     assert math.isclose(math.hypot(x, y), 1.5)
     assert x < 1.0                                   # not behind the wall
+
+
+def test_nearest_of_class():
+    objs = [('chair', 5.0, 0.0), ('bottle', 9.0, 9.0), ('chair', 1.0, 1.0)]
+    assert nearest_of_class(objs, 'chair', (0.0, 0.0)) == (1.0, 1.0)
+    assert nearest_of_class(objs, 'cup', (0.0, 0.0)) is None

@@ -6,6 +6,11 @@ Runs as one loop on a nav2_simple_commander BasicNavigator node. Every wait spin
 subscriptions (target class, target pose, user distance, VLN response) stay up to date. Each state
 is a method that returns the next state.
 
+Never stuck for long: a Nav2 goal the robot stops getting closer to is given up (not 0.25 m closer
+in goal_stuck_time s, or longer than goal_time s), and the whole mission ends in FAILED after
+mission_timeout s (back to the start). A target already on the object map (object_localization's
+/objects, e.g. found while mapping) is guided to straight away, without searching for it.
+
 Pause (/safety/pause, from the test client): twist_mux already holds Nav2 and the VLN; the mission
 also stops its Nav2 task and the VLN, waits, and then runs the state it was in again (the search
 goes on from the same point).
@@ -29,8 +34,9 @@ from rclpy.time import Time
 from std_msgs.msg import Bool, Empty, Float32, String
 from tf2_ros import Buffer, TransformException, TransformListener
 
-from mission_control.logic import cost_at, handover_pose, keep_up_wait, mean_position
-from target_search.search import CANCELLED, FOUND, TargetSearch, load_points
+from mission_control.logic import cost_at, handover_pose, keep_up_wait, mean_position, nearest_of_class
+from target_search.progress import Progress
+from target_search.search import CANCELLED, FOUND, TIMEOUT, TargetSearch, load_points
 
 INSTRUCTION = 'Go to the {} in front and stop.'
 
@@ -41,6 +47,10 @@ class Cancelled(Exception):
 
 class Paused(Exception):
     """Raised inside any wait when /safety/pause turns on during a mission."""
+
+
+class TooLong(Exception):
+    """Raised inside any wait once the mission has run for mission_timeout."""
 
 
 ACTIVE = ('COMMAND', 'SEARCH', 'LOCALIZE', 'RETURN', 'ALERT', 'GUIDE', 'APPROACH')
@@ -61,6 +71,7 @@ class MissionControl:
             'turn_and_check': False, 'check_every': 3.0,
             'arrive_distance': 0.5, 'camera_offset': 0.17, 'approach_timeout': 30.0,
             'idle_after': 5.0,
+            'mission_timeout': 600.0, 'goal_stuck_time': 30.0, 'goal_time': 180.0,
         }
         for name, value in defaults.items():
             n.declare_parameter(name, value)
@@ -76,6 +87,8 @@ class MissionControl:
         self.vln_stop = False
         self.search_index = 0
         self.result = None                     # JSON {"target", "result"} of the last mission that ended
+        self.deadline = None                   # node time the running mission gives up (FAILED)
+        self.objects = []                      # (class, x, y) of the object map, /objects
         self.paused = False                    # /safety/pause is on
         self.pause_hit = False                 # ... and it came during a mission state: leave that state
 
@@ -92,6 +105,11 @@ class MissionControl:
         n.create_subscription(Empty, '/mission/cancel', self._on_cancel, 10)
         n.create_subscription(Bool, '/safety/pause', self._on_pause, QoSProfile(
             depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE))
+        try:
+            from vision_msgs.msg import Detection3DArray
+            n.create_subscription(Detection3DArray, '/objects', self._on_objects, latched)
+        except ImportError:    # no vision_msgs: no object map either
+            pass
         n.create_timer(1.0, self._publish_state)
         self.tf = Buffer()
         self.tf_listener = TransformListener(self.tf, n)
@@ -136,6 +154,13 @@ class MissionControl:
         if msg.header.frame_id in ('', self.p('map_frame')):
             self.target_poses.append((self.now(), (msg.pose.position.x, msg.pose.position.y)))
 
+    def _on_objects(self, msg):
+        out = []
+        for d in msg.detections:
+            h = max(d.results, key=lambda r: r.hypothesis.score, default=None)
+            out.append((h.hypothesis.class_id if h else d.id, d.bbox.center.position.x, d.bbox.center.position.y))
+        self.objects = out
+
     def _on_user(self, msg):
         self.user = (msg.data, self.now())
 
@@ -157,12 +182,15 @@ class MissionControl:
         self.paused = msg.data
 
     def spin(self, seconds=0.05):
-        """Process callbacks for a moment; raise Cancelled on /mission/cancel, Paused on a pause."""
+        """Process callbacks for a moment; raise Cancelled on /mission/cancel, Paused on a pause,
+        TooLong past the mission's deadline (so waiting for a user who never comes ends too)."""
         rclpy.spin_once(self.nav, timeout_sec=seconds)
         if self.cancel:
             raise Cancelled()
         if self.pause_hit:
             raise Paused()
+        if self.deadline is not None and self.now() > self.deadline:
+            raise TooLong()
 
     def sleep(self, seconds):
         end = time.monotonic() + seconds
@@ -222,9 +250,11 @@ class MissionControl:
         ok = future.done() and future.result().results[0].successful
         self.log(f'speed {speed} m/s' + ('' if ok else ' FAILED'))
 
-    def run_task(self, on_tick=None):
+    def run_task(self, on_tick=None, drive=False):
         """Wait for the running Nav2 task. on_tick() may return a value to cancel the task early;
-        that value is then returned instead of the task result."""
+        that value is then returned instead of the task result. drive (a goToPose): 'STUCK' once
+        the robot stops getting closer. Raises TooLong past the mission's deadline."""
+        progress = Progress(self.now(), self.p('goal_stuck_time'), 0.25, self.p('goal_time')) if drive else None
         while not self.nav.isTaskComplete():
             if self.cancel:
                 self.nav.cancelTask()
@@ -232,6 +262,17 @@ class MissionControl:
             if self.paused:
                 self.nav.cancelTask()
                 raise Paused()
+            now = self.now()
+            if self.deadline is not None and now > self.deadline:
+                self.nav.cancelTask()
+                raise TooLong()
+            if progress is not None:
+                progress.update(now, getattr(self.nav.getFeedback(), 'distance_remaining', None))
+                why = progress.stuck(now)
+                if why:
+                    self.nav.get_logger().warn(f'goal given up: {why}')
+                    self.nav.cancelTask()
+                    return 'STUCK'
             if on_tick is not None:
                 early = on_tick()
                 if early is not None:
@@ -243,7 +284,7 @@ class MissionControl:
         """goToPose with one retry. True once reached; False when blocked (failed `tries` times)."""
         for attempt in range(tries):
             self.nav.goToPose(self.pose_msg(x, y, yaw))
-            if self.run_task() == TaskResult.SUCCEEDED:
+            if self.run_task(drive=True) == TaskResult.SUCCEEDED:
                 return True
             self.nav.get_logger().warn(f'goal ({x:.2f}, {y:.2f}) failed, attempt {attempt + 1}/{tries}')
             self.sleep(1.0)
@@ -267,10 +308,13 @@ class MissionControl:
                     nxt = self.on_cancel()
             except Cancelled:
                 nxt = self.on_cancel()
+            except TooLong:
+                nxt = self.fail(f'gave up after {self.p("mission_timeout"):.0f} s')
             if nxt != self.state:
                 self.log(f'{self.state} -> {nxt}')
                 self.state = nxt
                 if nxt == 'ARRIVED':
+                    self.deadline = None
                     self._end(nxt)
                 self._publish_state()
 
@@ -295,9 +339,15 @@ class MissionControl:
         self.start_pub.publish(self.pose_msg(*pose))
         self.search_index = 0
         self.localize_tries = 0
+        self.deadline = self.now() + self.p('mission_timeout')
         self.set_speed(self.p('normal_speed'))
         self.log(f'target "{self.target_class}", start pose ({pose[0]:.2f}, {pose[1]:.2f}, {pose[2]:.2f})')
         self.look_around(pose)
+        known = nearest_of_class(self.objects, self.target_class, pose[:2])
+        if known is not None:
+            self.target_xy = known
+            self.log(f'{self.target_class} already on the object map at ({known[0]:.2f}, {known[1]:.2f}): no search')
+            return 'RETURN'
         return 'SEARCH'
 
     def look_around(self, pose):
@@ -316,10 +366,12 @@ class MissionControl:
         self.run_task()
 
     def state_search(self):
-        result, self.search_index = self.search.run(self.target_class, self.search_index)
+        result, self.search_index = self.search.run(self.target_class, self.search_index, self.deadline)
         self.found_at = self.now()
         if result == CANCELLED:
             raise Cancelled() if self.cancel else Paused()
+        if result == TIMEOUT:
+            raise TooLong()
         if result == FOUND:
             return 'LOCALIZE'
         return self.fail(f'{self.target_class} not found')
@@ -392,7 +444,7 @@ class MissionControl:
                     return 'wait'
                 return None
 
-            result = self.run_task(tick)
+            result = self.run_task(tick, drive=True)
             if result == TaskResult.SUCCEEDED:
                 return True
             if result == 'wait':
@@ -473,6 +525,7 @@ class MissionControl:
     def fail(self, reason, go_home=True):
         """Return to the start pose (unless asked not to), play failed.wav, end in FAILED."""
         self.nav.get_logger().error(f'mission failed: {reason}')
+        self.deadline = None                   # the way home has its own goal limits
         self.state = 'FAILED'
         self._end('FAILED')
         self._publish_state()
@@ -512,6 +565,7 @@ class MissionControl:
         self.nav.get_logger().warn('mission cancelled')
         self._end('CANCELLED')
         self.cancel = False
+        self.deadline = None
         if not self.nav.isTaskComplete():
             self.nav.cancelTask()
         self.stop_vln()

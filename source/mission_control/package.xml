@@ -14,6 +14,7 @@
   <exec_depend>tf2_ros</exec_depend>
   <exec_depend>nav2_simple_commander</exec_depend>
   <exec_depend>target_search</exec_depend>
+  <exec_depend>vision_msgs</exec_depend>
   <exec_depend>limo_safety</exec_depend>
   <exec_depend>limo_teleop</exec_depend>
   <exec_depend>limo_mapping</exec_depend>

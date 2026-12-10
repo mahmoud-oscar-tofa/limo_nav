@@ -1,0 +1,153 @@
+"""YOLO26 on the colour camera: /detections (vision_msgs/Detection2DArray) and /detections/image.
+
+Detects the demo classes, person, and whatever is on /mission/target_class. Each detection keeps the
+image's stamp and frame, so object_localization can look up the camera pose at that moment. Only the
+newest image is processed: when inference is slower than the camera, old frames are skipped, not queued.
+"""
+import os
+import threading
+import time
+
+import numpy as np
+import rclpy
+from rclpy.executors import ExternalShutdownException
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import CompressedImage, Image
+from std_msgs.msg import String
+from vision_msgs.msg import Detection2D, Detection2DArray, ObjectHypothesisWithPose
+
+from object_detection import yolo
+
+DEMO_CLASSES = ['bottle', 'cup', 'backpack', 'laptop', 'chair', 'person']
+
+
+def to_bgr(msg):
+    """sensor_msgs Image or CompressedImage -> BGR uint8 array (h, w, 3)."""
+    import cv2
+    if isinstance(msg, CompressedImage):
+        return cv2.imdecode(np.frombuffer(msg.data, np.uint8), cv2.IMREAD_COLOR)
+    img = np.frombuffer(msg.data, np.uint8).reshape(msg.height, msg.step)
+    channels = {'rgb8': 3, 'bgr8': 3, 'rgba8': 4, 'bgra8': 4, 'mono8': 1}.get(msg.encoding)
+    if channels is None:
+        raise ValueError(f'image encoding {msg.encoding} not supported')
+    img = img[:, :msg.width * channels].reshape(msg.height, msg.width, channels)
+    if msg.encoding == 'mono8':
+        return cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+    if msg.encoding.startswith('rgb'):
+        return cv2.cvtColor(img, cv2.COLOR_RGBA2BGR if channels == 4 else cv2.COLOR_RGB2BGR)
+    return img[:, :, :3].copy()
+
+
+def model_file(path):
+    """A bare file name is looked for in $LIMO_MODELS (the robot image: /opt/limo/models)."""
+    if os.path.isabs(path) or os.path.exists(path):
+        return path
+    return os.path.join(os.environ.get('LIMO_MODELS', '/opt/limo/models'), path)
+
+
+class ObjectDetection(Node):
+    def __init__(self):
+        super().__init__('object_detection')
+        p = self.declare_parameter
+        self.model_path = model_file(p('model_path', 'yolo26n.onnx').value)
+        self.conf = p('conf', 0.5).value
+        imgsz = p('imgsz', 640).value
+        self.classes = set(p('classes', DEMO_CLASSES).value)
+        self.max_rate = p('max_rate', 10.0).value
+        threads = p('threads', 2).value
+        image_topic = p('image_topic', '/camera/color/image_raw/compressed').value
+
+        self.model = yolo.load(self.model_path, imgsz, threads)
+        self.target = ''
+        self.pub = self.create_publisher(Detection2DArray, '/detections', 10)
+        self.image_pub = self.create_publisher(Image, '/detections/image', 1)
+        self.create_subscription(String, '/mission/target_class', self.on_target, 10)
+        msg_type = CompressedImage if image_topic.endswith('/compressed') else Image
+        self.create_subscription(msg_type, image_topic, self.on_image, qos_profile_sensor_data)
+
+        self.latest = None
+        self.wake = threading.Event()
+        self.frames, self.busy, self.started = 0, 0.0, time.monotonic()
+        threading.Thread(target=self.work, daemon=True).start()
+        self.create_timer(30.0, self.report)
+        self.get_logger().info(f'{self.model_path} (imgsz {self.model.imgsz}), conf {self.conf}, '
+                               f'classes {sorted(self.classes)}, images from {image_topic}')
+
+    def on_target(self, msg):
+        self.target = msg.data.strip()
+
+    def on_image(self, msg):
+        self.latest = msg
+        self.wake.set()
+
+    def work(self):
+        next_at = 0.0
+        while rclpy.ok():
+            if not self.wake.wait(1.0):
+                continue
+            self.wake.clear()
+            wait = next_at - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            msg, self.latest = self.latest, None
+            if msg is None:
+                continue
+            next_at = time.monotonic() + 1.0 / self.max_rate
+            t0 = time.monotonic()
+            try:
+                self.detect(msg)
+            except Exception as e:  # a bad frame must not stop detection
+                self.get_logger().warn(f'frame skipped: {e}', throttle_duration_sec=5.0)
+            self.busy += time.monotonic() - t0
+            self.frames += 1
+
+    def detect(self, msg):
+        bgr = to_bgr(msg)
+        if bgr is None:
+            return
+        wanted = self.classes | ({self.target} if self.target else set())
+        boxes = [b for b in self.model(bgr, self.conf) if b.cls in wanted]
+        out = Detection2DArray(header=msg.header)
+        for b in boxes:
+            d = Detection2D(header=msg.header, id=b.cls)
+            d.bbox.center.position.x = (b.x1 + b.x2) / 2
+            d.bbox.center.position.y = (b.y1 + b.y2) / 2
+            d.bbox.size_x, d.bbox.size_y = b.x2 - b.x1, b.y2 - b.y1
+            h = ObjectHypothesisWithPose()
+            h.hypothesis.class_id, h.hypothesis.score = b.cls, b.score
+            d.results.append(h)
+            out.detections.append(d)
+        self.pub.publish(out)
+        if self.image_pub.get_subscription_count():
+            self.image_pub.publish(self.annotated(bgr, boxes, msg.header))
+
+    def annotated(self, bgr, boxes, header):
+        import cv2
+        img = bgr.copy()
+        for b in boxes:
+            p1, p2 = (int(b.x1), int(b.y1)), (int(b.x2), int(b.y2))
+            cv2.rectangle(img, p1, p2, (0, 200, 255), 2)
+            cv2.putText(img, f'{b.cls} {b.score:.2f}', (p1[0], max(12, p1[1] - 4)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 200, 255), 1)
+        out = Image(header=header, height=img.shape[0], width=img.shape[1], encoding='bgr8',
+                    step=img.shape[1] * 3)
+        out.data = img.tobytes()
+        return out
+
+    def report(self):
+        dt = time.monotonic() - self.started
+        if self.frames:
+            self.get_logger().info(f'{self.frames / dt:.1f} Hz, {1000 * self.busy / self.frames:.0f} ms per frame')
+        else:
+            self.get_logger().warn('no camera images yet')
+        self.frames, self.busy, self.started = 0, 0.0, time.monotonic()
+
+
+def main():
+    rclpy.init()
+    node = ObjectDetection()
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass

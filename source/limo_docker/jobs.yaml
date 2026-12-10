@@ -56,9 +56,9 @@ jobs:
   save_map:
     kind: task
     needs: [mapping]
-    doc: save the map being built to /data/maps/<map>
+    doc: save the map being built to /data/maps/<map>, and the objects found on it to <map>.objects.yaml
     params: {map: test_area}
-    cmd: ros2 run limo_mapping save_map {map} --dir /data/maps
+    cmd: ros2 run limo_mapping save_map {map} --dir /data/maps && ros2 run object_localization save_objects /data/maps/{map}.objects.yaml
 
   localization:
     kind: stack
@@ -88,13 +88,23 @@ jobs:
     cwd: /data
     cmd: python3 -u /opt/limo/testing/scripts/nav_goals.py goals --goals {goals} --speeds $(echo {speeds} | tr , ' ')
 
+  test_approach:
+    kind: task
+    needs: [localization]
+    doc: "T5: runs times at each speed, drive to a random object on the map as close as is safe (goals.yaml without objects)"
+    params: {map: test_area, goals: goals.yaml, speeds: "0.5,0.35", runs: "4"}
+    cwd: /data
+    cmd: >-
+      python3 -u /opt/limo/testing/scripts/nav_goals.py objects --objects-file maps/{map}.objects.yaml --goals {goals}
+      --runs {runs} --speeds $(echo {speeds} | tr , ' ')
+
   test_return:
     kind: task
     needs: [localization]
-    doc: "T9: go to a goal and come back to the start, runs times"
-    params: {goals: goals.yaml, runs: "10"}
+    doc: "T9: go to a random object (a goal without objects) and come back to the start, runs times"
+    params: {map: test_area, goals: goals.yaml, runs: "10"}
     cwd: /data
-    cmd: python3 -u /opt/limo/testing/scripts/nav_goals.py return --goals {goals} --runs {runs}
+    cmd: python3 -u /opt/limo/testing/scripts/nav_goals.py return --objects-file maps/{map}.objects.yaml --goals {goals} --runs {runs}
 
   test_obstacles:
     kind: task

@@ -116,7 +116,8 @@ by STOP and by the watchdog.
 | `save_map` | task | saves the map to `data/maps/<map>` |
 | `localization` | stack | localizes on a saved map + Nav2 |
 | `test_safety` | task | T6 stop distance (box 2–3 m ahead, free space behind) |
-| `test_nav`, `test_return` | task | T5 goals and T9 returns from `data/goals.yaml` |
+| `test_approach` | task | T5: drives to random objects on the map (found while mapping, saved by `save_map` as `maps/<map>.objects.yaml`), as close as is safe, facing them; `data/goals.yaml` when no object is known |
+| `test_nav`, `test_return` | task | T5 goals from `data/goals.yaml`; T9 out to a random object (or a goal) and back to the start |
 | `test_obstacles` | task | a box that is taken away (the map must follow), a board and a stick lower than the LiDAR (marked by the depth camera, or after a bump) |
 | `mission` | task | the whole system (replaces safety, teleop, SLAM while it runs) |
 | `find` | task | sends a target class to the running mission |

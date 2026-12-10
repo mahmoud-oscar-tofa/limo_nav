@@ -112,12 +112,14 @@ LOCALIZING = ('mapping', 'localization', 'mission')  # stacks that must restart 
 SETTINGS = os.path.join(os.path.expanduser('~'), '.limo_tests.json')   # View and log filter choices
 VIEW = {        # View menu: key -> (label, shown by default); a separator before the keys in VIEW_GROUPS
     'map': ('Map (occupancy grid)', True), 'scan': ('LiDAR returns', True), 'trail': ('Path driven', True),
+    'objects': ('Objects found (on the map)', True),
     'legend': ('Legend on the live view', True), 'readout': ('Position and speed numbers', False),
     'camera': ('Camera', True), 'boxes': ('Detection boxes on the camera', True),
     'drive': ('Drive controls', True), 'charts': ('Charts and results table', True), 'log': ('Log', True),
     'jobs': ('Running jobs in the status bar', False),
 }
 VIEW_GROUPS = ('camera', 'drive', 'jobs')
+CLEARANCES = ('0.01', '0.05', '0.10', '0.15', '0.20', '0.25', '0.30')   # m, Nav2's gap to obstacles
 CHOICES = {'mode': ('fast', 'full', 'manual')}       # params picked from a list
 DRIVE_KEYS = {'w': (1, 0), 'Up': (1, 0), 's': (-1, 0), 'Down': (-1, 0),     # key -> (forward, left)
               'a': (0, 1), 'Left': (0, 1), 'd': (0, -1), 'Right': (0, -1)}
@@ -339,9 +341,12 @@ class Link:
         self.odom, self.scans, self.trail = None, [], []   # scans: the last two, each with its pose
         self.pose, self.map_trail = None, []   # base_link in the map (None while there is no map), path there
         self.grid = None                 # the latest map: map() with the cells unpacked to bytes
+        self.objects = None              # objects on the map (live()['objects']); None without object_localization
         self.camera, self.boxes, self.camera_note, self.camera_at = None, None, 'no image yet', 0.0
         self.want = {'map': True, 'camera': True, 'boxes': True}     # what the window shows
         self.drive_cmd = (0.0, 0.0)      # held keys / buttons: (linear m/s, angular rad/s)
+        self.log_next = 0                # the robot's next log line number (poll_loop)
+        self.clearance = None            # clearance() of the robot: distance chosen, what Nav2 has
         self.op = ('', '')               # (the step that runs, what it does now); '' while none runs
         self.results = []
         self.abort = threading.Event()   # set by STOP: the running step ends
@@ -405,9 +410,10 @@ class Link:
         err = None
         for _ in range(5):
             try:
-                self.stopper.call('estop', wait=1.5, on=True)
+                wait = self.robot.patience(1.5)
+                self.stopper.call('estop', wait=wait, on=True)
                 try:
-                    halted = self.stopper.call('halt', wait=1.5, kind='task')['halting']
+                    halted = self.stopper.call('halt', wait=wait, kind='task')['halting']
                 except RuntimeError:
                     halted = []
                 self.post('stopped', halted)
@@ -421,12 +427,13 @@ class Link:
     # -------------------------------------------------- background loops
 
     def start(self):
-        for loop in (self.poll_loop, self.sensor_loop, self.map_loop, self.camera_loop, self.drive_loop):
+        for loop in (self.poll_loop, self.heartbeat_loop, self.sensor_loop, self.map_loop, self.camera_loop,
+                     self.drive_loop):
             threading.Thread(target=loop, daemon=True).start()
 
     def poll_loop(self):
         """monitor every 0.4 s: log lines, job states, e-stop. Also the heartbeat the robot's watchdog
-        needs, and the check that the window still answers."""
+        needs, and the check that the window still answers. Timeouts and "lost" follow the ping."""
         since, lost_since = 0, None
         try:
             since = max(0, self.robot.call('monitor', since=0)['next'] - 20)
@@ -436,11 +443,12 @@ class Link:
             if time.monotonic() - self.gui_beat > 2.0 and not self.gui_hung and not self.modal:
                 self.gui_hung = True     # the window froze: nobody can press STOP, so stop now
                 self.stop('the test window stopped responding')
+            asked = time.monotonic()
             try:
-                m = self.robot.call('monitor', wait=2.0, since=since)
+                m = self.robot.call('monitor', wait=self.robot.patience(2.0), since=since)
             except (OSError, RuntimeError) as e:
                 lost_since = lost_since or time.monotonic()
-                if self.reachable and time.monotonic() - lost_since > 1.0:
+                if self.reachable and time.monotonic() - lost_since > self.robot.patience(1.0):
                     self.reachable = False
                     self.post('lost', str(e))
                 self.done.wait(0.4)
@@ -449,7 +457,7 @@ class Link:
             if not self.reachable:
                 self.reachable = True
                 self.post('back')
-            since = m['next']
+            since = self.log_next = m['next']
             with self.lock:
                 self.lines.extend(m['lines'])
                 self.state = m
@@ -469,7 +477,17 @@ class Link:
                 else:
                     self.post('line', line)
             self.post('state', m)
-            self.done.wait(0.4)
+            self.done.wait(max(0.05, 0.4 - (time.monotonic() - asked)))    # a slow answer was the wait
+
+    def heartbeat_loop(self):
+        """monitor once a second on its own: the robot's watchdog stops everything after 3 s without
+        one, and a single slow answer in poll_loop (a long log, a busy link) must not trip it. A link
+        that is really gone still does."""
+        while not self.done.wait(1.0):
+            try:
+                self.robot.call('monitor', wait=self.robot.patience(2.0), since=self.log_next)
+            except (OSError, RuntimeError):
+                pass
 
     def sensor_loop(self):
         """live() 10 times a second: odom, the robot in the map and the latest scan with where the
@@ -481,8 +499,9 @@ class Link:
             try:
                 if has_live:
                     try:
-                        v = self.robot.call('live', wait=1.5)
+                        v = self.robot.call('live', wait=self.robot.patience(1.5))
                         o, s, p = v['odom'], v['scan'], v['pose']
+                        objects = v.get('objects')    # an older connector has none
                     except RuntimeError as e:
                         if not str(e).startswith('404'):
                             raise
@@ -490,6 +509,7 @@ class Link:
                         continue
                 else:
                     o, s, p = self.robot.call('odom', wait=1.5), self.robot.call('scan', wait=1.5), None
+                    objects = None
                     s['pose_map'] = s['pose_odom'] = None
                     if time.monotonic() >= pose_at:
                         try:
@@ -497,7 +517,7 @@ class Link:
                         except RuntimeError:          # nothing localizes yet: ask again in 2 s
                             pose_at = time.monotonic() + 2.0
                 with self.lock:
-                    self.odom, self.pose = o, p
+                    self.odom, self.pose, self.objects = o, p, objects
                     if not self.scans or self.scans[-1].get('stamp') != s.get('stamp'):
                         self.scans = (self.scans + [s])[-2:]
                     for trail, q in ((self.trail, o), (self.map_trail, p)):
@@ -514,7 +534,7 @@ class Link:
         while not self.done.is_set():
             if self.want['map'] and Image is not None:
                 try:
-                    m = self.robot.call('map', wait=4.0, since=version)
+                    m = self.robot.call('map', wait=self.robot.patience(4.0), since=version)
                     if not m.get('unchanged'):
                         m['cells'] = zlib.decompress(base64.b64decode(m['cells']))
                         with self.lock:
@@ -533,13 +553,13 @@ class Link:
         while not self.done.is_set():
             if self.want['camera'] and Image is not None:
                 try:
-                    snap = self.robot.call('snapshot', wait=3.0)
+                    snap = self.robot.call('snapshot', wait=self.robot.patience(3.0))
                     img = Image.open(io.BytesIO(base64.b64decode(snap['data'])))
                     img.load()
                     boxes = None
                     if self.want['boxes']:
                         try:
-                            boxes = self.robot.call('detections', wait=2.0)['boxes']
+                            boxes = self.robot.call('detections', wait=self.robot.patience(2.0))['boxes']
                         except RuntimeError:    # no detector runs, or nothing from it for 2 s
                             boxes = None
                     with self.lock:
@@ -553,23 +573,46 @@ class Link:
             self.done.wait(0.5)
 
     def drive_loop(self):
-        """Direct control: while a key or button is held, drive(v, w) for 0.5 s every 0.15 s, so the
-        robot stops by itself within 0.5 s once this program stops sending; stop() on release."""
+        """Direct control: while a key or button is held, drive(v, w) every 0.15 s, each for a bit
+        longer than the next one takes to arrive: 0.5 s on a fast link, twice the recent slowest round
+        trip + 0.3 s on a slow one (at most 1.5 s), so the robot does not stop and start between them.
+        It stops by itself that long after this program stops sending; stop() on release."""
         moving, last_err = False, None
         while not self.done.is_set():
             v, w = self.drive_cmd
+            wait = self.robot.patience(1.0)
             try:
                 if v or w:
-                    self.robot.call('drive', wait=1.0, linear=v, angular=w, duration=0.5)
+                    hold = min(1.5, max(0.5, 2.0 * (self.robot.rtt_peak or 0.0) + 0.3))
+                    self.robot.call('drive', wait=wait, linear=v, angular=w, duration=hold)
                     moving, last_err = True, None
                 elif moving:
-                    self.robot.call('stop', wait=1.0)
+                    self.robot.call('stop', wait=wait)
                     moving = False
             except (OSError, RuntimeError) as e:
                 if str(e) != last_err:
                     last_err = str(e)
                     self.post('note', f'drive: {e}')
             self.done.wait(0.15)
+
+    def set_clearance(self, distance=None):
+        """The smallest gap Nav2 keeps to obstacles (the robot's clearance()); None only asks. The robot
+        keeps it and gives it to Nav2 again after every restart. Never blocks the caller."""
+        def call():
+            try:
+                kw = {} if distance is None else {'distance': distance}
+                self.clearance = self.robot.call('clearance', wait=self.robot.patience(4.0), **kw)
+                if distance is not None:
+                    running = [v for v in self.clearance['nav2'].values() if v is not None]
+                    self.post('note', f'Nav2 keeps {self.clearance["distance"]:.2f} m from obstacles'
+                              + ('' if running else ' (from when it starts)'))
+                self.post('clearance', self.clearance)
+            except RuntimeError as e:
+                self.post('note', 'clearance: the robot\'s server is too old, update it (git pull && bash setup.sh)'
+                          if str(e).startswith('404') else f'clearance: {e}')
+            except OSError as e:
+                self.post('note', f'clearance: {e}')
+        threading.Thread(target=call, daemon=True).start()
 
     # -------------------------------------------------- helpers for the runner
 
@@ -823,7 +866,7 @@ class Runner:
             if self.link.paused:
                 end += 0.5
             try:
-                state = self.link.robot.call('echo', wait=4.0, topic='/mission/state', timeout=2.0)['data']
+                state = self.link.robot.call('echo', wait=self.link.robot.patience(4.0), topic='/mission/state', timeout=2.0)['data']
             except RuntimeError:
                 state = None
             if state and state != last:
@@ -851,7 +894,7 @@ class Runner:
         """How the last mission for target ended according to mission_control (/mission/result), or None."""
         for _ in range(3):
             try:
-                msg = json.loads(self.link.robot.call('echo', wait=4.0, topic='/mission/result', timeout=2.0)['data'])
+                msg = json.loads(self.link.robot.call('echo', wait=self.link.robot.patience(4.0), topic='/mission/result', timeout=2.0)['data'])
             except (RuntimeError, ValueError, KeyError, TypeError):
                 continue
             return msg.get('result') if msg.get('target') == target else None
@@ -1417,7 +1460,23 @@ class App:
         box.pack(side='left')
         box.bind('<<ComboboxSelected>>', lambda e: (self.root.focus_set(), self.save_settings()))
         tk.Label(row, text='m/s  ·  keys W A S D', bg=C.surface, fg=C.muted, font=(FONT, 9)).pack(side='left', padx=4)
+        # the smallest gap Nav2 keeps to obstacles (the robot's clearance(); not the hand driving above,
+        # which only the safety layer's stop zone guards)
+        tk.Label(row, text='Nav2 keeps', bg=C.surface, fg=C.muted, font=(FONT, 9)).pack(side='left', padx=(14, 4))
+        self.clearance = tk.StringVar(self.root, str(self.settings.get('clearance', '')))
+        box = ttk.Combobox(row, textvariable=self.clearance, values=CLEARANCES, width=5, state='readonly')
+        box.pack(side='left')
+        box.bind('<<ComboboxSelected>>', lambda e: (self.root.focus_set(), self.apply_clearance()))
+        tk.Label(row, text='m from obstacles', bg=C.surface, fg=C.muted, font=(FONT, 9)).pack(side='left', padx=4)
         return f
+
+    def apply_clearance(self):
+        try:
+            distance = float(self.clearance.get())
+        except ValueError:
+            return
+        self.save_settings()
+        self.link.set_clearance(distance)
 
     def build_log(self, box):
         """The log with its filters: operation (the test it came from), source, level, routine lines, text."""
@@ -1493,6 +1552,8 @@ class App:
             self.settings['log'] = {'level': self.f_level.get(), 'noise': self.f_noise.get()}
         if hasattr(self, 'speed'):
             self.settings['speed'] = self.speed.get()
+        if getattr(self, 'clearance', None) is not None and self.clearance.get():
+            self.settings['clearance'] = self.clearance.get()
         save_settings(self.settings)
 
     def change_connection(self):
@@ -1939,10 +2000,13 @@ class App:
         v = {k: var.get() for k, var in self.view.items()}
         with self.link.lock:
             odom, scans, pose, grid = self.link.odom, list(self.link.scans), self.link.pose, self.link.grid
+            objects = list(self.link.objects or [])
             trail = list(self.link.map_trail if pose else self.link.trail)
         in_map = pose is not None
         show_map = v['map'] and in_map and grid is not None and Image is not None
-        layers = [n for n, on in (('map', show_map), ('LiDAR', v['scan']), ('path', v['trail'])) if on]
+        show_objects = v['objects'] and in_map and bool(objects)
+        layers = [n for n, on in (('map', show_map), ('LiDAR', v['scan']), ('path', v['trail']),
+                                  (f'{len(objects)} object{"" if len(objects) == 1 else "s"}', show_objects)) if on]
         title = [('Live view', C.text, True),
                  (f'{", ".join(layers) or "robot only"} · {"map" if in_map else "odom"} frame · wheel: zoom',
                   C.muted, False)]
@@ -1985,6 +2049,8 @@ class App:
                 t = lyaw + a + i * inc
                 x, y = px(lx + r * math.cos(t), ly + r * math.sin(t))
                 c.create_rectangle(x - 1.5, y - 1.5, x + 1.5, y + 1.5, fill=C.series[0], outline='')
+        if show_objects:
+            self.draw_objects(c, objects, k, px)
         corners = [(FRONT, HALF_WIDTH), (FRONT, -HALF_WIDTH), (-FRONT, -HALF_WIDTH), (-FRONT, HALF_WIDTH)]
         pts = [q for fx, fy in corners for q in px(rx + fx * math.cos(yaw) - fy * math.sin(yaw),
                                                     ry + fx * math.sin(yaw) + fy * math.cos(yaw))]
@@ -1997,6 +2063,7 @@ class App:
             legend = [('dot', C.text, 'wall (map)'), ('dot', C.border, 'free (map)')] if show_map else []
             legend += [('dot', C.series[0], 'LiDAR returns')] if v['scan'] else []
             legend += [('line', C.muted, 'path driven')] if v['trail'] else []
+            legend += [('dot', C.series[1], 'object found (its id: class_n)')] if show_objects else []
             card(c, w - 12, 12, legend + [('dot', C.primary, 'the robot')], anchor='ne')
         if v['readout']:
             card(c, 12, h - 12, [(f'x {rx:.2f}   y {ry:.2f}   heading {math.degrees(yaw):.0f}°', C.text, False),
@@ -2004,6 +2071,18 @@ class App:
                                   C.muted, False)], anchor='sw')
         if self.link.paused:
             card(c, w / 2 - 60, h - 12, [('⏸ PAUSED', C.warn, True)], anchor='sw')
+
+    def draw_objects(self, c, objects, k, px):
+        """Each object found: a ring its size (at least 12 px) and its id (class_n), which names the
+        class, so the class is never told by colour alone."""
+        for o in objects:
+            x, y = px(o['x'], o['y'])
+            r = max(6.0, (o.get('size') or 0.2) / 2 * k)
+            colour = C.series[1]
+            c.create_oval(x - r, y - r, x + r, y + r, outline=colour, width=3)
+            t = c.create_text(x + r + 4, y, text=o['id'], fill=C.text, anchor='w', font=(FONT, 9, 'bold'))
+            tx0, ty0, tx1, ty1 = c.bbox(t)
+            c.tag_lower(c.create_rectangle(tx0 - 3, ty0 - 1, tx1 + 3, ty1 + 1, fill=C.surface, outline=colour), t)
 
     def draw_map(self, c, g, rx, ry, k, w, h, px):
         """The map as one image under everything else. Only the part around the robot (1.5 screens)
@@ -2116,6 +2195,13 @@ class App:
                                                      f'{data["target"]}: {data["final"]} (expected {data["expected"]})'))
         elif kind == 'note':
             self.add_log(f'-- {data}', 'me')
+        elif kind == 'clearance':
+            if not self.clearance.get():          # nothing chosen here yet: show what the robot uses
+                chosen = data['distance']
+                running = [v for v in data['nav2'].values() if v is not None]
+                value = chosen if chosen is not None else (running[0] if running else None)
+                if value is not None:
+                    self.clearance.set(f'{value:.2f}')
         elif kind == 'verdict':
             step, text, ok = data
             self.add_log(f'{icon_of(ok)[0]} {step.title}: {text}', 'me' if ok else ('err' if ok is False else 'warn'))
@@ -2179,6 +2265,10 @@ class App:
         parts = [text, f'Now: {step}  ›  {action}' if step else 'Now: no test runs']
         if s and not s.get('connected'):
             parts.append('NO data from the base')
+        rtt, peak = link.robot.rtt, link.robot.rtt_peak
+        if rtt is not None:
+            parts.append(f'ping {rtt * 1000:.0f} ms' + (f' (up to {peak * 1000:.0f}: slow link, waits longer)'
+                                                         if peak > 0.5 else ''))
         if self.view['jobs'].get():
             running = [n for n, st in s.get('jobs', {}).items() if st in ('running', 'stopping')]
             parts.append(f'running: {", ".join(running) or "-"}')
@@ -2263,6 +2353,8 @@ def main():
         root = tk.Tk()
         app = App(root, link, steps)
         link.start()
+        saved = app.clearance.get()
+        link.set_clearance(float(saved) if saved else None)     # the chosen one, or ask what the robot has
         print(f'connected to {name} ({url}); results go to {out_dir}')
         try:
             root.mainloop()

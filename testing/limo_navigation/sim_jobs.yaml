@@ -26,6 +26,18 @@ jobs:
     doc: twist_mux + collision monitor + e-stop locks. Nothing drives without it.
     cmd: ros2 launch limo_safety safety.launch.py use_sim_time:=true
 
+  objects:
+    kind: stack
+    autostart: true
+    doc: YOLO26 on the sim camera (/detections) and the objects it finds on the map (/objects)
+    params: {model: yolo26n.onnx, rate: "5"}
+    # the model is not in git: export it once into $LIMO_DATA/models (README, "Objects in the sim")
+    cmd:
+      - >-
+        LIMO_MODELS="$LIMO_DATA/models" ros2 launch object_detection detection.launch.py model:={model}
+        max_rate:={rate} use_sim_time:=true
+      - ros2 launch object_localization localization.launch.py use_sim_time:=true
+
   scene:
     kind: task
     needs: [sim]
@@ -108,7 +120,7 @@ jobs:
   mission:
     kind: task
     needs: [sim]
-    replaces: [safety, mapping, localization]
+    replaces: [safety, mapping, localization, objects]
     doc: the whole system (safety, SLAM, Nav2, mission control) and the stand-ins for detector, user, VLN
     params: {map: test_area}
     cmd:

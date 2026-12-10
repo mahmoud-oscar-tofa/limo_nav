@@ -62,7 +62,16 @@ keep-up stop times, with the pass line) and a table of every measurement.
 - **Pause** (button or P) holds Nav2, the mission and the VLA where they are and the tests wait;
   **Resume** goes on where they were. Driving by hand still works while paused.
 - **Drive by hand**: hold W A S D or the arrow keys (not while typing in a field), or the arrows
-  under the live view; speed 0.1 to 0.5 m/s. The robot stops 0.5 s after you let go.
+  under the live view; speed 0.1 to 0.5 m/s. The robot stops 0.5 s after you let go (on a slow
+  link up to 1.5 s: each command lasts a bit longer than the next one takes to arrive, so the robot
+  does not stop and start).
+- **Nav2 keeps ... m from obstacles** (next to the speed): the smallest gap Nav2 plans and drives
+  with, 0.01 to 0.30 m. The robot keeps it and gives it to Nav2 again whenever it restarts; it is
+  saved here too and sent at every connect. Driving by hand is not affected (the safety layer's
+  0.20 m stop zone guards that).
+- **Ping**: the status line shows the round trip to the robot. Every timeout follows it (three
+  times the slowest recent one), so a slow but working link is not taken for a lost one, and a
+  separate heartbeat keeps the robot's 3 s watchdog fed when one answer is slow.
 - **View** turns every panel and layer on or off (saved in `~/.limo_tests.json`). Background numbers
   (position and speed, running jobs) are off by default.
 - **The log** shows only the test that runs now by default; pick another operation, all of them, a
@@ -137,6 +146,21 @@ Physics variations (see `simulation/README.md`), to check nothing depends on one
 `/odom` takes its distance from the wheels, so distance errors stay in it in every variation; its
 heading comes from the gyro, like on the real LIMO (`odom:=wheels`: from the wheels, wrong by the
 turn amounts above). Everything that steers must use the map pose (slam_toolbox), not `/odom` alone.
+
+#### Objects in the sim
+
+The `objects` job (autostart) runs the real YOLO26 on the sim camera and puts what it finds on the map,
+like on the robot. Once, in WSL (the model and ONNX Runtime are not in git or in ROS):
+
+```bash
+sudo apt install python3-pip python3-venv
+pip install --user --break-system-packages onnxruntime "numpy<2"
+python3 -m venv /tmp/yolo && /tmp/yolo/bin/pip install ultralytics onnx onnxslim
+mkdir -p ~/limo_sim_data/models && cd ~/limo_sim_data/models && /tmp/yolo/bin/yolo export model=yolo26n.pt format=onnx imgsz=640
+```
+
+The small house's chairs are real models YOLO26 can see. Its bottle, cup, backpack and laptop are
+virtual (only the `mission` job's stand-in perception "sees" them), so `mission` replaces `objects`.
 
 The sim matches the real robot's frames and drivers (checked on the robot 2026-12-08): `/scan` covers
 -110° to +110° with 263 beams, a beam without a return is 0.0 and 12 % of the returns drop out per

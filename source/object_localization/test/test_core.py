@@ -70,7 +70,17 @@ def test_target_track_needs_five_close_sightings():
         assert t.add(1.0, 1.0 + 0.01 * i, now=i * 0.2) is None
     x, y = t.add(1.0, 1.04, now=1.0)
     assert math.isclose(x, 1.0) and math.isclose(y, 1.02)
-    assert t.add(1.6, 1.0, now=1.2) is None         # spread now > 0.2 m
+    assert t.add(1.0, 1.35, now=1.2) is None        # same object, but the spread is now > 0.2 m
+
+
+def test_target_track_keeps_two_chairs_apart():
+    t = TargetTrack()
+    got = []
+    for i in range(5):                              # two chairs 1.5 m apart, both seen in every frame
+        got.append(t.add(3.0, 0.0, now=i * 0.2))
+        got.append(t.add(3.0, 1.5, now=i * 0.2 + 0.01))
+    assert got[-2:] == [(3.0, 0.0), (3.0, 1.5)] and not any(got[:-2])
+    assert t.add(3.0, 0.0, now=5.0) is None         # 2 s unseen: that group starts again
 
 
 def test_centre_is_behind_the_seen_front():

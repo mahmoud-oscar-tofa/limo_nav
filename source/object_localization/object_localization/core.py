@@ -145,27 +145,32 @@ class ObjectMap:
 
 
 class TargetTrack:
-    """O4's rule for /mission/target_pose: 5 consecutive sightings whose spread is at most 0.2 m."""
+    """O4's rule for /mission/target_pose: 5 consecutive sightings of one object whose spread is at
+    most 0.2 m. Each object of the target class gets its own group (sightings within join_dist), so
+    several chairs in view do not mix into one spread that never agrees."""
 
-    def __init__(self, n=5, max_spread=0.2, max_gap=2.0):
-        self.n, self.max_spread, self.max_gap = n, max_spread, max_gap
-        self.points = deque(maxlen=n)
-        self.last = None
+    def __init__(self, n=5, max_spread=0.2, max_gap=2.0, join_dist=0.5):
+        self.n, self.max_spread, self.max_gap, self.join_dist = n, max_spread, max_gap, join_dist
+        self.groups = []                       # [deque of (x, y), time of the last sighting]
 
     def add(self, x, y, now=None):
         now = time.monotonic() if now is None else now
-        if self.last is not None and now - self.last > self.max_gap:
-            self.points.clear()
-        self.last = now
-        self.points.append((x, y))
-        if len(self.points) < self.n:
+        self.groups = [g for g in self.groups if now - g[1] <= self.max_gap]
+        near = [g for g in self.groups if math.hypot(g[0][-1][0] - x, g[0][-1][1] - y) <= self.join_dist]
+        group = min(near, key=lambda g: math.hypot(g[0][-1][0] - x, g[0][-1][1] - y), default=None)
+        if group is None:
+            group = [deque(maxlen=self.n), now]
+            self.groups.append(group)
+        group[0].append((x, y))
+        group[1] = now
+        points = group[0]
+        if len(points) < self.n:
             return None
-        mx = sum(p[0] for p in self.points) / self.n
-        my = sum(p[1] for p in self.points) / self.n
-        if max(math.hypot(px - mx, py - my) for px, py in self.points) > self.max_spread:
+        mx = sum(p[0] for p in points) / self.n
+        my = sum(p[1] for p in points) / self.n
+        if max(math.hypot(px - mx, py - my) for px, py in points) > self.max_spread:
             return None
         return mx, my
 
     def reset(self):
-        self.points.clear()
-        self.last = None
+        self.groups = []

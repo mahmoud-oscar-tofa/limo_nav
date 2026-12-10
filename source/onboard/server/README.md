@@ -47,6 +47,7 @@ python -m limo_server --backend ros2 --host 0.0.0.0 --token <secret>
 | system | `echo(topic, timeout=2.0)` | one message from any topic as a dict |
 | motion | `drive(linear=0.0, angular=0.0, duration=0.5)` | drive for `duration` s (max 5), then stop |
 | motion | `stop()` | stop now |
+| navigation | `clearance(distance=-1)` | smallest gap Nav2 keeps to obstacles, 0 to 0.3 m (both costmaps' `footprint_padding`); kept and given to Nav2 again after every restart; without `distance` only reports it |
 | safety | `estop(on=true)` | e-stop: blocks every velocity source, cancels Nav2 goals and the mission, zero to the base; `on=false` releases |
 | jobs | `jobs()` | the jobs this robot can run and their state (with `--jobs`) |
 | jobs | `run(name, params="")` | start a job; `params` e.g. `"runs=3 map=lab"` |
@@ -55,6 +56,7 @@ python -m limo_server --backend ros2 --host 0.0.0.0 --token <secret>
 | sensors | `odom()` | x, y, yaw in the odom frame, current speed |
 | sensors | `scan(step=1)` | LiDAR ranges (every `step`-th beam, no return = `null`) |
 | sensors | `snapshot()` | latest color image, base64 |
+| sensors | `objects()` | objects found on the map (object_localization): `id`, `class_id`, `score`, `x`, `y`, `z`, `size` in m; also in `live()` |
 
 Readonly functions (system, sensors) can also be streamed over WebSocket.
 

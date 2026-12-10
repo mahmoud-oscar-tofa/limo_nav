@@ -134,5 +134,34 @@ def test_stream_refuses_motion(client):
 
 def test_live_view_in_one_call(client):
     out = call(client, "live")
-    assert {"odom", "scan", "pose"} <= set(out)
+    assert {"odom", "scan", "pose", "objects"} <= set(out)
     assert out["scan"]["pose_odom"] is not None and "yaw" in out["scan"]["pose_map"]
+    assert out["objects"] == call(client, "objects")["objects"]
+
+
+def test_objects_on_the_map(client):
+    got = call(client, "objects")
+    assert got["frame_id"] == "map"
+    assert {"id", "class_id", "score", "x", "y", "z", "size"} <= set(got["objects"][0])
+
+
+def test_clearance_sets_both_costmaps_and_is_clamped(client):
+    report = call(client, "clearance")
+    assert report["distance"] is None and set(report["nav2"].values()) == {0.01}
+    assert call(client, "clearance", distance=0.12) == {
+        "distance": 0.12, "nav2": {"/local_costmap/local_costmap": 0.12, "/global_costmap/global_costmap": 0.12}}
+    assert call(client, "clearance", distance=2.0)["distance"] == 0.3
+    assert set(call(client, "clearance")["nav2"].values()) == {0.3}
+
+
+def test_clearance_given_again_to_a_restarted_nav2():
+    import limo_server.funcs as funcs_module
+    backend = MockBackend()
+    funcs = LimoFuncs(backend)
+    try:
+        funcs.clearance(distance=0.1)
+        backend.params.clear()                      # Nav2 restarted with its own config
+        funcs._apply_clearance()                    # what the keeper thread does every few s
+        assert all(backend.params[(n, "footprint_padding")] == 0.1 for n in funcs_module.CLEARANCE_NODES)
+    finally:
+        funcs.close()

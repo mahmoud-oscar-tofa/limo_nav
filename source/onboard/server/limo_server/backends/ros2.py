@@ -11,7 +11,7 @@ Pause: true on ``pause`` (a twist_mux lock below teleop): Nav2, the VLA and reco
 teleop input (``drive``) still works. Tests and the mission read it too and wait.
 
 The map (``/map_live`` or ``/map``, whichever came last), the robot pose in it (TF map -> base_link)
-and ``/detections`` are kept for the client's live view while a stack provides them.
+and ``/detections`` and ``/objects`` are kept for the client's live view while a stack provides them.
 """
 import base64
 import math
@@ -22,6 +22,8 @@ import rclpy
 from action_msgs.srv import CancelGoal
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
+from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
+from rcl_interfaces.srv import GetParameters, SetParameters
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from nav_msgs.msg import OccupancyGrid
@@ -85,10 +87,12 @@ class Ros2Backend(Backend):
         for topic in MAP_TOPICS:
             self._node.create_subscription(OccupancyGrid, topic, self._map_keeper(topic), LATCHED)
         try:
-            from vision_msgs.msg import Detection2DArray
+            from vision_msgs.msg import Detection2DArray, Detection3DArray
             self._node.create_subscription(Detection2DArray, "/detections", self._keeper("detections"), 10)
+            self._node.create_subscription(Detection3DArray, "/objects", self._keeper("objects"), LATCHED)
         except ImportError:        # vision_msgs not installed: no detector can publish either
             pass
+        self._param_clients = {}   # (service type, node) -> client
         self._tf = Buffer()
         self._tf_listener = TransformListener(self._tf, self._node)
         self._executor = SingleThreadedExecutor()
@@ -190,6 +194,21 @@ class Ros2Backend(Backend):
                           "w": d.bbox.size_x, "h": d.bbox.size_y})
         return {"stamp": _stamp(m.header), "frame_id": m.header.frame_id, "boxes": boxes}
 
+    def objects(self) -> dict:
+        got = self._last.get("objects")
+        if got is None:
+            raise Unavailable("no object map (object_localization is not running)")
+        m = got[1]
+        out = []
+        for d in m.detections:
+            best = max(d.results, key=lambda r: r.hypothesis.score, default=None)
+            c = d.bbox.center.position
+            out.append({"id": d.id, "class_id": best.hypothesis.class_id if best else d.id,
+                        "score": round(best.hypothesis.score, 3) if best else None,
+                        "x": round(c.x, 3), "y": round(c.y, 3), "z": round(c.z, 3),
+                        "size": round(d.bbox.size.x, 3)})
+        return {"stamp": _stamp(m.header), "frame_id": m.header.frame_id, "objects": out}
+
     def hold_zero(self) -> None:
         self._base.publish(Twist())
 
@@ -226,6 +245,35 @@ class Ros2Backend(Backend):
 
     def topics(self) -> list:
         return [{"name": n, "types": list(t)} for n, t in sorted(self._node.get_topic_names_and_types())]
+
+    def _param_call(self, srv_type, node: str, request, timeout: float = 2.0):
+        """One call to a node's parameter service; Unavailable if the node does not answer."""
+        key = (srv_type.__name__, node)
+        if key not in self._param_clients:
+            suffix = "get_parameters" if srv_type is GetParameters else "set_parameters"
+            self._param_clients[key] = self._node.create_client(srv_type, f"{node}/{suffix}")
+        client = self._param_clients[key]
+        if not client.service_is_ready():
+            raise Unavailable(f"{node} does not run")
+        done = threading.Event()
+        future = client.call_async(request)
+        future.add_done_callback(lambda _: done.set())
+        if not done.wait(timeout):
+            client.remove_pending_request(future)
+            raise Unavailable(f"{node} did not answer")
+        return future.result()
+
+    def get_param(self, node: str, name: str) -> float:
+        values = self._param_call(GetParameters, node, GetParameters.Request(names=[name])).values
+        if not values or values[0].type != ParameterType.PARAMETER_DOUBLE:
+            raise Unavailable(f"{node} has no number parameter {name}")
+        return values[0].double_value
+
+    def set_param(self, node: str, name: str, value: float) -> None:
+        p = Parameter(name=name, value=ParameterValue(type=ParameterType.PARAMETER_DOUBLE, double_value=float(value)))
+        result = self._param_call(SetParameters, node, SetParameters.Request(parameters=[p])).results[0]
+        if not result.successful:
+            raise ValueError(f"{node} refused {name}={value}: {result.reason}")
 
     def echo(self, topic: str, timeout: float) -> dict:
         from rosidl_runtime_py.convert import message_to_ordereddict

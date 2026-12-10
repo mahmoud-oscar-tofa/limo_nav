@@ -65,9 +65,11 @@ jobs:
   save_map:
     kind: task
     needs: [mapping]
-    doc: save the map being built to maps/<map>
+    doc: save the map being built to maps/<map>, and the objects found on it to maps/<map>.objects.yaml
     params: {map: test_area}
-    cmd: ros2 run limo_mapping save_map {map} --dir "$LIMO_DATA/maps" --use-sim-time
+    cmd: >-
+      ros2 run limo_mapping save_map {map} --dir "$LIMO_DATA/maps" --use-sim-time
+      && ros2 run object_localization save_objects "$LIMO_DATA/maps/{map}.objects.yaml" --ros-args -p use_sim_time:=true
 
   localization:
     kind: stack
@@ -99,14 +101,23 @@ jobs:
       cd "$LIMO_DATA" && python3 -u "$LIMO_TESTS/scripts/nav_goals.py" goals --goals {goals} --speeds $(echo {speeds} | tr , ' ')
       --ros-args -p use_sim_time:=true
 
+  test_approach:
+    kind: task
+    needs: [localization]
+    doc: "T5: runs times at each speed, drive to a random object on the map as close as is safe (goals.yaml without objects)"
+    params: {map: test_area, goals: goals.yaml, speeds: "0.5,0.35", runs: "4"}
+    cmd: >-
+      cd "$LIMO_DATA" && python3 -u "$LIMO_TESTS/scripts/nav_goals.py" objects --objects-file maps/{map}.objects.yaml
+      --goals {goals} --runs {runs} --speeds $(echo {speeds} | tr , ' ') --ros-args -p use_sim_time:=true
+
   test_return:
     kind: task
     needs: [localization]
-    doc: "T9: go to a goal and come back to the start, runs times"
-    params: {goals: goals.yaml, runs: "10"}
+    doc: "T9: go to a random object (a goal without objects) and come back to the start, runs times"
+    params: {map: test_area, goals: goals.yaml, runs: "10"}
     cmd: >-
-      cd "$LIMO_DATA" && python3 -u "$LIMO_TESTS/scripts/nav_goals.py" return --goals {goals} --runs {runs}
-      --ros-args -p use_sim_time:=true
+      cd "$LIMO_DATA" && python3 -u "$LIMO_TESTS/scripts/nav_goals.py" return --objects-file maps/{map}.objects.yaml
+      --goals {goals} --runs {runs} --ros-args -p use_sim_time:=true
 
   test_obstacles:
     kind: task
@@ -120,20 +131,20 @@ jobs:
   mission:
     kind: task
     needs: [sim]
-    replaces: [safety, mapping, localization, objects]
-    doc: the whole system (safety, SLAM, Nav2, mission control) and the stand-ins for detector, user, VLN
+    replaces: [safety, mapping, localization]
+    doc: the whole system (safety, SLAM, Nav2, mission control, YOLO26 from objects) and the stand-ins for user and VLN
     params: {map: test_area}
     cmd:
       - >-
         ros2 launch mission_control limo_mission.launch.py use_sim_time:=true joy:=false map:="$LIMO_DATA/maps/{map}"
         search_points:="$(ros2 pkg prefix target_search)/share/target_search/config/search_points_small_house.yaml"
-      - ros2 launch limo_sim_tools stand_ins.launch.py auto_pauses:="4,6;14,5;24,5"
+      - ros2 launch limo_sim_tools stand_ins.launch.py perception:=false auto_pauses:="4,6;14,5;24,5"
 
   find:
     kind: task
     needs: [mission]
     doc: give the running mission a target class to search for and guide to
-    params: {target: bottle}
+    params: {target: chair}
     # sent once, so it waits until every listener the graph shows is matched (mission_control, the
     # sim's fake_perception, a bag recorder): with -w 1 it went to whichever matched first
     cmd: 'w=$(ros2 topic info --no-daemon --spin-time 3 /mission/target_class | sed -n "s/^Subscription count: //p"); [ "${w:-0}" -ge 1 ] || w=1; timeout 30 ros2 topic pub --once -w "$w" /mission/target_class std_msgs/String "data: {target}"'

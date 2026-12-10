@@ -160,7 +160,9 @@ mkdir -p ~/limo_sim_data/models && cd ~/limo_sim_data/models && /tmp/yolo/bin/yo
 ```
 
 The small house's chairs are real models YOLO26 can see. Its bottle, cup, backpack and laptop are
-virtual (only the `mission` job's stand-in perception "sees" them), so `mission` replaces `objects`.
+virtual: YOLO26 does not see them. So the missions in the sim use the real detector (`objects`, the
+stand-in perception is off) with `chair` as the target; the client puts `chair` in the mission step
+when it is connected to the simulation. `umbrella` is still the missing one (PASS: FAILED).
 
 The sim matches the real robot's frames and drivers (checked on the robot 2026-12-08): `/scan` covers
 -110° to +110° with 263 beams, a beam without a return is 0.0 and 12 % of the returns drop out per

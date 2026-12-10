@@ -58,6 +58,9 @@ class ObjectDetection(Node):
         threads = p('threads', 2).value
         image_topic = p('image_topic', '/camera/color/image_raw/compressed').value
 
+        if not os.path.exists(self.model_path):
+            raise SystemExit(f'model {self.model_path} not found: export it with '
+                             '"yolo export model=yolo26n.pt format=onnx imgsz=640" (README)')
         self.model = yolo.load(self.model_path, imgsz, threads)
         self.target = ''
         self.pub = self.create_publisher(Detection2DArray, '/detections', 10)

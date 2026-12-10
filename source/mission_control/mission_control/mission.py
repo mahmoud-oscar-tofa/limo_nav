@@ -65,7 +65,7 @@ class MissionControl:
             'sound_dir': self._share('mission_control', 'sounds'),
             'map_frame': 'map', 'base_frame': 'base_link',
             'normal_speed': 0.5, 'guide_speed': 0.35,
-            'localize_timeout': 5.0, 'localize_lookback': 3.0, 'localize_attempts': 3,
+            'localize_timeout': 5.0, 'localize_lookback': 3.0, 'localize_attempts': 3, 'localize_map_range': 4.0,
             'alert_wait': 3.0, 'handover_distance': 1.5,
             'keep_up_stop': 1.5, 'keep_up_resume': 1.0, 'realert_period': 10.0, 'user_timeout': 1.0,
             'turn_and_check': False, 'check_every': 3.0,
@@ -114,7 +114,7 @@ class MissionControl:
         self.tf = Buffer()
         self.tf_listener = TransformListener(self.tf, n)
         self.param_client = n.create_client(SetParameters, '/controller_server/set_parameters')
-        self.search = TargetSearch(n, load_points(self.p('search_points')))
+        self.search = TargetSearch(n, load_points(self.p('search_points')), in_range=self.target_in_range)
 
     # ---------------------------------------------------------------- helpers
 
@@ -153,6 +153,10 @@ class MissionControl:
     def _on_target_pose(self, msg):
         if msg.header.frame_id in ('', self.p('map_frame')):
             self.target_poses.append((self.now(), (msg.pose.position.x, msg.pose.position.y)))
+
+    def target_in_range(self):
+        """A target pose came in the last 3 s: the target is close enough to be localized."""
+        return any(self.now() - t <= 3.0 for t, _ in self.target_poses)
 
     def _on_objects(self, msg):
         out = []
@@ -327,6 +331,7 @@ class MissionControl:
         return 'COMMAND'
 
     def state_command(self):
+        self.target_poses.clear()       # poses of an earlier target do not count
         pose = None
         for _ in range(10):
             pose = self.robot_pose()
@@ -387,6 +392,12 @@ class MissionControl:
                 self.log(f'{self.target_class} at ({self.target_xy[0]:.2f}, {self.target_xy[1]:.2f}) from {len(seen)} poses')
                 return 'RETURN'
             self.spin(0.1)
+        robot = self.robot_pose()
+        known = nearest_of_class(self.objects, self.target_class, robot[:2]) if robot else None
+        if known and math.dist(known, robot[:2]) <= self.p('localize_map_range'):
+            self.target_xy = known      # no steady target pose, but the object map has one close by
+            self.log(f'{self.target_class} at ({known[0]:.2f}, {known[1]:.2f}) from the object map')
+            return 'RETURN'
         self.localize_tries += 1
         if self.localize_tries >= self.p('localize_attempts'):
             return self.fail(f'{self.target_class} seen but not localized')
@@ -581,7 +592,8 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        mission.stop_vln()
+        if rclpy.ok():                  # after Ctrl+C the context is gone and publishing raises
+            mission.stop_vln()
         rclpy.try_shutdown()
 
 

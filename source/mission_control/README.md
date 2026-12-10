@@ -12,8 +12,8 @@ IDLE → COMMAND → SEARCH → LOCALIZE → RETURN → ALERT → GUIDE → APPR
 | --- | --- | --- |
 | IDLE | waits for `/mission/target_class` (ignored in any other state) | command received |
 | COMMAND | stores TF `map → base_link` as the start pose, publishes `/mission/start_pose` | — |
-| SEARCH | `target_search` from the current search point | FOUND / not found → FAILED |
-| LOCALIZE | averages `/mission/target_pose` of the last 3 s | pose, or 5 s timeout → SEARCH again (3× → FAILED) |
+| SEARCH | `target_search` from the current search point; FOUND needs the target in `/detections` and a `/mission/target_pose` in the last 3 s (so a chair seen 8 m away, beyond the depth range, does not stop the robot) | FOUND / not found → FAILED |
+| LOCALIZE | averages `/mission/target_pose` of the last 3 s; none: the nearest of the class on the object map within 4 m (`localize_map_range`) | pose, or 5 s timeout → SEARCH again (3× → FAILED) |
 | RETURN | Nav2 to the start pose at 0.5 m/s | reached / failed twice → FAILED |
 | ALERT | `found.wav`, 3 s | — |
 | GUIDE | Nav2 at 0.35 m/s to 1.5 m in front of the object, facing it; keep-up | reached / failed twice → FAILED |

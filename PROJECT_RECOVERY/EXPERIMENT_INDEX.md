@@ -59,3 +59,5 @@ Use a new ID and a fresh destination for each experiment. Keep raw samples and o
 ## 11 December follow-up on LiDAR coverage
 
 A scanner-only test on limo003367 obtained 51 full-width scans with 63–87 valid rear returns per scan. All 51 triggered the existing turn stop on a near return (0.03–0.06 m). The forward gap remained above 5° on every scan. The source of those near returns and physical braking are open. [Stock-profile replay](experiments/EXP_COVERAGE_022/procedure.md) · [Expanded-profile physical test](experiments/EXP_SCAN_WIDTH_023/procedure.md)
+
+The [guided rear-target test](experiments/EXP_REAR_TARGET_024/procedure.md) is ready for Mahmoud to run with the robot stationary, a tape measure and a box. The two-scene operator workflow passed offline rehearsal. The physical result remains pending.

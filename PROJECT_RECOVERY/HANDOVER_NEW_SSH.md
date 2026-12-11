@@ -4,6 +4,8 @@
 
 **Later scanner-only commissioning result.** A scanner-only test on limo003367 obtained 51 full-width scans with 63–87 valid rear returns per scan. All 51 triggered the existing turn stop on a near return (0.03–0.06 m). The forward gap remained above 5° on every scan. The source of those near returns and physical braking are open. On the next login, replay both records and identify the origin of the close returns before proposing a mask. The next drive-capable milestone still requires a supervised contained bench and a verified local stop. [Stock-profile replay](experiments/EXP_COVERAGE_022/procedure.md) · [Expanded-profile physical test](experiments/EXP_SCAN_WIDTH_023/procedure.md)
 
+The [guided rear-target test](experiments/EXP_REAR_TARGET_024/procedure.md) is ready for Mahmoud to run with the robot stationary, a tape measure and a box. The two-scene operator workflow passed offline rehearsal. The physical result remains pending.
+
 ## 1. Find the correct checkout
 
 A new terminal or Remote-SSH window on the **same Jetson** can reuse the files on its disk. The previous shell's environment, current directory, GUI session and running processes are session-specific. On a **different computer**, start with the published Git branch and replay the numeric records. GPU inference, camera capture and chassis work each require additional hardware or assets. Use your existing authorized SSH access or the lab's current connection instructions. Credentials and connection endpoints belong with the lab.

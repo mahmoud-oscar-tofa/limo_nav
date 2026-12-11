@@ -34,3 +34,7 @@
 4. **For subsequent updates**, attach the experiment record when a run ends; preserve failed attempts and original measurement units. At the end of each work session, refresh the SSH handover, results and presentation wherever claims have changed. Verify the reviewed tree and publish the milestone to the named branch. Use the pushed commit SHA in a report or presentation so later changes do not change the evidence beneath a citation. This cadence follows completed work and does not depend on leaving an SSH window open. [Presentation update checklist](PRESENTATION_EVIDENCE.md) · [Operating agreement](../AGENTS.md)
 
 Some original experiment proposals cite local classroom or robot log paths as they existed at acquisition. On a different machine use the repository's [classroom routing audit](analysis/bringup_and_routing.md), [recorded scanner profile](experiments/EXP_SCAN_008/procedure.md) and [sensor evidence](EXPERIMENT_INDEX.md) as the portable references. The supplied classroom photographs and the original attachments remain on the original machine.
+
+## 11 December follow-up on LiDAR coverage
+
+A scanner-only test on limo003367 obtained 51 full-width scans with 63–87 valid rear returns per scan. All 51 triggered the existing turn stop on a near return (0.03–0.06 m). The forward gap remained above 5° on every scan. The source of those near returns and physical braking are open. [Stock-profile replay](experiments/EXP_COVERAGE_022/procedure.md) · [Expanded-profile physical test](experiments/EXP_SCAN_WIDTH_023/procedure.md)

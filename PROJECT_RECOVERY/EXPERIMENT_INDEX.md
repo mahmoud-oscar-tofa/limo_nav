@@ -55,3 +55,7 @@ Use a new ID and a fresh destination for each experiment. Keep raw samples and o
 | [EXP_TARGET_019](experiments/EXP_TARGET_019/results.md) | Real same-frame YOLO26n and Stanford LeLaN. The chair detector had zero candidates at 0.50. Its highest candidate scored 0.291, and both results reached the host at 257.69 ms. |
 | [EXP_ROUTE_020](experiments/EXP_ROUTE_020/procedure.md) | Private PTY test with the installed classroom base executable. Observed the serial motion packet and subsequent zero for rejected input. The stock driver aborted during orderly shutdown. |
 | [EXP_STREAM_021](experiments/EXP_STREAM_021/procedure.md) | Real continuous stationary camera, warmed LeLaN and LiDAR on one sensor lease. Eight sampled decisions met both timing bounds. An independent detector received the exact third frame and returned zero chair candidates at 0.50. |
+
+## 11 December follow-up on LiDAR coverage
+
+A scanner-only test on limo003367 obtained 51 full-width scans with 63–87 valid rear returns per scan. All 51 triggered the existing turn stop on a near return (0.03–0.06 m). The forward gap remained above 5° on every scan. The source of those near returns and physical braking are open. [Stock-profile replay](experiments/EXP_COVERAGE_022/procedure.md) · [Expanded-profile physical test](experiments/EXP_SCAN_WIDTH_023/procedure.md)

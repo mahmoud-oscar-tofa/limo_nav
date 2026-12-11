@@ -64,3 +64,7 @@ On the Jetson, a hardware-free run of the school sensor launches revealed that t
 **Corrected simultaneous live integration.** All three four-buffer stationary starts, including both prospectively specified confirmations, met the 250 ms original-input age and 50 ms source-alignment requirements. LeLaN returned 24 finite action pairs each time. In all three cases the software retained STOP and published zero commands. [Measurements for each run](experiments/EXP_SHADOW_014/results.md)
 
 **Continuous stationary observation.** Eight sampled model decisions from the live camera stream met the 50 ms alignment and 250 ms age checks. At the third frame, the same-image detector was available at 134.00 ms and returned zero chair candidates at 0.50. All decisions remained STOP. [Commissioning report](phase_reports/stationary_commissioning.md)
+
+## 11 December follow-up on LiDAR coverage
+
+A scanner-only test on limo003367 obtained 51 full-width scans with 63–87 valid rear returns per scan. All 51 triggered the existing turn stop on a near return (0.03–0.06 m). The forward gap remained above 5° on every scan. The source of those near returns and physical braking are open. [Stock-profile replay](experiments/EXP_COVERAGE_022/procedure.md) · [Expanded-profile physical test](experiments/EXP_SCAN_WIDTH_023/procedure.md)

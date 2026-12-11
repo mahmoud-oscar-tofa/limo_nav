@@ -2,6 +2,8 @@
 
 **Evidence through 11 December 2026 · Mahmoud Asadi Heris · Edge AI optimization and evaluation (Person B).** The strongest demonstration uses the real Jetson, camera and LiDAR together. Eight sampled frames produced eight timely LeLaN decisions in one stationary stream. The software withheld all eight predicted turns. The official end goal is a supervised approach to a requested visible object. Physical target selection, approach success, collision rate and intervention rate remain unmeasured. [Official scope](PROJECT_SPEC.md) · [Commissioning report](phase_reports/stationary_commissioning.md) · [Live evidence](experiments/EXP_STREAM_021/live-20261211T123010Z-82q3cr1p/verified.json)
 
+**Later scanner-only commissioning result.** A scanner-only test on limo003367 obtained 51 full-width scans with 63–87 valid rear returns per scan. All 51 triggered the existing turn stop on a near return (0.03–0.06 m). The forward gap remained above 5° on every scan. The source of those near returns and physical braking are open. For the safety slide, distinguish the earlier eight live policy decisions from this later scanner-only observation. Report a detected close return without assigning object identity. [Stock-profile replay](experiments/EXP_COVERAGE_022/procedure.md) · [Expanded-profile physical test](experiments/EXP_SCAN_WIDTH_023/procedure.md)
+
 ## Suggested talk
 
 Allow roughly 10 minutes for the following slides. For a five-minute talk, keep slides 1, 3, 5, 6, 8 and 10. The appendix supplies the metric definitions and evidence for questions. Cite the experiment ID under each figure so a reviewer can trace a number back to its measurement.

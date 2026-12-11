@@ -23,3 +23,18 @@ python3 -B -m unittest discover -s PROJECT_RECOVERY/experiments/EXP_REAR_TARGET_
 ```
 
 [Previous scanner observation](../EXP_SCAN_WIDTH_023/procedure.md)
+
+## Operator run on 11 December
+
+Mahmoud ran both scenes on limo003367. Source hashes and per-scene counts reproduced from the two raw scan files. All prechecks and postchecks passed. The program accepted 60 cm after the operator initially entered “almost 100 cm”. The physical tape distance remains uncertain. The operator reported being unsure what intersected the laser plane.
+
+| Measurement | Baseline | Box placed |
+|---|---:|---:|
+| Scans | 51 | 52 |
+| Scans meeting the declared 60 cm panel rule | 0 | 0 |
+| Scans with a valid return within 6.5 cm in the rear sector | 47 | 50 |
+| Scans with a valid return within 6.5 cm elsewhere | 48 | 49 |
+
+An exploratory replay with a hypothetical 100 cm distance also found zero supported scans in either scene. It uses the same saved scans and cannot resolve the tape distance. The result is inconclusive for box identification. The robot remained stationary. These records count as zero teleoperated training trajectories and zero approach trials.
+
+[Numeric outcome](run-5pv0my45/result.json) · [Entered distance and observation](run-5pv0my45/setup.json) · [Baseline returns](../EXP_SCAN_WIDTH_023/live-024-baseline-4n11hhxn/scan.json) · [Box-scene returns](../EXP_SCAN_WIDTH_023/live-024-panel-vj_0fi88/scan.json)

@@ -46,4 +46,16 @@ Commands, version pins, configurations and limits for each experiment are in the
 
 A scanner-only test on limo003367 obtained 51 full-width scans with 63–87 valid rear returns per scan. All 51 triggered the existing turn stop on a near return (0.03–0.06 m). The forward gap remained above 5° on every scan. The source of those near returns and physical braking are open. [Stock-profile replay](experiments/EXP_COVERAGE_022/procedure.md) · [Expanded-profile physical test](experiments/EXP_SCAN_WIDTH_023/procedure.md)
 
-The [guided rear-target test](experiments/EXP_REAR_TARGET_024/procedure.md) is ready for Mahmoud to run with the robot stationary, a tape measure and a box. The two-scene operator workflow passed offline rehearsal. The physical result remains pending.
+Mahmoud completed the stationary rear-target test. At the entered 60 cm, 0/51 baseline scans and 0/52 panel scans met the three-beam target criterion. Close rear returns persisted in 47/51 and 50/52 scans. The operator first described almost 100 cm, so actual placement is uncertain. Replay at 100 cm also gave zero supported scans. Both release checks passed. [Recorded outcome](experiments/EXP_REAR_TARGET_024/procedure.md#operator-run-on-11-december)
+
+## Three-phase project status after EXP_REAR_TARGET_024
+
+This planning split groups the proposal's deliverables. The proposal assigns no percentage weights or phase deadlines. Status refers to verified work available on Mahmoud_Dev.
+
+| Phase | Current evidence | Exit milestone |
+|---|---|---|
+| 1. Run and benchmark the policy on the Jetson | Core platform milestone achieved. The real RGB/text policy produced eight complete action horizons in the stationary camera–LiDAR stream. Precision, latency, throughput, memory and artifact-size measurements are available on the external Stanford checkpoint. | An authors' baseline or an approved substitute is still needed for the final model comparison. |
+| 2. Commission motion, collect demonstrations and fine-tune | Early, active. LiDAR integration, recorder, conversion, trajectory splits and synthetic training rehearsal exist. The available record contains 0 of the planned 30–60 real synchronized expert trajectories and no project-trained policy. | Verify chassis stop and loss-of-command behavior on a supervised bench, validate one real recorder-to-training trajectory, collect the corpus and train on frozen trajectory splits. |
+| 3. Demonstrate and compare approaches | Trial planner, scorer and some edge benchmarks exist. Zero documented held-out physical approach trials. | Repeat matched trials of the pretrained, locally fine-tuned and optimized models. Report selection and approach success, collision/intervention rates and the matched edge metrics. |
+
+The most direct schedule improvement is to resolve the baseline with the course/team in parallel with supervised chassis commissioning. A single audited teleoperation recording then checks the data pipeline before collection scales. [Proposal scope](PROJECT_SPEC.md) · [Requirements](REQUIREMENTS_TRACEABILITY.md) · [Physical stop readiness](analysis/chassis_stop_readiness.md)

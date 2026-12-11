@@ -149,3 +149,9 @@ git rev-parse HEAD
 ```
 
 Compare the two final commit IDs. Some SSH logins have anonymous HTTPS read access only. This publication used the authorized GitHub connector, with the staged tree ID checked against the GitHub tree and a fast-forward update of the same branch. An authorized contributor can also use their existing Git login. Keep credentials outside the checkout and all project documentation. [Publication scope and original files](SESSION_RECORD_2026-12-11.md)
+
+### Live viewer on 11 December, 21:46 local time
+
+Open the forwarded laptop port 18766 for robot loopback port 8766. The camera supplies periodic 640 × 480 frames. Select **Capture local LiDAR map** for a stationary scan. Camera acquisition pauses while the scanner runs and resumes automatically. Select **Detect black box in current frame** to analyze a single snapshot. The result remains on that frame as the forward camera updates. The ROS occupancy map, odometry and navigation panels each require their own publisher on domain 16.
+
+In the failed attempt ending in `rwxsadeg`, the device check found the camera busy as a preview overlapped a local scan request. The viewer now serializes access through the scanner release check. The repeat on limo003367 ending in `fn8w2i50` passed the device checks before and after capture and collected 51 scans. The displayed scan contained 198 returns within the grid. The driver logged startup checksum errors. One concurrent detector request returned zero candidates, with the input frame 25.93 seconds old at completion. Raw scanner logs remain on the robot under `PROJECT_RECOVERY/experiments/EXP_SCAN_WIDTH_023/live-view-*`.

@@ -24,6 +24,8 @@ TYPES={'camera':(Image,'sensor_msgs/msg/Image'),'map':(OccupancyGrid,'nav_msgs/m
        'scan':(LaserScan,'sensor_msgs/msg/LaserScan'),'odom':(Odometry,'nav_msgs/msg/Odometry'),
        'plan':(RosPath,'nav_msgs/msg/Path'),'mission':(String,'std_msgs/msg/String')}
 lock=threading.Lock()
+# Direct camera and scanner prechecks require both devices to be free.
+direct_sensor_lock=threading.Lock()
 latest={}
 choices={}
 frames={}
@@ -115,8 +117,11 @@ class Handler(BaseHTTPRequestHandler):
             frames.pop(role,None)
         def work():
             try:
-                img,info=detect(source) if role=='detection' else local_map()
-                if role=='detection':
+                if role=='localmap':
+                    with direct_sensor_lock:
+                        img,info=local_map()
+                else:
+                    img,info=detect(source)
                     info['camera_frame_age_at_completion_s']=round(time.monotonic()-camera['received'],2)
                 payload=encode('.jpg' if role=='detection' else '.png',img)
                 with lock:
@@ -226,11 +231,13 @@ def main():
             while rclpy.ok():
                 if first or time.monotonic()-browser_seen < 3:
                     first=False
-                    with lock:
-                        has_ros=bool(choices.get('camera',{}).get('available')) or latest.get('localmap',{}).get('working')
-                    if not has_ros:
-                        try:
-                            raw,record=camera_frame()
+                    try:
+                        with direct_sensor_lock:
+                            with lock:
+                                busy=bool(choices.get('camera',{}).get('available')) or latest.get('localmap',{}).get('working')
+                            if not busy:
+                                raw,record=camera_frame()
+                        if not busy:
                             bgr=cv2.cvtColor(np.frombuffer(raw,np.uint8).reshape((480,640,3)),cv2.COLOR_RGB2BGR)
                             jpg=encode('.jpg',bgr)
                             with lock:
@@ -239,8 +246,8 @@ def main():
                                                          received=time.monotonic(),dimensions=[640,480])
                                     frames['camera']=jpg
                             print('Real camera frame received; released camera.',flush=True)
-                        except Exception as error:
-                            print('Direct preview unavailable: '+str(error),file=sys.stderr,flush=True)
+                    except Exception as error:
+                        print('Direct preview unavailable: '+str(error),file=sys.stderr,flush=True)
                 time.sleep(2)
         threading.Thread(target=preview,daemon=True).start()
     print(f'Viewer http://127.0.0.1:{args.port} on ROS domain {os.getenv("ROS_DOMAIN_ID","0")}',flush=True)

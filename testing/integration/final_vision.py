@@ -103,7 +103,7 @@ def main():
         return
     import rclpy
     from rclpy.qos import qos_profile_sensor_data
-    from sensor_msgs.msg import Image, CameraInfo
+    from sensor_msgs.msg import Image, CameraInfo, CompressedImage
     from std_msgs.msg import String
     rclpy.init()
     node = rclpy.create_node('limo_box_observer')
@@ -111,6 +111,8 @@ def main():
     for topic, cls, buffer in [(RGB, Image, colors), (DEPTH, Image, depths), (INFO, CameraInfo, infos)]:
         node.create_subscription(cls, topic, buffer.append, qos_profile_sensor_data)
     pub = node.create_publisher(String, OBS, 1)
+    overlays = node.create_publisher(CompressedImage, '/mission/box_overlay/compressed', 1)
+    next_overlay = 0.0
     detector = None
     last = -1
     try:
@@ -132,6 +134,7 @@ def main():
             last = ts
             frame = color.header.frame_id
             obs = dict(stamp_ns=min(ts,stamp(z)), rgb_stamp_ns=ts, frame=frame, points=[])
+            candidates = None
             try:
                 if not frame or any(m.header.frame_id != frame or (m.width,m.height)!=(640,480) for m in (color,z,info)):
                     raise ValueError('RGB-D and calibration must use the same registered optical frame and dimensions')
@@ -143,10 +146,28 @@ def main():
                 dtype = ('>' if z.is_bigendian else '<') + ('u2' if z.encoding=='16UC1' else 'f4')
                 depth = pixels(z,dtype,1).astype(float) * (.001 if z.encoding=='16UC1' else 1.)
                 k = info.k
-                obs['points'] = optical_points(rgb,depth,(k[0],k[4],k[2],k[5]),detector.detect(rgb))
+                candidates = detector.detect(rgb)
+                obs['points'] = optical_points(rgb,depth,(k[0],k[4],k[2],k[5]),candidates)
             except ValueError as exc:
                 obs['error'] = str(exc)
             pub.publish(String(data=json.dumps(obs,allow_nan=False)))
+            if candidates is not None and time.monotonic() >= next_overlay and overlays.get_subscription_count():
+                next_overlay = time.monotonic() + .4
+                annotated = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+                for i, candidate in enumerate(candidates):
+                    x, y, right, bottom = map(round, candidate['box'])
+                    label = f"box {candidate['score']:.2f}"
+                    if i < len(obs['points']):
+                        label += f"  {np.linalg.norm(obs['points'][i]):.2f} m"
+                    cv2.rectangle(annotated, (x, y), (right, bottom), (20, 200, 255), 2)
+                    cv2.putText(annotated, label, (x, max(17, y-3)), cv2.FONT_HERSHEY_SIMPLEX,
+                                .5, (20, 200, 255), 2)
+                if not candidates:
+                    cv2.putText(annotated, 'No box detected', (10, 25), cv2.FONT_HERSHEY_SIMPLEX,
+                                .65, (20, 200, 255), 2)
+                ok, jpg = cv2.imencode('.jpg', annotated)
+                if ok:
+                    overlays.publish(CompressedImage(header=color.header, format='jpeg', data=jpg.tobytes()))
     finally:
         if detector:
             detector.close()
@@ -156,4 +177,7 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass

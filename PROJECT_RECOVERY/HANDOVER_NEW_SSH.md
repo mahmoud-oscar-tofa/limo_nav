@@ -10,6 +10,8 @@ The [five-stage final integration plan](FINAL_INTEGRATION.md) includes one comma
 
 The [black-box round trip and real dashboard](experiments/EXP_BOX_RETURN_026/procedure.md) add a bounded out-of-view search, stop at the box and return to the saved start in simulation. The real camera viewer runs over SSH port 8766. Physical driving is pending commissioning.
 
+On this Jetson, start a five-minute live sensor session with `LIMO_SENSOR_SECONDS=300 bash testing/integration/final_test.sh sensors` from the private checkout. Open the dashboard on the laptop's forwarded port 18766. The terminal prints rates, acquisition ages and the matched detector observation. The mission command requires a running chassis, navigation and mapping graph. [Full terminal and viewer commands](experiments/EXP_FINAL_029/procedure.md#start-the-live-dashboard-and-sensor-streams)
+
 ## 1. Find the correct checkout
 
 A new terminal or Remote-SSH window on the **same Jetson** can reuse the files on its disk. The previous shell's environment, current directory, GUI session and running processes are session-specific. On a **different computer**, start with the published Git branch and replay the numeric records. GPU inference, camera capture and chassis work each require additional hardware or assets. Use your existing authorized SSH access or the lab's current connection instructions. Credentials and connection endpoints belong with the lab.

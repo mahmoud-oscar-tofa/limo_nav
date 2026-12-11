@@ -93,7 +93,9 @@ class Mission:
         self.node.create_subscription(String,'/mission/box_observations',self.vision,1)
         for topic in ('/nav/teleop_cmd_vel','/nav/recovery_cmd_vel','/nav/vla_cmd_vel'):
             self.node.create_subscription(Twist,topic,self.other_velocity,1)
-        for t in ('estop','remote_estop','pause'):
+        # The gamepad publishes a reliable, volatile Bool once a second.
+        self.node.create_subscription(Bool,'/safety/estop',self.local_stop,1)
+        for t in ('remote_estop','pause'):
             self.node.create_subscription(Bool,'/safety/'+t,lambda m,key=t:self.stop_status(key,m.data),self.latched)
 
     def other_velocity(self, msg):
@@ -102,8 +104,20 @@ class Mission:
 
     def stop_status(self,key,value):
         self.latest[key]=value
-        if key=='estop': self.latest['estop_time']=time.monotonic()
         if value and self.armed: self.latest['stop_during_run']=True
+
+    def local_stop(self, msg, info):
+        if msg.data:
+            self.stop_status('estop',True)
+        # Bool has no header. Age the heartbeat from the DDS writer's clock so a
+        # delayed release cannot clear a stop or extend the two-second deadline.
+        source_ns=info['source_timestamp']
+        age=(time.time_ns()-source_ns)/1e9
+        if not 0 <= age < 2 or source_ns <= self.latest.get('estop_source_ns',0):
+            return
+        self.latest['estop_source_ns']=source_ns
+        self.latest['estop_time']=time.monotonic()-age
+        self.stop_status('estop',msg.data)
 
     def odom(self, msg):
         self.latest['odom'] = msg

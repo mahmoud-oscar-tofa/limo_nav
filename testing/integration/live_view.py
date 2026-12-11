@@ -18,9 +18,12 @@ from sensor_msgs.msg import Image, LaserScan, CompressedImage
 from nav_msgs.msg import OccupancyGrid, Odometry, Path as RosPath
 from std_msgs.msg import String
 from box_tag import identify
+from course_sensors import sensor_lease
+from view_grid import GridPlan
 
 HERE=Path(__file__).resolve().parent
 TYPES={'camera':(Image,'sensor_msgs/msg/Image'),'map':(OccupancyGrid,'nav_msgs/msg/OccupancyGrid'),
+       'boxoverlay':(CompressedImage,'sensor_msgs/msg/CompressedImage'),
        'scan':(LaserScan,'sensor_msgs/msg/LaserScan'),'odom':(Odometry,'nav_msgs/msg/Odometry'),
        'plan':(RosPath,'nav_msgs/msg/Path'),'mission':(String,'std_msgs/msg/String')}
 lock=threading.Lock()
@@ -30,6 +33,7 @@ latest={}
 choices={}
 frames={}
 browser_seen=0.
+grid_plan=GridPlan()
 
 
 def encode(extension,image):
@@ -37,6 +41,17 @@ def encode(extension,image):
     if not ok:
         raise ValueError('image encoding failed')
     return encoded.tobytes()
+
+
+def redraw_path():
+    if grid_plan.base is None:
+        return
+    img,label=grid_plan.render()
+    payload=encode('.png',img)
+    with lock:
+        if 'map' in latest:
+            latest['map'].update(navigation_path=label,image_revision=time.monotonic())
+            frames['map']=payload
 
 
 def receive(role,topic,msg):
@@ -61,12 +76,16 @@ def receive(role,topic,msg):
             cv2.polylines(bgr,[np.int32(tag['corners_px'])],True,(0,240,100),3)
         info.update(box_marker=tag['status'],dimensions=[bgr.shape[1],bgr.shape[0]])
         frame=encode('.jpg',bgr)
+    elif role=='boxoverlay':
+        if msg.format.lower() not in ('jpeg', 'jpg'):
+            raise ValueError('unsupported box overlay format')
+        frame=bytes(msg.data)
     elif role=='map':
         w,h=msg.info.width,msg.info.height
-        cells=np.asarray(msg.data).reshape(h,w)
-        pixels=np.where(cells<0,145,255-np.clip(cells,0,100)*2.55).astype(np.uint8)
-        frame=encode('.png',np.flipud(pixels))
-        info.update(dimensions=[w,h],resolution_m=msg.info.resolution,
+        grid_plan.set_grid(msg)
+        img,label=grid_plan.render()
+        frame=encode('.png',img)
+        info.update(navigation_path=label,dimensions=[w,h],resolution_m=msg.info.resolution,
                     origin_xy=[msg.info.origin.position.x,msg.info.origin.position.y])
     elif role=='scan':
         img=np.full((420,420,3),245,np.uint8)
@@ -86,6 +105,8 @@ def receive(role,topic,msg):
                     angular_rad_s=round(msg.twist.twist.angular.z,3))
     elif role=='plan':
         info['poses']=len(msg.poses)
+        grid_plan.path=msg if len(msg.poses)<=2048 else None
+        redraw_path()
     else:
         info['state']=msg.data[:200]
     with lock:
@@ -114,6 +135,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             source=frames.get('camera')
             camera=dict(latest.get('camera',{}))
+            if role=='detection' and choices.get('boxoverlay',{}).get('available'):
+                self.send_error(409,'Use the live box detections panel')
+                return
             if role=='detection' and (not source or time.monotonic()-camera['received']>15):
                 self.send_error(409,'Wait for a fresh camera frame')
                 return
@@ -125,10 +149,10 @@ class Handler(BaseHTTPRequestHandler):
         def work():
             try:
                 if role=='localmap':
-                    with direct_sensor_lock:
+                    with direct_sensor_lock, sensor_lease():
                         img,info=local_map()
                 elif role=='nearest':
-                    with direct_sensor_lock:
+                    with direct_sensor_lock, sensor_lease():
                         started=time.monotonic()
                         pair=capture_pair()
                     img,info=nearest_overlay(pair)
@@ -160,13 +184,13 @@ class Handler(BaseHTTPRequestHandler):
                 content=json.dumps(dict(domain=os.getenv('ROS_DOMAIN_ID','0'),topics=choices,
                     streams={k:dict(v,age_s=round(time.monotonic()-v['received'],2)) for k,v in latest.items()})).encode()
             mime='application/json'
-        elif path in ('/camera','/map','/scan','/detection','/localmap','/nearest'):
+        elif path in ('/camera','/boxoverlay','/map','/scan','/detection','/localmap','/nearest'):
             with lock:
                 content=frames.get(path[1:])
             if content is None:
                 self.send_error(404)
                 return
-            mime='image/jpeg' if path in ('/camera','/detection','/nearest') else 'image/png'
+            mime='image/jpeg' if path in ('/camera','/boxoverlay','/detection','/nearest') else 'image/png'
         else:
             self.send_error(404)
             return
@@ -207,7 +231,9 @@ def main():
             if role=='camera':
                 options=[t for t in options if not any(w in t.lower() for w in ('depth','infra','/ir/','disparity'))]
                 if not options or specified:
-                    options+=[t for t,ts in topics.items() if 'sensor_msgs/msg/CompressedImage' in ts and 'depth' not in t.lower()]
+                    options+=[t for t,ts in topics.items() if 'sensor_msgs/msg/CompressedImage' in ts and 'depth' not in t.lower() and '/mission/' not in t]
+            if role=='boxoverlay':
+                options=[t for t in options if t=='/mission/box_overlay/compressed']
             if role=='mission':
                 options=[t for t in options if t.endswith('/mission/state') or t==specified]
             if role=='map':
@@ -221,12 +247,17 @@ def main():
                 node.destroy_subscription(subs.pop(role)[1])
                 with lock:
                     latest.pop(role,None); frames.pop(role,None)
+                if role=='map':
+                    grid_plan.base=grid_plan.info=None
+                if role=='plan':
+                    grid_plan.path=None
+                    redraw_path()
             if topic is None or role in subs:
                 continue
             if role=='camera' and 'sensor_msgs/msg/CompressedImage' in topics[topic]:
                 cls=CompressedImage
             qos=QoSProfile(depth=1,reliability=QoSReliabilityPolicy.BEST_EFFORT)
-            if role=='map':
+            if role=='map' or topic.startswith('/course_dashboard/'):
                 pubs=node.get_publishers_info_by_topic(topic)
                 if pubs and all(p.qos_profile.durability==QoSDurabilityPolicy.TRANSIENT_LOCAL for p in pubs):
                     qos.durability=QoSDurabilityPolicy.TRANSIENT_LOCAL
@@ -251,7 +282,8 @@ def main():
                             with lock:
                                 busy=bool(choices.get('camera',{}).get('available')) or latest.get('localmap',{}).get('working')
                             if not busy:
-                                raw,record=camera_frame()
+                                with sensor_lease():
+                                    raw,record=camera_frame()
                         if not busy:
                             bgr=cv2.cvtColor(np.frombuffer(raw,np.uint8).reshape((480,640,3)),cv2.COLOR_RGB2BGR)
                             jpg=encode('.jpg',bgr)

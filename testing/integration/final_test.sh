@@ -10,6 +10,10 @@ terminal=()
 runner=()
 entry=final_mission.py
 case "$mode" in
+    sensors)
+        source /opt/ros/foxy/setup.bash
+        export ROS_DOMAIN_ID=16
+        exec /usr/bin/python3 -B "$here/course_sensors.py" ;;
     vision)
         source /opt/ros/foxy/setup.bash
         export ROS_DOMAIN_ID="$domain"
@@ -17,12 +21,13 @@ case "$mode" in
         exec /usr/bin/python3 -B "$here/final_vision.py" "$@" ;;
     rehearse)
         network=(--network none); domain=97; entry=final_fixture.py ;;
-    check) ;;
+    check) domain=${LIMO_COURSE_DOMAIN:-93} ;;
     mission)
+        domain=${LIMO_COURSE_DOMAIN:-93}
         [[ $(hostname) == limo003367 && -t 0 ]] || { echo 'Physical mode requires the robot and a supervised terminal.' >&2; exit 2; }
         terminal=(-it --mount 'type=bind,src={supervisor_dir},dst=/supervisor,readonly')
         runner=(/usr/bin/python3 -B "$here/final_supervisor.py") ;;
-    *) echo 'Usage: final_test.sh [check|vision|rehearse|mission]' >&2; exit 2 ;;
+    *) echo 'Usage: final_test.sh [check|sensors|vision|rehearse|mission]' >&2; exit 2 ;;
 esac
 image=sha256:ba683c62c16e853ba6bd3fce0d8a1d0bbda43ef8a0ee53dab5e98bc6bef1a4fa
 args=(--rm --init --pull never --runtime runc --ipc private --read-only --cap-drop ALL --security-opt no-new-privileges
@@ -31,6 +36,11 @@ args=(--rm --init --pull never --runtime runc --ipc private --read-only --cap-dr
       --mount "type=bind,src=$here,dst=/project/testing/integration,readonly"
       --mount "type=bind,src=$root/testing/replay,dst=/project/testing/replay,readonly"
       --mount "type=bind,src=$root/PROJECT_RECOVERY/config/safety.example.json,dst=/project/PROJECT_RECOVERY/config/safety.example.json,readonly")
-if [[ "$mode" != rehearse && -n "${ROS_DISCOVERY_SERVER:-}" ]]; then args+=(--env ROS_DISCOVERY_SERVER); fi
+if [[ "$mode" != rehearse ]]; then
+    [[ "$domain" != 16 ]] || { echo 'Domain 16 hosts the Foxy dashboard. Use the Jazzy course domain.' >&2; exit 2; }
+    # This image includes CycloneDDS, which receives the scanner across private container IPC.
+    image=sha256:75078d6ed68c0018eae1059954509fb9ee7721e0c8497e16b244a1c5d7f69401
+    args+=(--env ROS_LOCALHOST_ONLY=1 --env RMW_IMPLEMENTATION=rmw_cyclonedds_cpp)
+fi
 exec "${runner[@]}" docker run "${args[@]}" "${terminal[@]}" "${network[@]}" --entrypoint /bin/bash "$image" \
     -ec 'source /opt/ros/jazzy/setup.bash; exec python3 -B "/project/testing/integration/$1" "$2"' final "$entry" "$mode"

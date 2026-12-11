@@ -17,13 +17,34 @@ case "$mode" in
         net=(--network host -it); args=() ;;
     *) exit 2 ;;
 esac
-export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-$(awk -F= '$1=="ROS_DOMAIN_ID"{print $2; exit}' /etc/limo/robot.env)}
-exec docker run --rm --init --pull never --runtime runc "${net[@]}" --ipc private --read-only --cap-drop ALL \
+export ROS_DOMAIN_ID=${LIMO_COURSE_DOMAIN:-93}
+[[ "$ROS_DOMAIN_ID" != 16 ]] || { echo 'Domain 16 hosts the Foxy dashboard. Use the Jazzy course domain.' >&2; exit 2; }
+# The navigation image supplies the servers. Add the middleware from the pinned camera
+# image in a private read-only overlay so their processes can receive the course scanner.
+cyclone=$(mktemp -d)
+trap 'rm -rf -- "$cyclone"' EXIT
+camera_image=sha256:75078d6ed68c0018eae1059954509fb9ee7721e0c8497e16b244a1c5d7f69401
+docker run --rm --pull never --runtime runc --network none --read-only --cap-drop ALL \
+    --security-opt no-new-privileges --user "$(id -u):$(id -g)" --entrypoint /bin/bash "$camera_image" -ec '
+      cd /opt/ros/jazzy
+      tar -cf - lib/librmw_cyclonedds_cpp.so lib/aarch64-linux-gnu/{libddsc.so*,libiceoryx*.so} \
+        share/ament_index/resource_index/*/rmw_cyclonedds_cpp' | tar -xf - -C "$cyclone"
+docker run --rm --init --pull never --runtime runc "${net[@]}" --ipc private --read-only --cap-drop ALL \
     --security-opt no-new-privileges --user "$(id -u):$(id -g)" --pids-limit 380 --cpus 3 --memory 2g \
     --tmpfs /tmp:rw,noexec,nosuid,nodev,size=160m --env HOME=/tmp --env ROS_LOG_DIR=/tmp/roslog \
-    --env ROS_DOMAIN_ID --env ROS_DISCOVERY_SERVER --env PYTHONDONTWRITEBYTECODE=1 \
+    --env ROS_DOMAIN_ID --env ROS_LOCALHOST_ONLY=1 --env RMW_IMPLEMENTATION=rmw_cyclonedds_cpp --env PYTHONDONTWRITEBYTECODE=1 \
     --mount "type=bind,src=$stack,dst=/course,readonly" \
+    --mount "type=bind,src=$cyclone,dst=/cyclone,readonly" \
     --mount "type=bind,src=$here/final_navigation.launch.py,dst=/final_navigation.launch.py,readonly" \
     --entrypoint /bin/bash sha256:ba683c62c16e853ba6bd3fce0d8a1d0bbda43ef8a0ee53dab5e98bc6bef1a4fa \
     -ec 'source /opt/ros/jazzy/setup.bash; source /opt/limo_ws/install/local_setup.bash
-         source /course/install/local_setup.bash; exec ros2 launch /final_navigation.launch.py "$@"' final "${args[@]}"
+         source /course/install/local_setup.bash
+         export AMENT_PREFIX_PATH=/cyclone:$AMENT_PREFIX_PATH
+         export LD_LIBRARY_PATH=/cyclone/lib:/cyclone/lib/aarch64-linux-gnu:$LD_LIBRARY_PATH
+         if [[ ${1:-} == --show-args ]]; then
+             python3 -c "import rclpy; rclpy.init(); node=rclpy.create_node(\"runtime_check\"); node.destroy_node(); rclpy.shutdown()"
+             for spec in nav2_collision_monitor/collision_monitor nav2_controller/controller_server nav2_planner/planner_server nav2_bt_navigator/bt_navigator slam_toolbox/async_slam_toolbox_node; do
+                 test -x "/opt/ros/jazzy/lib/$spec"
+             done
+         fi
+         exec ros2 launch /final_navigation.launch.py "$@"' final "${args[@]}"

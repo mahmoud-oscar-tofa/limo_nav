@@ -4,9 +4,9 @@
 <p><button id="monitor">Monitor detection and local LiDAR for 2 minutes</button> <span id="feedback" aria-live="polite"></span></p>
 <main id="panels"></main>
 <script>
-const names={camera:'Forward camera',detection:'Black-box detection',map:'ROS occupancy map',localmap:'Local LiDAR map · 10 m across',scan:'LiDAR · forward up · 4 m radius',odom:'Odometry',plan:'Navigation plan',mission:'Mission state'};
-const actions = {detection: '/detect', localmap: '/local-map'};
-const labels = {detection: 'Detect black box in current frame', localmap: 'Capture local LiDAR map'};
+const names={camera:'Forward camera',detection:'Black-box detection',nearest:'Nearest box by camera range',map:'ROS occupancy map',localmap:'Local LiDAR map · 10 m across',scan:'LiDAR · forward up · 4 m radius',odom:'Odometry',plan:'Navigation plan',mission:'Mission state'};
+const actions = {nearest: '/nearest', detection: '/detect', localmap: '/local-map'};
+const labels = {nearest: 'Measure nearest box', detection: 'Detect black box in current frame', localmap: 'Capture local LiDAR map'};
 const cards = {};
 const monitor = document.getElementById('monitor');
 const feedback = document.getElementById('feedback');
@@ -78,7 +78,7 @@ function display(id, stream, topic) {
   const {received, age_s, ...fields} = stream;
   status.textContent = 'Last received ' + age_s + ' s ago\n' +
     Object.entries(fields).map(([k, v]) => k + ': ' + v).join('\n');
-  if (['map','camera','scan','detection','localmap'].includes(id) && img.dataset.rev !== String(received)) {
+  if (['map','camera','scan','detection','nearest','localmap'].includes(id) && img.dataset.rev !== String(received)) {
     img.src = '/' + id + '?t=' + received;
     img.dataset.rev = String(received);
     img.hidden = false;
@@ -93,9 +93,9 @@ async function refresh() {
     document.getElementById('domain').textContent = 'ROS domain ' + state.domain;
     if (deadline && performance.now() >= deadline) stopMonitor('Two-minute observation finished.');
     for (const id of Object.keys(names)) display(id, state.streams[id], state.topics[id]);
-    for (const id of Object.keys(actions)) {
+    for (const id of ['detection', 'localmap']) {
       if (!deadline || document.hidden || state.streams[id]?.working || performance.now() < nextRequest[id]) continue;
-      if (id === 'detection' && !(state.streams.camera?.age_s < 10)) continue;
+      if (id === 'detection' && (state.streams.nearest?.working || !(state.streams.camera?.age_s < 10))) continue;
       if (id === 'localmap' && state.topics.scan?.available.length) continue;
       if (nextRequest[id] && state.streams[id]?.error) {
         stopMonitor(names[id] + ' capture failed. See the panel for details.');

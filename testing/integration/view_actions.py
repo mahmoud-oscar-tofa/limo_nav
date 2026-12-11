@@ -17,17 +17,41 @@ ROOT = HERE.parents[1]
 def detect(jpeg):
     bgr = cv2.imdecode(np.frombuffer(jpeg,np.uint8),cv2.IMREAD_COLOR)
     bgr = cv2.resize(bgr,(640,480))
-    raw = cv2.cvtColor(bgr,cv2.COLOR_BGR2RGB).tobytes()
-    process = subprocess.run(['bash',str(HERE/'box_gpu.sh')],input=raw,stdout=subprocess.PIPE,timeout=80,check=True)
-    detection = json.loads(process.stdout)
-    if detection['rgb_sha256'] != hashlib.sha256(raw).hexdigest():
-        raise ValueError('detector frame mismatch')
+    detection = infer(bgr)
     for candidate in detection['candidates']:
         x,y,u,v = map(round,candidate['box'])
         cv2.rectangle(bgr,(x,y),(u,v),(0,195,255),3)
         cv2.putText(bgr,'Box candidate {:.2f}'.format(candidate['score']),(max(1,x),max(22,y-4)),
                     cv2.FONT_HERSHEY_SIMPLEX,.6,(0,195,255),2)
     return bgr, dict(result=detection['status'],candidates=len(detection['candidates']))
+
+
+def infer(bgr):
+    raw = cv2.cvtColor(bgr,cv2.COLOR_BGR2RGB).tobytes()
+    process = subprocess.run(['bash',str(HERE/'box_gpu.sh')],input=raw,stdout=subprocess.PIPE,timeout=80,check=True)
+    detection = json.loads(process.stdout)
+    if detection['rgb_sha256'] != hashlib.sha256(raw).hexdigest():
+        raise ValueError('detector frame mismatch')
+    return detection
+
+
+def nearest_overlay(pair):
+    from nearest_box import rank
+    bgr, depth, intrinsics, skew = pair
+    candidates = infer(bgr)['candidates']
+    estimates, selected = rank(candidates, depth, intrinsics)
+    for index, (candidate, estimate) in enumerate(zip(candidates, estimates)):
+        x, y, right, bottom = map(round, candidate['box'])
+        color = (0, 205, 80) if index == selected else (0, 195, 255)
+        label = 'no depth' if estimate is None else f'{estimate[1]:.2f} m'
+        if index == selected:
+            label = 'Nearest ' + label
+        cv2.rectangle(bgr, (x, y), (right, bottom), color, 3)
+        cv2.putText(bgr, label, (max(0, x), max(22, y-5)), cv2.FONT_HERSHEY_SIMPLEX, .65, color, 2)
+    result = 'nearest candidate' if selected is not None else 'range unresolved' if candidates else 'no candidates'
+    return bgr, dict(result=result, candidates=len(candidates),
+                     nearest_camera_range_m=round(estimates[selected][1], 3) if selected is not None else None,
+                     pair_skew_ms=round(skew, 3), ranges_m=[round(e[1], 3) if e else None for e in estimates])
 
 
 def local_map():

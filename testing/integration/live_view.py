@@ -96,14 +96,21 @@ def receive(role,topic,msg):
 
 class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
-        from view_actions import detect, local_map
-        role={'/detect':'detection','/local-map':'localmap'}.get(self.path)
+        from view_actions import detect, local_map, nearest_overlay
+        from nearest_box import capture_pair
+        role={'/detect':'detection','/local-map':'localmap','/nearest':'nearest'}.get(self.path)
         if not role or self.headers.get('X-Limo-Action')!='observe':
             self.send_error(403)
             return
         with lock:
             if latest.get(role,{}).get('working'):
                 self.send_error(409)
+                return
+            if role=='nearest' and choices.get('camera',{}).get('available'):
+                self.send_error(409,'A ROS camera is active')
+                return
+            if (role in ('nearest','detection') and any(latest.get(k,{}).get('working') for k in ('nearest','detection'))):
+                self.send_error(409,'Detector in use')
                 return
             source=frames.get('camera')
             camera=dict(latest.get('camera',{}))
@@ -120,10 +127,16 @@ class Handler(BaseHTTPRequestHandler):
                 if role=='localmap':
                     with direct_sensor_lock:
                         img,info=local_map()
+                elif role=='nearest':
+                    with direct_sensor_lock:
+                        started=time.monotonic()
+                        pair=capture_pair()
+                    img,info=nearest_overlay(pair)
+                    info['observation_elapsed_s']=round(time.monotonic()-started,2)
                 else:
                     img,info=detect(source)
                     info['camera_frame_age_at_completion_s']=round(time.monotonic()-camera['received'],2)
-                payload=encode('.jpg' if role=='detection' else '.png',img)
+                payload=encode('.png' if role=='localmap' else '.jpg',img)
                 with lock:
                     latest[role]=dict(info,received=time.monotonic(),working=False)
                     frames[role]=payload
@@ -147,13 +160,13 @@ class Handler(BaseHTTPRequestHandler):
                 content=json.dumps(dict(domain=os.getenv('ROS_DOMAIN_ID','0'),topics=choices,
                     streams={k:dict(v,age_s=round(time.monotonic()-v['received'],2)) for k,v in latest.items()})).encode()
             mime='application/json'
-        elif path in ('/camera','/map','/scan','/detection','/localmap'):
+        elif path in ('/camera','/map','/scan','/detection','/localmap','/nearest'):
             with lock:
                 content=frames.get(path[1:])
             if content is None:
                 self.send_error(404)
                 return
-            mime='image/jpeg' if path in ('/camera','/detection') else 'image/png'
+            mime='image/jpeg' if path in ('/camera','/detection','/nearest') else 'image/png'
         else:
             self.send_error(404)
             return

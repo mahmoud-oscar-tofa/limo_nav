@@ -8,6 +8,8 @@ Mahmoud completed the stationary rear-target test. At the entered 60 cm, 0/51 ba
 
 The [five-stage final integration plan](FINAL_INTEGRATION.md) includes one command to rehearse text grounding, YOLO and LeLaN, mapping, obstacle handling and Nav2 navigation. The [025 experiment](experiments/EXP_INTEGRATION_025/procedure.md) verified a detected cup, three rejected requests, a generated map, direct and detour paths, and an impassable barrier. Model inference used archived real images. Tracking and mapping used a synthetic room. The physical integration milestone remains open.
 
+The [black-box round trip and real dashboard](experiments/EXP_BOX_RETURN_026/procedure.md) add a bounded out-of-view search, stop at the box and return to the saved start in simulation. The real camera viewer runs over SSH port 8766. Physical driving is pending commissioning.
+
 ## 1. Find the correct checkout
 
 A new terminal or Remote-SSH window on the **same Jetson** can reuse the files on its disk. The previous shell's environment, current directory, GUI session and running processes are session-specific. On a **different computer**, start with the published Git branch and replay the numeric records. GPU inference, camera capture and chassis work each require additional hardware or assets. Use your existing authorized SSH access or the lab's current connection instructions. Credentials and connection endpoints belong with the lab.

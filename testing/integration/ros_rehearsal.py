@@ -1,4 +1,5 @@
 """Private ROS integration fixture. Only synthetic scans, transforms, maps and planner actions."""
+from contextlib import contextmanager
 import copy
 import itertools
 import json
@@ -200,6 +201,22 @@ def main():
         return
     safety = check_safety(report, Limits(**json.loads(Path('/limits.json').read_text())))
     goal = fixture_goal(target)
+    with ros_stack():
+        fixture = Rehearsal()
+        grid = fixture.map_room()
+        routes = fixture.routes(grid, goal)
+        print(json.dumps(dict(source='synthetic range and odometry on Jetson', frame=grid.header.frame_id,
+                              resolution_m=grid.info.resolution, width=grid.info.width, height=grid.info.height,
+                              free_cells=grid.data.count(0), occupied_cells=grid.data.count(100),
+                              origin_xy=[grid.info.origin.position.x, grid.info.origin.position.y],
+                              cells_rle=[[v,sum(1 for _ in group)] for v,group in itertools.groupby(grid.data)],
+                              room_dimensions_m=[5,4], selected=target['name'], prompt=report['prompt'],
+                              goal_xy_m=goal, safety=safety, command_publications=0,
+                              routes=routes), indent=2))
+
+
+@contextmanager
+def ros_stack():
     rclpy.init()
     proc = []
     try:
@@ -213,17 +230,7 @@ def main():
             ('nav2_planner/planner_server', ['--params-file','/testing/integration/planner.yaml'])]:
             proc.append(subprocess.Popen(['/opt/ros/jazzy/lib/'+executable,'--ros-args',*args],
                                          stdout=sys.stderr, stderr=sys.stderr))
-        fixture = Rehearsal()
-        grid = fixture.map_room()
-        routes = fixture.routes(grid, goal)
-        print(json.dumps(dict(source='synthetic range and odometry on Jetson', frame=grid.header.frame_id,
-                              resolution_m=grid.info.resolution, width=grid.info.width, height=grid.info.height,
-                              free_cells=grid.data.count(0), occupied_cells=grid.data.count(100),
-                              origin_xy=[grid.info.origin.position.x, grid.info.origin.position.y],
-                              cells_rle=[[v,sum(1 for _ in group)] for v,group in itertools.groupby(grid.data)],
-                              room_dimensions_m=[5,4], selected=target['name'], prompt=report['prompt'],
-                              goal_xy_m=goal, safety=safety, command_publications=0,
-                              routes=routes), indent=2))
+        yield
     finally:
         for child in proc:
             child.terminate()

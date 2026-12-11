@@ -2,7 +2,7 @@
 import math
 
 
-def track(grid, points, start, goal):
+def track(grid, points, start, goal, *, initial_yaw=0., observe=None):
     # The published classroom rectangular footprint plus padding fits this disc.
     radius = math.hypot(.161, .11) + .01
     info = grid.info
@@ -23,15 +23,18 @@ def track(grid, points, start, goal):
         return False
 
     x, y = start
-    yaw, distance, index = 0., 0., 0
+    yaw, distance, index = initial_yaw, 0., 0
     dt = .1
     for step in range(2500):
         if occupied(x, y):
-            raise ValueError('simulated footprint intersects an occupied or unknown cell')
+            raise ValueError(f'simulated footprint intersects an occupied or unknown cell at {(x, y)} on step {step}')
+        if observe is not None:
+            observe(x, y, yaw, step)
         remaining = math.hypot(goal[0]-x, goal[1]-y)
         if remaining <= .06:
             return dict(simulated_seconds=round(step*dt,1), traveled_m=round(distance,3),
-                        endpoint_error_m=round(remaining,3), footprint_radius_m=round(radius,4))
+                        endpoint_error_m=round(remaining,3), footprint_radius_m=round(radius,4),
+                        final_xy=[x,y], final_yaw=yaw)
         while index < len(points)-1 and math.hypot(points[index].x-x, points[index].y-y) <= .15:
             index += 1
         direction = math.atan2(points[index].y-y, points[index].x-x) - yaw

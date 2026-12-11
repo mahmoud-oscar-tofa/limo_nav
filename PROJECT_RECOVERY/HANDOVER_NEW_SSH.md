@@ -6,6 +6,8 @@
 
 Mahmoud completed the stationary rear-target test. At the entered 60 cm, 0/51 baseline scans and 0/52 panel scans met the three-beam target criterion. Close rear returns persisted in 47/51 and 50/52 scans. The operator first described almost 100 cm, so actual placement is uncertain. Replay at 100 cm also gave zero supported scans. Both release checks passed. [Recorded outcome](experiments/EXP_REAR_TARGET_024/procedure.md#operator-run-on-11-december)
 
+The [five-stage final integration plan](FINAL_INTEGRATION.md) includes one command to rehearse text grounding, YOLO and LeLaN, mapping, obstacle handling and Nav2 navigation. The [025 experiment](experiments/EXP_INTEGRATION_025/procedure.md) verified a detected cup, three rejected requests, a generated map, direct and detour paths, and an impassable barrier. Model inference used archived real images. Tracking and mapping used a synthetic room. The physical integration milestone remains open.
+
 ## 1. Find the correct checkout
 
 A new terminal or Remote-SSH window on the **same Jetson** can reuse the files on its disk. The previous shell's environment, current directory, GUI session and running processes are session-specific. On a **different computer**, start with the published Git branch and replay the numeric records. GPU inference, camera capture and chassis work each require additional hardware or assets. Use your existing authorized SSH access or the lab's current connection instructions. Credentials and connection endpoints belong with the lab.

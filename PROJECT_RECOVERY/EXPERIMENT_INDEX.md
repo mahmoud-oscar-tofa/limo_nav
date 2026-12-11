@@ -61,3 +61,7 @@ Use a new ID and a fresh destination for each experiment. Keep raw samples and o
 A scanner-only test on limo003367 obtained 51 full-width scans with 63–87 valid rear returns per scan. All 51 triggered the existing turn stop on a near return (0.03–0.06 m). The forward gap remained above 5° on every scan. The source of those near returns and physical braking are open. [Stock-profile replay](experiments/EXP_COVERAGE_022/procedure.md) · [Expanded-profile physical test](experiments/EXP_SCAN_WIDTH_023/procedure.md)
 
 Mahmoud completed the stationary rear-target test. At the entered 60 cm, 0/51 baseline scans and 0/52 panel scans met the three-beam target criterion. Close rear returns persisted in 47/51 and 50/52 scans. The operator first described almost 100 cm, so actual placement is uncertain. Replay at 100 cm also gave zero supported scans. Both release checks passed. [Recorded outcome](experiments/EXP_REAR_TARGET_024/procedure.md#operator-run-on-11-december)
+
+## Final integration rehearsal, 11 December
+
+The [five-stage final integration plan](FINAL_INTEGRATION.md) includes one command to rehearse text grounding, YOLO and LeLaN, mapping, obstacle handling and Nav2 navigation. The [025 experiment](experiments/EXP_INTEGRATION_025/procedure.md) verified a detected cup, three rejected requests, a generated map, direct and detour paths, and an impassable barrier. Model inference used archived real images. Tracking and mapping used a synthetic room. The physical integration milestone remains open.

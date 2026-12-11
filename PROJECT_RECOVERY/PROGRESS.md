@@ -59,3 +59,7 @@ This planning split groups the proposal's deliverables. The proposal assigns no 
 | 3. Demonstrate and compare approaches | Trial planner, scorer and some edge benchmarks exist. Zero documented held-out physical approach trials. | Repeat matched trials of the pretrained, locally fine-tuned and optimized models. Report selection and approach success, collision/intervention rates and the matched edge metrics. |
 
 The most direct schedule improvement is to resolve the baseline with the course/team in parallel with supervised chassis commissioning. A single audited teleoperation recording then checks the data pipeline before collection scales. [Proposal scope](PROJECT_SPEC.md) · [Requirements](REQUIREMENTS_TRACEABILITY.md) · [Physical stop readiness](analysis/chassis_stop_readiness.md)
+
+## Final integration rehearsal, 11 December
+
+The [five-stage final integration plan](FINAL_INTEGRATION.md) includes one command to rehearse text grounding, YOLO and LeLaN, mapping, obstacle handling and Nav2 navigation. The [025 experiment](experiments/EXP_INTEGRATION_025/procedure.md) verified a detected cup, three rejected requests, a generated map, direct and detour paths, and an impassable barrier. Model inference used archived real images. Tracking and mapping used a synthetic room. The physical integration milestone remains open.

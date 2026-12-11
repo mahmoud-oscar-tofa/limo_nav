@@ -51,6 +51,20 @@ def inverse(pose, xy):
     return project((0.,0.,-a), (xy[0]-x,xy[1]-y))
 
 
+def planning_grid(grid):
+    """Pad unknown and occupied cells for the classroom footprint and tracking margin."""
+    planning=copy.deepcopy(grid)
+    cells=np.asarray(grid.data,dtype=np.int8).reshape(grid.info.height,grid.info.width)
+    radius=math.ceil(.24/grid.info.resolution)
+    yy,xx=np.ogrid[-radius:radius+1,-radius:radius+1]
+    kernel=(xx*xx+yy*yy <= radius*radius).astype(np.uint8)
+    mask=cv2.dilate((cells!=0).astype(np.uint8),kernel,borderType=cv2.BORDER_CONSTANT,borderValue=1)
+    padded=cells.copy()
+    padded[(cells==0)&(mask!=0)]=100
+    planning.data=padded.ravel().tolist()
+    return planning
+
+
 class BoxWorld(Rehearsal):
     def __init__(self, mode):
         super().__init__()
@@ -155,15 +169,7 @@ class BoxWorld(Rehearsal):
             require(grid.data[cell(grid,x,y)] == 0, f'unknown/occupied endpoint for {name}: {(x,y)}, value={grid.data[cell(grid,x,y)]}, tf={tf}, start={start}, goal={end}')
         # Protect the full circular footprint plus a tracking margin at the planning boundary.
         # Keep unseen cells hazardous; the independent tracker still checks the original grid.
-        planning=copy.deepcopy(grid)
-        cells=np.asarray(grid.data,dtype=np.int8).reshape(grid.info.height,grid.info.width)
-        radius=math.ceil(.24/grid.info.resolution)
-        yy,xx=np.ogrid[-radius:radius+1,-radius:radius+1]
-        kernel=(xx*xx+yy*yy <= radius*radius).astype(np.uint8)
-        mask=cv2.dilate((cells!=0).astype(np.uint8),kernel,borderType=cv2.BORDER_CONSTANT,borderValue=1)
-        padded=cells.copy()
-        padded[(cells==0)&(mask!=0)]=100
-        planning.data=padded.ravel().tolist()
+        planning=planning_grid(grid)
         if any(planning.data[cell(planning,*point)]!=0 for point in (start,end)):
             print(f'{name} lacks clearance. start={start}, goal={end}',file=sys.stderr)
             return False

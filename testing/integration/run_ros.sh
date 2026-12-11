@@ -5,7 +5,12 @@ here=$(cd -- "$(dirname -- "$0")" && pwd -P)
 root=$(cd -- "$here/../.." && pwd -P)
 report=$(realpath -e "${1:-$root/PROJECT_RECOVERY/experiments/EXP_INTEGRATION_025/visible.json}")
 entry=ros_rehearsal.py
-if [[ ${2:-} == box ]]; then entry=box_mission.py; fi
+case ${2:-default} in
+    default) ;;
+    box) entry=box_mission.py ;;
+    patrol) entry=archive_patrol.py ;;
+    *) echo "Unknown rehearsal mode: $2" >&2; exit 2 ;;
+esac
 image=sha256:ba683c62c16e853ba6bd3fce0d8a1d0bbda43ef8a0ee53dab5e98bc6bef1a4fa
 exec docker run --init --rm --pull never --runtime runc --network none --ipc private \
     --read-only --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" \

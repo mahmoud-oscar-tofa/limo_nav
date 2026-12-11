@@ -67,3 +67,5 @@ Mahmoud completed the stationary rear-target test. At the entered 60 cm, 0/51 ba
 The [five-stage final integration plan](FINAL_INTEGRATION.md) includes one command to rehearse text grounding, YOLO and LeLaN, mapping, obstacle handling and Nav2 navigation. The [025 experiment](experiments/EXP_INTEGRATION_025/procedure.md) verified a detected cup, three rejected requests, a generated map, direct and detour paths, and an impassable barrier. Model inference used archived real images. Tracking and mapping used a synthetic room. The physical integration milestone remains open.
 
 The [black-box round trip and real dashboard](experiments/EXP_BOX_RETURN_026/procedure.md) add a bounded out-of-view search, stop at the box and return to the saved start in simulation. The real camera viewer runs over SSH port 8766. Physical driving is pending commissioning.
+
+[EXP_ARCHIVE_PATROL_027](experiments/EXP_ARCHIVE_PATROL_027/procedure.md) replays the prior assignment's classroom map and four real waypoint coordinates using isolated Nav2 and simulated tracking. All four legs passed.

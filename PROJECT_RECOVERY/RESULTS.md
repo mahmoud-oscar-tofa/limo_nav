@@ -1,5 +1,7 @@
 # Verified results · 11 December 2026
 
+**11 December close.** The 70-second course-sensor session received 640 scans and 177 detector messages. A later operator run produced 35 distinct aligned observations in the last pasted interval. Diagnostics then found zero accepted full-frame box candidates in five new matched frames and rear returns within 6.5 cm in 41/42 scans. The guarded mission issued no goal. [Streaming record](experiments/EXP_FINAL_029/stationary-sensors.json) · [Operator output](experiments/EXP_DIAG_030/operator-run.json) · [Detector](experiments/EXP_DIAG_030/detector.md) · [LiDAR](experiments/EXP_DIAG_030/procedure.md)
+
 **On-device inference.** An Orin Nano ran a real language-conditioned LeLaN policy on recorded RGB and text through PyTorch and TensorRT. The weights were Stanford's external Mobiπ simulation fine-tune. Each configuration yielded 24 finite planar action pairs. Both full-precision and optimized inference selected the correct initial turn for four of eight labeled public cases (two independent photographs with held-fixed prompt swaps and mirroring). This measures image bearing; it cannot measure physical approach.
 
 | Measured interval | Configuration | Mean ms | P95 ms | Capacity Hz |

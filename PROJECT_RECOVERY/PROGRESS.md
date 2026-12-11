@@ -1,5 +1,7 @@
 # Session log · 11 Dec 2026 · Asia/Shanghai
 
+**End-of-day milestone.** Phase 2 is active. The latest operator run supplied fresh linked sensor observations but stopped at mission readiness. Five detector replays and a 42-scan sector sample now locate separate perception and turn-clearance blockers. [Resume here](HANDOVER_NEW_SSH.md) · [Complete experiment records](EXPERIMENT_INDEX.md) · [End-of-day verification](test_logs/20261211-handoff-verification.md)
+
 **Live LeLaN on the Jetson.** One supervised frame and the instruction “chair” produced 24 predictions through the real hybrid policy. The frame digest matched across the camera and model processes. Predictions were recorded without actuation. [Evidence](experiments/EXP_VLA_006/live-20261211T110906Z-6f2pftgu/outcome.md)
 
 **18:57–19:05 local.** Three individually approved, supervised, single-camera attempts on limo003367. OpenCV timed out; native YUYV reached stream startup but returned no frame; the manufacturer-profile MJPEG attempt passed. One live frame was validated and discarded. No wheel commands were sent. [Acquisition evidence](experiments/EXP_RGB_005/run-20261211T110414Z-7s_tjeig/outcome.md)

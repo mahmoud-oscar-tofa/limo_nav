@@ -33,3 +33,11 @@
 **EXP_SHADOW_014, stale first camera buffer.** The Dabai sequence-zero frame was already 264.12 ms old when dequeued. The policy output arrived 1.89 ms before the decision, but its source frame was then 414.36 ms old. The evaluator withheld the predicted turn and retained the failed observation. [Original measurements](experiments/EXP_SHADOW_014/live-20261211T120913Z-f3dsuns4/outcome.md)
 
 **Installed base driver shutdown in EXP_ROUTE_020.** With only a private in-container pseudo-terminal and a software recorder, the classroom executable produced the expected command and zero packets. It subsequently exited with SIGABRT during the SIGINT shutdown check and emitted no further serial frames. The unmodified classroom executable and physical controller remain distinct systems. [Raw test and shutdown evidence](experiments/EXP_ROUTE_020/procedure.md)
+
+## Final operator run and follow-up
+
+| Symptom | Evidence and next diagnostic |
+|---|---|
+| A visible dark case produced an empty overlay | All five full-frame positive proposals in the inspected region with the strongest score passed confidence, but their dark-pixel fractions were below 0.50. More zoom raised scores and acceptance stayed at zero. Evaluate lighting and distractors with independent labels. [Detector diagnosis](experiments/EXP_DIAG_030/detector.md) |
+| The scan stream was fresh and readiness still reported `lidar_stop` | On 42 live scans, the right-sector minimum was 22.9–25.7 cm. In 41 scans, the rear sector also contained a return within 6.5 cm. Both sectors were within the full-turn 40 cm limit on every scan. Identify the physical surfaces and mount. [Clearance measurements](experiments/EXP_DIAG_030/procedure.md) |
+| `check && mission` returned to the shell before a turn | The conjunctive command stopped at the failed readiness check. The registered sensor graph alone lacks the commissioned base, stop chain, map, transforms and Nav2 actions. [Operator record](experiments/EXP_DIAG_030/operator-run.json) · [Motion dependencies](experiments/EXP_FINAL_029/procedure.md) |

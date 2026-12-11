@@ -21,13 +21,14 @@ case "$mode" in
         exec /usr/bin/python3 -B "$here/final_vision.py" "$@" ;;
     rehearse)
         network=(--network none); domain=97; entry=final_fixture.py ;;
+    clearance) domain=93; entry=course_clearance.py ;;
     check) domain=${LIMO_COURSE_DOMAIN:-93} ;;
     mission)
         domain=${LIMO_COURSE_DOMAIN:-93}
         [[ $(hostname) == limo003367 && -t 0 ]] || { echo 'Physical mode requires the robot and a supervised terminal.' >&2; exit 2; }
         terminal=(-it --mount 'type=bind,src={supervisor_dir},dst=/supervisor,readonly')
         runner=(/usr/bin/python3 -B "$here/final_supervisor.py") ;;
-    *) echo 'Usage: final_test.sh [check|sensors|vision|rehearse|mission]' >&2; exit 2 ;;
+    *) echo 'Usage: final_test.sh [check|clearance|sensors|vision|rehearse|mission]' >&2; exit 2 ;;
 esac
 image=sha256:ba683c62c16e853ba6bd3fce0d8a1d0bbda43ef8a0ee53dab5e98bc6bef1a4fa
 args=(--rm --init --pull never --runtime runc --ipc private --read-only --cap-drop ALL --security-opt no-new-privileges

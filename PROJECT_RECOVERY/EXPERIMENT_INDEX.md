@@ -1,9 +1,12 @@
 # Experiment index
 
-For the sequence of events, see the [session record](SESSION_RECORD_2026-12-11.md). The latest physical test was [EXP_STREAM_021](experiments/EXP_STREAM_021/procedure.md). The final corrected-driver result belongs to a [private serial fixture](experiments/EXP_ROUTE_020/shutdown.md).
+For the sequence of events, see the [session record](SESSION_RECORD_2026-12-11.md). The latest stationary diagnostics are [EXP_DIAG_030 LiDAR](experiments/EXP_DIAG_030/procedure.md) and [EXP_DIAG_030 detector](experiments/EXP_DIAG_030/detector.md). The last LeLaN streaming experiment was [EXP_STREAM_021](experiments/EXP_STREAM_021/procedure.md). The final corrected-driver result belongs to a [private serial fixture](experiments/EXP_ROUTE_020/shutdown.md).
 
 | ID | Input, experiment and status | Evidence |
 |---|---|---|
+| EXP_NEAREST_028 | Stationary registered RGB-D measurement of one visible box. | [Physical observations](experiments/EXP_NEAREST_028/procedure.md) |
+| EXP_FINAL_029 | Synthetic signed sweep and return, physical stationary sensor integration, blocked physical course. | [Runbook](experiments/EXP_FINAL_029/procedure.md) · [Real stream results](experiments/EXP_FINAL_029/stationary-sensors.json) |
+| EXP_DIAG_030 | Five subsequent real camera frames plus controls, 42 live scans, operator terminal evidence. | [Rejection analysis](experiments/EXP_DIAG_030/detector.md) · [Clearance](experiments/EXP_DIAG_030/procedure.md) · [Operator excerpt](experiments/EXP_DIAG_030/operator-run.json) |
 | Historical · lab and assignment | Prior group's odometry, mapping, wall following and obstacle avoidance. Separate robot and course. | [Inventory and media](REFERENCE_INVENTORY.md) |
 | Historical · detector timings | Reanalysis of 2 × 600 saved samples; historical model-only YOLO26n, two sessions. | [Recalculated metrics](evidence/references/historical_reanalysis.json) |
 | Historical · cloud LeLaN | Earlier CPU GitHub runs, 4/8 initial turn matches, externally fine-tuned Mobiπ weights. | [Previous run report](../code/edge_benchmark/results/lelan_mobipi_public_bearings.md) |

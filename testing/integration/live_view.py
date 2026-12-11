@@ -198,7 +198,9 @@ def main():
     node=rclpy.create_node('limo_readonly_view')
     subs={}
     def discover():
-        topics=dict(node.get_topic_names_and_types())
+        # A readiness probe contributes subscriptions, but supplies no sensor data.
+        topics={name: types for name,types in node.get_topic_names_and_types()
+                if node.count_publishers(name)>0}
         for role,(cls,typ) in TYPES.items():
             specified=getattr(args,role)
             options=sorted(t for t,ts in topics.items() if typ in ts)

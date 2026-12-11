@@ -15,3 +15,5 @@ The first command writes a timing row for a fixed CPU workload. The second score
 | Capture the Jetson's installed software, memory and power mode | [Device checklist](code/edge_deploy/README.md) |
 | Score recorded trials, including timing and safety interventions | [Evaluation protocol](testing/evaluation/PROTOCOL.md) · [ROS 2 MCAP import](testing/evaluation/MCAP.md) |
 | Score the proposal’s visible-object approach trials | [Approach scoring and paired comparisons](testing/evaluation/APPROACH.md) · [Edge decision record](docs/edge_decisions.md) |
+
+For the active robot audit, reproducible LeLaN measurements, test approvals and continuation instructions, start with the [recovery index](PROJECT_RECOVERY/README.md) and [operating agreement](AGENTS.md).

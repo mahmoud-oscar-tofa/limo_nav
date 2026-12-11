@@ -94,11 +94,32 @@ def load_policy(weights):
     return model.float().eval()
 
 
+def process_observation(rgb):
+    from torchvision.transforms import functional as transforms
+
+    tensor = transforms.to_tensor(rgb.resize((224, 224)))
+    return transforms.normalize(tensor, [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]).unsqueeze(0)
+
+
+def predict_actions(model, observation, tokens):
+    import torch
+
+    embedding = model("text_encoder", inst_ref=tokens)
+    condition = model("vision_encoder", obs_img=observation, feat_text=embedding.float())
+    v, w = model("dist_pred_net", obsgoal_cond=condition)
+    return torch.stack((v, w), dim=-1)
+
+
+def bearing(angular):
+    if abs(angular) <= STRAIGHT_BAND_RAD_S:
+        return "straight"
+    return "left" if angular > 0 else "right"
+
+
 def evaluate(out, weights, checkpoint_label):
     import clip
     import torch
     from PIL import Image, ImageOps
-    from torchvision import transforms
 
     torch.set_num_threads(2)
     torch.manual_seed(0)
@@ -106,10 +127,6 @@ def evaluate(out, weights, checkpoint_label):
     if checkpoint_label == "stanford-mobipi-external-finetune" and checkpoint_sha256 != STANFORD_CHECKPOINT_SHA256:
         raise ValueError("Stanford checkpoint differs from the first verified run")
     model = load_policy(weights)
-    process = transforms.Compose([
-        transforms.ToTensor(),
-        transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
-    ])
     rows = []
     for case in json.loads((out / "cases.json").read_text()):
         path = out / "inputs" / (case["scene"] + ".jpg")
@@ -119,23 +136,18 @@ def evaluate(out, weights, checkpoint_label):
             rgb = image.convert("RGB")
             if case["mirrored"]:
                 rgb = ImageOps.mirror(rgb)
-            observation = process(rgb.resize((224, 224))).unsqueeze(0)
+            observation = process_observation(rgb)
         tokens = clip.tokenize([case["prompt"]])
         repeated = []
         with torch.inference_mode():
             for _ in range(2):
-                embedding = model("text_encoder", inst_ref=tokens)
-                condition = model("vision_encoder", obs_img=observation, feat_text=embedding.float())
-                v, w = model("dist_pred_net", obsgoal_cond=condition)
-                actions = torch.stack((v, w), dim=-1)
+                actions = predict_actions(model, observation, tokens)
                 if actions.shape != (1, 24, 2) or not torch.isfinite(actions).all():
                     raise ValueError("Invalid prediction shape or non-finite output")
                 repeated.append(actions[0])
         torch.testing.assert_close(repeated[0], repeated[1], rtol=0, atol=1e-6)
         linear, angular = repeated[0][0].tolist()
-        predicted = "straight"
-        if abs(angular) > STRAIGHT_BAND_RAD_S:
-            predicted = "left" if angular > 0 else "right"
+        predicted = bearing(angular)
         rows.append(dict(**case, first_linear_m_s=linear, first_angular_rad_s=angular,
                          predicted=predicted, bearing_match=(predicted == case["expected"]),
                          actions_m_s_rad_s=repeated[0].tolist()))

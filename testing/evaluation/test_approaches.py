@@ -76,6 +76,15 @@ class ApproachTests(unittest.TestCase):
         self.assertEqual(summary["navigation_success"]["passed"], 0)
         self.assertEqual(summary["navigation_success"]["observed"], 2)
 
+    def test_safety_rate_distinguishes_zero_from_missing_coverage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sheet = Path(tmp) / "incomplete.csv"
+            rewrite(sheet, lambda rows: rows[0].update(interventions=""))
+            baseline = self.report(sheet)["by_config"]["synthetic-baseline"]
+        self.assertEqual(baseline["safety_intervention_rate"]["missing"], 1)
+        self.assertEqual(baseline["safety_intervention_rate"]["observed"], 1)
+        self.assertEqual(baseline["safety_intervention_rate"]["rate"], 1.0)
+
     def test_passing_target_without_stopping_fails_navigation(self):
         with tempfile.TemporaryDirectory() as tmp:
             sheet = Path(tmp) / "drove_past.csv"

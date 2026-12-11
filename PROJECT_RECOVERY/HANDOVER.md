@@ -1,0 +1,19 @@
+# Resume here
+
+**State at close of engineering work, 11 Dec 2026.** Phase 0 and the Phase 3 scope review are complete. Phase 9 has measured Jetson policy and TensorRT milestones. Phase 1 is blocked after a canceled precheck; phases 7–11 still need original pretrained weights or an approved baseline change, real expert demonstrations and supervised integration/evaluation.
+
+| Location on this robot | Contents |
+|---|---|
+| /home/student/limo_nav_mahmoud_session | Private authorized Mahmoud_Dev checkout with new work. Base 48ab43bbb8f70ca0be0a05a1e7a314a69bafd3e7. It has its own Git index/objects. Inspect current status before editing. |
+| /home/student/limo_nav | Supplied, separately occupied checkout and the five untracked original references. No edits to these inputs or to this checkout were required. |
+| PROJECT_RECOVERY/test_logs/session-files.txt | Full list of source, docs and compact evidence changed during this session. No weights or camera recordings included. |
+| PROJECT_RECOVERY/model_manifests/lelan.md and ARTIFACT_MANIFEST.md | Current source/weight locations, checksums, image identity, engine build, private reference extraction and restore procedure. |
+| PROJECT_RECOVERY/experiments/EXP_TRAIN_FIXTURE_001/artifact-location.txt | Private synthetic rehearsal dataset/checkpoint location. Never select this checkpoint as the robot's navigation policy. |
+
+1. Read AGENTS.md, PROJECT_SPEC, ROADMAP, PROGRESS, DECISIONS and FAILURE_REGISTRY. Verify workspace/branch/upstream/dirty files, isolation and actual robot. Read the approval register. EXP_SENSOR_001 is **closed**; the user confirmed presence, but prerequisites failed and zero sensor samples were taken.
+2. Repeat offline tests using the documented package path. The most recent full suite passed 66 checks. Recompute the precision comparisons from the two sets of raw blocks or reproduce archival data with a fresh output directory. Original weights were inaccessible to both the session and user. Do not silently relabel Stanford initialization.
+3. **Next engineering dependency.** With Tofa and operator identify one explicit deployment profile, discovery settings, independently inhibited propulsion, sensor-only startup, separate expert/filtered topics and robot-side stop semantics. School launch files couple base/odom/IMU; classroom input watchdog is not LiDAR supervision. Before proposing even a stationary observation confirm its prerequisites can be met. No current approval covers a retry, a software bring-up that can drive, or physical movement.
+4. Ask Person A and the course supervisor to locate or approve an alternative to the original author weights; no change has yet been approved. Once real demonstrations exist, validate time alignment/splits, measure stopping coverage, train, and compare the identical local fine-tune before/after optimization. The offline replay shows the model can command motion toward an absent object. A target confirmation and independent safety route must be validated before any physical approach.
+5. For a second device restore from approved Git content plus private artifacts using SETUP_GUIDE.md. The user approved the reviewed commit and push for this session, excluding all five original reference files. Approved commit message: `Validate Jetson LeLaN inference and add reproducible LIMO-NAV recovery`; sole destination `origin/Mahmoud_Dev`. No physical, system or credentials approval is implied.
+
+**Local recovery validation.** The private directory /home/student/.local/share/limo-recovery-20261211.Po3KH0Qa holds a source snapshot, an archive checksum receipt, an independent restored checkout and its test transcript. The restored checkout passed all 66 tests. This was a same-host reconstruction; a different Jetson still needs its own environment/hardware audit. The final package including these handover notes is limo-nav-session-final.tar.gz in that directory. Keep the receipt with a separately verified copy.

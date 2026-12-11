@@ -21,3 +21,7 @@ Use this inventory for issue [#26](https://github.com/mahmoud-oscar-tofa/limo_na
 5. **Validate the model handoff.** For the GitHub workflow, run a YOLO26 prediction on a fixed local test image and Moonshine on a known 16 kHz mono WAV. Record the model revision, expected target or transcript, observed output and device. These checks and the captured environment establish the pins for a reproducible installation on this image.
 
 To exercise just the inventory on a development workstation, use step 1. Its RAM field is total system memory visible to Linux. Runtime memory measurements belong to the inference benchmark.
+
+## Inspect the current robot
+
+Run `bash PROJECT_RECOVERY/scripts/inspect_environment.sh NEW_DIRECTORY` to capture host, Docker image and sensor-device metadata. Each run creates a fresh directory. The inventory includes command exit codes for missing utilities and permission failures. For a CUDA driver check independent of PyTorch, run `python3 code/edge_deploy/preflight.py --check-driver`. An NVPM permission error alongside a mode label marks the power query as partial. The [environment audit](../../PROJECT_RECOVERY/ENVIRONMENT_AUDIT.md) records the first host observations and the separate ROS graph discovery procedure.

@@ -47,3 +47,7 @@ python code/edge_benchmark/bench.py --kind lightnav --scope end-to-end \
 ```
 
 The clip decoder and episode handling were checked with a generated video and a test double for the predictor. Inference with the released LightNav weights is pending a compatible model environment and checkpoint.
+
+## LeLaN on Jetson
+
+Use the single-frame runner for an offline synchronized FP32/AMP comparison. It requires the resolved checkpoint SHA-256, pinned image cases and an existing GPU-capable PyTorch runtime. The measured outputs extend the public CPU bearing experiment to Jetson. [Weights and runnable commands](../../PROJECT_RECOVERY/model_manifests/lelan.md) · [Results and raw evidence](../../PROJECT_RECOVERY/benchmark_results/README.md)

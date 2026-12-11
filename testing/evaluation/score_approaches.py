@@ -91,6 +91,8 @@ def report(path):
             trials=len(runs), target_selection=rates([r["target_selection"] for r in runs]),
             navigation_success=rates([r["navigation_success"] for r in runs]),
             collision_rate=rates([r["collision"] for r in runs]),
+            safety_intervention_rate=rates([None if r["interventions"] is None else r["interventions"] > 0
+                                            for r in runs]),
             interventions_per_trial=measurements([r["interventions"] for r in runs]),
             interventions_per_metre=dict(observed=len(covered), total_interventions=interventions,
                                         total_metres=metres, rate=interventions/metres if metres else None),

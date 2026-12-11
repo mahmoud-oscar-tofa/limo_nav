@@ -2,6 +2,7 @@
 """Report the current Jetson/software inventory as JSON (Python 3.8+)."""
 
 import argparse
+import ctypes
 import datetime
 import json
 import os
@@ -56,7 +57,25 @@ def power_mode():
         return {"status": "query_failed"}
     if result.returncode or not result.stdout.strip():
         return {"status": "query_failed", "exit_code": result.returncode}
-    return {"status": "observed", "output": result.stdout.strip()}
+    output = "\n".join(filter(None, (result.stdout.strip(), result.stderr.strip())))
+    status = "partial" if "NVPM ERROR" in output else "observed"
+    return {"status": status, "output": output}
+
+
+def driver_check():
+    """Probe the host driver API independently of a PyTorch installation."""
+    try:
+        cuda = ctypes.CDLL("libcuda.so.1")
+        count, version = ctypes.c_int(), ctypes.c_int()
+        for name, argument in (("cuInit", 0), ("cuDeviceGetCount", ctypes.byref(count)),
+                               ("cuDriverGetVersion", ctypes.byref(version))):
+            code = getattr(cuda, name)(argument)
+            if code:
+                return {"status": "failed", "function": name, "code": code}
+        return {"status": "passed" if count.value > 0 else "no_devices",
+                "device_count": count.value, "driver_api_version": version.value}
+    except (OSError, AttributeError) as error:
+        return {"status": "unavailable", "detail": str(error)}
 
 
 def cuda_check():
@@ -76,6 +95,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check-cuda", action="store_true",
                         help="also run a PyTorch CUDA calculation; return 1 if it fails")
+    parser.add_argument("--check-driver", action="store_true",
+                        help="also initialize the CUDA driver and count devices")
     args = parser.parse_args()
     linux_release = read_text("/etc/os-release") or ""
     os_name = next((line.split("=", 1)[1].strip('"') for line in linux_release.splitlines()
@@ -88,6 +109,9 @@ def main():
     l4t = read_text("/etc/nv_tegra_release")
     report = {
         "captured_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "hostname": platform.node(), "cpu_count": os.cpu_count(),
+        "mem_available_kib": next((int(line.split()[1]) for line in memory.splitlines()
+                                  if line.startswith("MemAvailable:")), None),
         "board_model": board, "l4t_release": l4t.splitlines()[0] if l4t else None,
         "architecture": platform.machine(), "kernel": platform.release(),
         "os": os_name, "python": platform.python_version(),
@@ -98,10 +122,12 @@ def main():
         "debian_packages": installed_nvidia_packages(),
         "python_packages": {name: package_version(name) for name in packages},
         "power_mode": power_mode(),
+        "driver_probe": driver_check() if args.check_driver else {"status": "skipped"},
         "cuda_probe": cuda_check() if args.check_cuda else {"status": "skipped"},
     }
     print(json.dumps(report, indent=2, sort_keys=True))
-    return int(args.check_cuda and report["cuda_probe"]["status"] != "passed")
+    return int((args.check_cuda and report["cuda_probe"]["status"] != "passed")
+               or (args.check_driver and report["driver_probe"]["status"] != "passed"))
 
 
 if __name__ == "__main__":

@@ -23,7 +23,19 @@ def eligible(name):
         return name in {"AGENTS.md", "README.md", ".gitignore"}
     if name == "PROJECT_RECOVERY/analysis/edge_latency.png":
         return True
+    if (parts[:2] == ("PROJECT_RECOVERY", "experiments") and len(parts) >= 4
+            and parts[2] in {"EXP_SHADOW_014", "EXP_TARGET_019", "EXP_STREAM_021"}
+            and parts[-1] in {"scan.stderr", "camera.stderr", "policy.stderr", "policy.stdout", "detector.stderr"}):
+        return True
+    if (parts[:3] == ("PROJECT_RECOVERY", "experiments", "EXP_RGB_STREAM_016")
+            and parts[-1] in {"stream.stderr", "qvga30.stderr", "vga15.stderr", "vga30.stderr"}):
+        return True
+    if (parts[:3] == ("PROJECT_RECOVERY", "experiments", "EXP_SCAN_009")
+            and parts[-1] in {"scan-profile.png", "scan-profile-wheel-reference.png"}):
+        return True
     extension = PurePosixPath(name).suffix
+    if extension in {".patch", ".sha256", ".c", ".h"} and parts[:2] == ("PROJECT_RECOVERY", "experiments"):
+        return True
     return (parts[0] in {"code", "testing", "docs", "PROJECT_RECOVERY", ".github"}
             and extension in SMALL_FORMATS and (extension != ".env" or name.endswith(".example.env")))
 

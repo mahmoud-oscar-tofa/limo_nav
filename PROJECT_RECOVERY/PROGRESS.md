@@ -1,5 +1,15 @@
 # Session log · 11 Dec 2026 · Asia/Shanghai
 
+**Live LeLaN on the Jetson.** One supervised frame and the instruction “chair” produced 24 predictions through the real hybrid policy. The frame digest matched across the camera and model processes. Predictions were recorded without actuation. [Evidence](experiments/EXP_VLA_006/live-20261211T110906Z-6f2pftgu/outcome.md)
+
+**18:57–19:05 local.** Three individually approved, supervised, single-camera attempts on limo003367. OpenCV timed out; native YUYV reached stream startup but returned no frame; the manufacturer-profile MJPEG attempt passed. One live frame was validated and discarded. No wheel commands were sent. [Acquisition evidence](experiments/EXP_RGB_005/run-20261211T110414Z-7s_tjeig/outcome.md)
+
+## Offline follow-up · 18:00–18:20 local
+
+From published base `2c283be`, reproduced hybrid memory savings, tested concurrent CUDA calls, and checked target-absence and stop-label failures. Rehearsed ROS recording in an isolated synthetic graph, audited installed launch source and prepared a counterbalanced trial schedule. [Phase report](phase_reports/offline_followup.md) · [Changed files](test_logs/away-session-files.txt) · [Suite transcript](test_logs/20261211-away-offline-tests.txt)
+
+## Published work earlier on 11 December
+
 Workspace base 48ab43bbb8f70ca0be0a05a1e7a314a69bafd3e7, branch Mahmoud_Dev. User owns Person B; code and experiments recorded here were AI-assisted. See [handover](HANDOVER.md), [complete file list](test_logs/session-files.txt), [test transcript](test_logs/20261211-final-offline-tests.txt) and experiment-specific raw artifacts.
 
 | Local time (approximate except precheck) | Objective, action and evidence | Outcome and next dependency |
@@ -15,3 +25,19 @@ Commands, version pins, configurations and limits for each experiment are in the
 17:53 Asia/Shanghai — Rebuilt a fresh private, same-branch checkout using the generated source archive and verified its full file inventory and per-member hashes. The restored tree passed the same 66 tests. Both raw benchmark summaries, the eight-frame action/safety replay and historical reference reanalysis reproduced byte-for-byte. The operator's original working tree still listed only its five supplied untracked inputs. Portable snapshot location and limitations are in HANDOVER.
 
 17:54–17:55 Asia/Shanghai — User confirmed Git authorization conditional on actual on-robot LeLaN testing. The measured tests ran on limo003367 with the real LeLaN architecture and the explicitly identified Stanford checkpoint. User explicitly authorized pushing the reviewed commit to origin/Mahmoud_Dev and required keeping all five supplied originals local. The staging check compared exact paths and blobs against their names and SHA-256 digests. The private checkout lacked a Git identity, so the commit uses a command-scoped Codex identity to preserve AI attribution without changing shared settings.
+
+**19:17 Asia/Shanghai, 11 December.** Completed one supervised LiDAR-only attempt. Zero scans. Traced the settings to a mismatch with the classroom profile and an October log naming the Tmini Plus on this robot. [Run record](experiments/EXP_SCAN_007/live-20261211T111418Z-s_mrv93v/outcome.md)
+
+**19:23 Asia/Shanghai, 11 December.** Updated the isolated scanner path to the classroom SDK and dual-channel 230400-baud profile. A hardware-free rehearsal exposed a discovery race and the corrected observer passed. Following separate permission, one supervised scanner-only run delivered 52 valid messages and stopped cleanly. [Live scan result](experiments/EXP_SCAN_008/live-20261211T112332Z-5rw73q2y/outcome.md)
+
+**19:35 Asia/Shanghai, 11 December.** Recorded 52 scans with indexed ranges under separate box-and-wall approval. Preserved partial landmark support, both reference intervals and figure. No wheel commands. [Scene check](experiments/EXP_SCAN_009/live-20261211T113520Z-2yzahwos/outcome.md)
+
+**Phase 2, 11 December.** Recorded operator acceptance of the wheel-referenced measurements, then used two separate recordings for evaluator rejection tests. Exercised the actual Nav2 monitor; fresh all-invalid scans passed. Implemented the scan-validity interlock and reproduced the fix in a device-free 15-phase DDS fixture. The 104-test software suite passed. [Measured integration](experiments/EXP_STOP_INTERLOCK_012/procedure.md)
+
+**20:09–20:13 Asia/Shanghai, 11 December.** Completed a simultaneous on-robot camera, LiDAR and LeLaN observation under the new standing stationary-work authorization. Timing analysis identified a stale first buffer even though the learned output was only 1.89 ms old. A bounded warm selector subsequently withheld an expired frame. [Integration evidence](experiments/EXP_SHADOW_014/live-20261211T120913Z-f3dsuns4/verified.json) · [Repeat](experiments/EXP_SHADOW_014/live-20261211T121250Z-z9_57epq/verified.json)
+
+**20:18–20:21 Asia/Shanghai, 11 December.** Measured both camera-only VGA profiles on hardware, then completed three independent four-buffer integrations with the camera, LiDAR and Stanford LeLaN. All three passed source age and pairing limits. The new source adapter independently rejected all three for unresolved release conditions. [Integrated series](experiments/EXP_SHADOW_014/results.md) · [Source adapter](experiments/EXP_SOURCE_017/procedure.md)
+
+**20:26–20:31 Asia/Shanghai, 11 December.** Extended testing to a second independent chair detector, simulated serial output from the actual classroom driver, and an eight-decision live stationary stream. The streaming detector result arrived inside the time budget. Its highest candidate remained below the preselected score threshold. [Evidence summary](phase_reports/stationary_commissioning.md)
+
+**Session handover and GitHub publication, 11 December.** Mahmoud requested a fresh-SSH recovery guide, a presentation dossier and regular publication of reviewed milestones. The new documents preserve source identities, measurements, branch and environment checks, code entry points, failed attempts, unresolved requirements and scope for supervision. The staged-data audit checks protected artifacts in Git objects; the regression suite now includes four publication checks. The final source/evidence backup for this handover is under `/home/student/.local/share/limo-published-handover.AIk6fU6B/` on the original Jetson, with a creation receipt, readback receipt and verified remote revision recorded alongside it. [Session record](SESSION_RECORD_2026-12-11.md) · [SSH handover](HANDOVER_NEW_SSH.md) · [Presentation guide](PRESENTATION_EVIDENCE.md)

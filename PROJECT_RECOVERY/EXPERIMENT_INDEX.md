@@ -1,5 +1,7 @@
 # Experiment index
 
+For the sequence of events, see the [session record](SESSION_RECORD_2026-12-11.md). The latest physical test was [EXP_STREAM_021](experiments/EXP_STREAM_021/procedure.md). The final corrected-driver result belongs to a [private serial fixture](experiments/EXP_ROUTE_020/shutdown.md).
+
 | ID | Input, experiment and status | Evidence |
 |---|---|---|
 | Historical · lab and assignment | Prior group's odometry, mapping, wall following and obstacle avoidance. Separate robot and course. | [Inventory and media](REFERENCE_INVENTORY.md) |
@@ -13,3 +15,43 @@
 | EXP_SENSOR_001 | Approved; canceled at precheck. No physical acquisition and no motion. | [Approval register](TEST_APPROVALS.md) · [Outcome](experiments/EXP_SENSOR_001/precheck-20261211T093752Z-3AqA4U/outcome.md) |
 
 Use a new ID and a fresh destination for each experiment. Keep raw samples and original failed attempts. Date-based log directories contain UTC offsets; session reporting uses Asia/Shanghai.
+
+## Follow-up experiments on base 2c283be
+
+| ID | Input, result and boundary |
+|---|---|
+| [EXP_HYBRID_MEMORY_002](experiments/EXP_HYBRID_MEMORY_002/procedure.md) | Orin Nano, public prepared RGB/prompt inputs, actual Mobiπ LeLaN. Two instrumented memory blocks per arm and separate default-allocator hit/miss timing. Eager compact text path reproduced actions exactly. First traced CUDA attempt failed. |
+| [EXP_GROUNDING_20261211_CUP](experiments/EXP_GROUNDING_20261211_CUP/procedure.md) | Archived RGB, mirrored views and three text variants. 96 real forward passes. Absence and presence showed overlapping speeds. |
+| [EXP_PRESENCE_20261211_CUP](experiments/EXP_PRESENCE_20261211_CUP/procedure.md) | Detector operating points calibrated on public COCO images; separate held-out images, lookalikes and archived robot transfer. All observations are from files. |
+| [EXP_MASKED_TRAIN_001](experiments/EXP_MASKED_TRAIN_001/procedure.md) | Actual 2-epoch frozen-feature CPU fit and checkpoint restore on explicitly synthetic trajectories. Observed-pair and first-stop support verified. |
+| [EXP_ROUTING_001](experiments/EXP_ROUTING_001/procedure.md) | Offline image-source and route-contract inspection. Rejected all eight synthetic routing faults. Confirmed school base launch enables commanded mode at startup. |
+| [EXP_DDS_FIXTURE_001](experiments/EXP_DDS_FIXTURE_001/procedure.md) | Network-isolated, CPU-only Jazzy ROS 2. Planner command created an MCAP containing the six fixture topics, with 32 messages verified per topic. |
+| [EXP_HYBRID_STREAM_003](experiments/EXP_HYBRID_STREAM_003/procedure.md) | Orin Nano, one compact hybrid policy shared by two caller threads on distinct nondefault CUDA streams. All 12 full action horizons matched serial references exactly. |
+| [EXP_SENSOR_002](experiments/EXP_SENSOR_002/precheck-20261211T103822Z-2uo5ctj6/outcome.md) | Stationary sensor startup approved. Canceled before driver startup at the physical-isolation, independent-stop and guard/watchdog checks. Zero robot samples. |
+| [EXP_GUARD_FIXTURE_001](experiments/EXP_GUARD_FIXTURE_001/procedure.md) | Actual installed classroom command guard in private DDS. Missing synthetic input produced a zero after 0.505 s. Abrupt guard termination yielded no later message during the observed interval. No chassis connection. |
+| [EXP_SENSOR_FIXTURE_003](experiments/EXP_SENSOR_FIXTURE_003/procedure.md) | Exercised the actual sensor observer against generated RGB, depth and scan. The first run accepted one callback past the deadline. The corrected observer kept all 591 generated observations within 20 s. |
+| [EXP_SENSOR_LAUNCH_FIXTURE_004](experiments/EXP_SENSOR_LAUNCH_FIXTURE_004/procedure.md) | Real school camera/LiDAR launch files under private DDS with no hardware. Corrected the LiDAR parameter namespace in a temporary overlay and verified the selected baud rate. |
+| [EXP_RGB_003](experiments/EXP_RGB_003/proposal.md) | One approved direct-camera attempt timed out without a frame receipt, exit 137. [Results](experiments/EXP_RGB_003/run-20261211T105739Z-f4y0szgr/outcome.md). |
+| [EXP_RGB_004](experiments/EXP_RGB_004/run-20261211T110124Z-ouze02kh/outcome.md) | One supervised native camera attempt. The stream started and no buffer became ready during the four-second poll. Clean shutdown. |
+| [EXP_RGB_005](experiments/EXP_RGB_005/run-20261211T110414Z-7s_tjeig/outcome.md) | Passed. One real 640×480 MJPEG frame from the robot decoded in memory to RGB8. Pixels discarded; zero wheel commands. |
+| [EXP_VLA_006](experiments/EXP_VLA_006/live-20261211T110906Z-6f2pftgu/outcome.md) | Passed. One live frame delivered to on-device LeLaN for “chair,” yielding 24 finite predicted velocity pairs. No motion output. |
+| [EXP_SCAN_007](experiments/EXP_SCAN_007/live-20261211T111418Z-s_mrv93v/outcome.md) | Failed. The generic 115200-baud profile initialized but timed out during scan startup. Zero ROS scans. The October log on this host identifies a Tmini Plus. |
+| [EXP_SCAN_008](experiments/EXP_SCAN_008/live-20261211T112332Z-5rw73q2y/outcome.md) | Passed. The Tmini Plus supplied 52 fresh ROS scans in five seconds at 10.21 Hz. Six checksum-error lines appeared in the startup second. Zero wheel commands. |
+| [EXP_SCAN_009](experiments/EXP_SCAN_009/live-20261211T113520Z-2yzahwos/outcome.md) | 52 fresh scans. Median central ranges 1.080 m ahead and 0.500 m left. Operator accepted the scene with wheel-referenced measurements. Zero scans met both automatic landmark criteria. |
+| [EXP_STOP_REPLAY_010](experiments/EXP_STOP_REPLAY_010/procedure.md) | Offline Phase 2 replay: separate unsynchronized on-robot observations withheld, then independently tested scan coverage, slowing, stopping and the stop latch. |
+| [EXP_STOP_DDS_011](experiments/EXP_STOP_DDS_011/procedure.md) | Installed Jazzy Nav2 Collision Monitor with the unchanged team configuration, in private DDS. Slowdown, proximity stop and stale-stream stop were observed. Fresh all-NaN scans passed velocity through. |
+| [EXP_STOP_INTERLOCK_012](experiments/EXP_STOP_INTERLOCK_012/procedure.md) | Downstream scan-validity interlock exercised in private DDS against fresh invalid data, old timestamps and missing input. The final output topic is recorder-only. |
+| [EXP_GUI_013](experiments/EXP_GUI_013/live-20261211T120058Z-97_erodf/outcome.md) | One supervised forward RGB frame rendered in a private Qt viewer. Dark case ahead, white wall left, chairs and tables right. Temporary image deleted. |
+| [EXP_SHADOW_014](experiments/EXP_SHADOW_014/proposal.md) | Simultaneous stationary RGB and LiDAR on the physical LIMO, with on-device LeLaN. The camera and scan aligned to 29.48 ms, but input age exceeded the safety limit. A second attempt discarded the stale startup frame. [First run](experiments/EXP_SHADOW_014/live-20261211T120913Z-f3dsuns4/outcome.md) · [Warm retry](experiments/EXP_SHADOW_014/live-20261211T121250Z-z9_57epq/outcome.md) |
+| [EXP_REARM_015](experiments/EXP_REARM_015/procedure.md) | Private ROS 2 DDS on the Jetson. All 11 cases passed. The installed Nav2 monitor preserved the source stamp. Old, duplicate and future-dated commands were rejected, and an explicitly rearmed fresh command reached only the test recorder. |
+| [EXP_RGB_STREAM_016](experiments/EXP_RGB_STREAM_016/procedure.md) | Stationary V4L2 camera-only measurement. At 640×480 MJPEG30, 147 successive buffers after startup had kernel-reported ages within 70 ms. At 15 Hz, 69 did. |
+| [EXP_SOURCE_017](experiments/EXP_SOURCE_017/procedure.md) | File-only replay bound intents to original camera-frame times. The recorded 414 ms old observation and all 13 adverse controls were rejected. A fresh synthetic intent retained its generation time through the independent guard. |
+| [EXP_UVC_018](experiments/EXP_UVC_018/procedure.md) | Preflight only. The alternate libuvc library linked in an isolated software fixture. No physical USB claim was made. |
+
+[EXP_SHADOW_014 confirmation series](experiments/EXP_SHADOW_014/results.md) — All three four-buffer live captures produced timely paired observations and valid 24-action horizons. Every evaluated decision was STOP.
+
+| Experiment | Observation |
+|---|---|
+| [EXP_TARGET_019](experiments/EXP_TARGET_019/results.md) | Real same-frame YOLO26n and Stanford LeLaN. The chair detector had zero candidates at 0.50. Its highest candidate scored 0.291, and both results reached the host at 257.69 ms. |
+| [EXP_ROUTE_020](experiments/EXP_ROUTE_020/procedure.md) | Private PTY test with the installed classroom base executable. Observed the serial motion packet and subsequent zero for rejected input. The stock driver aborted during orderly shutdown. |
+| [EXP_STREAM_021](experiments/EXP_STREAM_021/procedure.md) | Real continuous stationary camera, warmed LeLaN and LiDAR on one sensor lease. Eight sampled decisions met both timing bounds. An independent detector received the exact third frame and returned zero chair candidates at 0.50. |

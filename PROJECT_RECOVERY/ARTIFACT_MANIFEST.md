@@ -1,5 +1,7 @@
 # External artifacts and restoration
 
+The follow-up [compact text export and TensorRT measurements](experiments/EXP_HYBRID_MEMORY_002/procedure.md), [masked synthetic training checkpoint](experiments/EXP_MASKED_TRAIN_001/procedure.md), [presence study](experiments/EXP_PRESENCE_20261211_CUP/procedure.md) and [DDS recording rehearsal](experiments/EXP_DDS_FIXTURE_001/procedure.md) have separate provenance and recovery records. The same-host follow-up archive is listed in the [handover](HANDOVER.md).
+
 The five supplied files are the masters for the reference audit. They were untracked in the user's original checkout. Their individual names, byte sizes and full SHA-256 digests are recorded in [sources.json](evidence/references/sources.json). Selected archive members have exact internal paths, byte sizes and SHA-256 digests in [members.csv](evidence/references/members.csv). The outer hashes also cover members excluded from the index, including archived `.git` metadata, virtual environments, generated caches, simulation models and decorative textures.
 
 | Identifier | Format and origin | Bytes | Recovery and usage |

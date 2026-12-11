@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 from finetune import conditions
-from prepare import file_hash, HORIZON, PERIOD_NS
+from prepare import file_hash, validate_format
 
 
 def check_training_record(record_path, manifest_hash, checkpoint_hash, provenance):
@@ -23,8 +23,7 @@ def evaluate(args):
 
     manifest_path = args.dataset / "manifest.json"
     manifest = json.loads(manifest_path.read_text())
-    if (manifest["format_version"], manifest["horizon"], manifest["period_ns"]) != (1, HORIZON, PERIOD_NS):
-        raise ValueError("incompatible demonstration format")
+    validate_format(manifest)
     if manifest["provenance"] != args.provenance or file_hash(args.weights) != args.weights_sha256:
         raise ValueError("provenance or checkpoint digest mismatch")
     if args.training_record:
@@ -36,17 +35,23 @@ def evaluate(args):
         for traj in manifest["trajectories"]:
             if traj["split"] != "test":
                 continue
-            features, reference = conditions(model, args.dataset, [traj], args.device)
-            errors = []
-            for block, targets in zip(features.split(32), reference.split(32)):
+            features, reference, mask = conditions(model, args.dataset, [traj], args.device, manifest)
+            predictions = []
+            for block in features.split(32):
                 v, w = model("dist_pred_net", obsgoal_cond=block.to(args.device))
-                errors.append((torch.stack([v, w], dim=-1).cpu() - targets).abs())
-            absolute = torch.cat(errors)
-            if not torch.isfinite(absolute).all():
+                predictions.append(torch.stack([v, w], dim=-1).cpu())
+            predicted = torch.cat(predictions)
+            absolute = (predicted[mask] - reference[mask]).abs()
+            first = (predicted[:, 0] - reference[:, 0]).abs()
+            stop = (reference[:, 0] == 0).all(dim=1)
+            if not torch.isfinite(predicted).all() or not torch.isfinite(absolute).all():
                 raise ValueError("nonfinite held-out error")
             rows.append(dict(trajectory_id=traj["trajectory_id"], group_id=traj["group_id"],
-                             windows=len(features), first_action_mae=absolute[:, 0].mean(dim=0).tolist(),
-                             horizon_mae=absolute.mean(dim=(0, 1)).tolist()))
+                             windows=len(features), first_action_mae=first.mean(dim=0).tolist(),
+                             observed_pairs=len(absolute), pairs_per_step=mask.sum(dim=0).tolist(),
+                             first_action_stop_windows=int(stop.sum()),
+                             first_action_stop_mae=first[stop].mean(dim=0).tolist() if stop.any() else None,
+                             horizon_mae=absolute.mean(dim=0).tolist()))
     if not rows:
         raise ValueError("empty held-out split")
     return dict(provenance=args.provenance, manifest_sha256=file_hash(manifest_path),

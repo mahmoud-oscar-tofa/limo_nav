@@ -1,0 +1,8 @@
+{
+  "recorded_at_utc": "2026-12-11T11:14:18.824118+00:00",
+  "experiment": "EXP_SCAN_007",
+  "permission": "do it",
+  "supervisor_reply": "Yes, I\u2019m beside it, ready to supervise, the area is clear, and I can reach the local stop.",
+  "scope": "One stationary scanner-only attempt with 30-second limit and up to five seconds of scan descriptors. No chassis access.",
+  "proposal_sha256": "e0763f684aa1aade25527b0be6b38dc616db8fd6635a9d7a25fbac2abab22d05"
+}

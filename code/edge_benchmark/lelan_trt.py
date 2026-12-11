@@ -8,13 +8,15 @@ from lelan_baseline import bearing, load_policy, save, sha256_file
 
 
 class TrtHead:
-    def __init__(self, path):
+    def __init__(self, path, gpu_allocator=None):
         import tensorrt as trt
         import torch
 
         self.logger = trt.Logger(trt.Logger.WARNING)
         trt.init_libnvinfer_plugins(self.logger, "")
         self.runtime = trt.Runtime(self.logger)
+        if gpu_allocator is not None:
+            self.runtime.gpu_allocator = gpu_allocator
         self.engine = self.runtime.deserialize_cuda_engine(path.read_bytes())
         if self.engine is None:
             raise RuntimeError("TensorRT engine deserialization failed")

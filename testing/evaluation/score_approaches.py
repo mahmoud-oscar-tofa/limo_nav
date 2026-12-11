@@ -10,10 +10,7 @@ from pathlib import Path
 
 from compute_metrics import all_known_true, flag, measurements, number, rates, rows
 
-FIELDS = (
-    "pair_id config expected_object first_object elapsed_s time_limit_s collision "
-    "takeover interventions travelled_m end_reason"
-).split()
+from trial_planner import FIELDS, OUTCOMES, PLAN_FIELDS, canonical_hash, planned_rows, read_plan
 
 
 def nonnegative(row, key):
@@ -67,13 +64,39 @@ def comparison(left, right, configs):
                 left_only_success=left_wins, right_only_success=right_wins, mcnemar_exact_p=p)
 
 
-def report(path):
+def check_planned_row(row, expected):
+    for key in ('plan_sha256', 'condition_id', 'expected_object', 'checkpoint_sha256', 'deployment_sha256'):
+        if row[key] != expected[key]:
+            raise ValueError('record disagrees with plan: ' + key)
+    for key in ('arrival_radius_m', 'time_limit_s'):
+        if number(row[key]) != expected[key]:
+            raise ValueError('record disagrees with plan: ' + key)
+    if row['attempted'] not in ('', '1'):
+        raise ValueError('attempted must be blank or 1')
+    if not row['attempted'] and any(row[key] for key in OUTCOMES):
+        raise ValueError('outcomes entered without marking trial attempted')
+
+
+def report(path, plan_path=None):
     configs = defaultdict(dict)
     conditions = {}
-    for row in rows(path, FIELDS):
+    expected, seen = {}, set()
+    plan = read_plan(plan_path) if plan_path is not None else None
+    if plan is not None:
+        for template in planned_rows(plan):
+            expected[(template['pair_id'], template['config'])] = template
+            configs.setdefault(template['config'], {})
+    for row in rows(path, PLAN_FIELDS if plan is not None else FIELDS):
         pair, config = row["pair_id"], row["config"]
-        if not pair or not config or pair in configs[config]:
+        if not pair or not config or (pair, config) in seen:
             raise ValueError("supply a unique, nonempty pair_id/config combination")
+        seen.add((pair, config))
+        if plan is not None:
+            if (pair, config) not in expected:
+                raise ValueError('pair/config is outside the frozen schedule')
+            check_planned_row(row, expected[pair, config])
+            if not row['attempted']:
+                continue
         result = score(row)
         condition = (row["expected_object"], float(row["time_limit_s"]))
         if conditions.setdefault(pair, condition) != condition:
@@ -97,14 +120,26 @@ def report(path):
             interventions_per_metre=dict(observed=len(covered), total_interventions=interventions,
                                         total_metres=metres, rate=interventions/metres if metres else None),
         )
-    return dict(runs=[r for trials in configs.values() for r in trials.values()], by_config=summaries,
+    result = dict(runs=[r for trials in configs.values() for r in trials.values()], by_config=summaries,
                 paired_comparisons=[comparison(a, b, configs) for a, b in combinations(sorted(configs), 2)])
+    if plan is not None:
+        pending = [dict(pair_id=pair, config=config, condition_id=record['condition_id'],
+                        status='unattempted' if (pair, config) in seen else 'unreported')
+                   for (pair, config), record in expected.items() if pair not in configs[config]]
+        for config, summary in summaries.items():
+            missing = sum(row['config'] == config for row in pending)
+            summary.update(scheduled=summary['trials'] + missing, missing_planned_trials=missing)
+        result['plan_coverage'] = dict(plan_sha256=canonical_hash(plan), scheduled=len(expected),
+                                       attempted=len(result['runs']), missing=len(pending), missing_trials=pending)
+    return result
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sheet", type=Path)
+    parser.add_argument('--plan', type=Path, help='validate and report coverage against a frozen trial plan')
+    args = parser.parse_args()
     try:
-        print(json.dumps(report(parser.parse_args().sheet), indent=2, allow_nan=False))
-    except (ValueError, OSError, csv.Error) as exc:
+        print(json.dumps(report(args.sheet, args.plan), indent=2, allow_nan=False))
+    except (ValueError, KeyError, OSError, csv.Error) as exc:
         parser.exit(2, "Evaluation error: {}\n".format(exc))

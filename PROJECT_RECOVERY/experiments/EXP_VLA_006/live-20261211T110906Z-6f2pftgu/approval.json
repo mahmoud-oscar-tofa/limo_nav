@@ -1,0 +1,7 @@
+{
+  "recorded_at_utc": "2026-12-11T11:09:06.279472+00:00",
+  "experiment": "EXP_VLA_006",
+  "supervisor_reply": "Yes, I approve EXP_VLA_006; I\u2019m beside the robot, ready to supervise, and the area is clear.",
+  "scope": "One 640x480 MJPEG observation in memory, one LeLaN inference with prompt chair, local predictions only, no wheel output.",
+  "proposal_sha256": "429b7d0fca348f04a60e5da63011a79292f2d7bb70391a2ce4e2b0d34b9f0cd7"
+}

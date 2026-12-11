@@ -171,7 +171,8 @@ def capture(args):
                 if len(publishers) != 1 or publishers[0].topic_type != TYPES[role]:
                     raise ValueError("require one existing publisher of expected type on " + topic)
             started = time.monotonic_ns()
-            meta = dict(intent, begin_receipt_ns=started, end_reason="interrupted")
+            deadline = started + int(args.seconds * NS)
+            meta = dict(intent, begin_receipt_ns=started, deadline_receipt_ns=deadline, end_reason="interrupted")
             counts = {role: 0 for role in topics}
             last_stamp = {}
             first_frame = {}
@@ -179,6 +180,8 @@ def capture(args):
             with (args.folder / "samples.jsonl").open("x", buffering=1) as stream:
                 def on_message(role, msg):
                     now = time.monotonic_ns()
+                    if now >= deadline:
+                        return
                     row = sample(role, msg, now, node.get_clock().now().nanoseconds,
                                  math.radians(args.front_angle_deg), math.radians(args.front_half_angle_deg))
                     stream.write(json.dumps(row, allow_nan=False) + "\n")
@@ -204,14 +207,16 @@ def capture(args):
                                                  qos_profile_sensor_data)
                     while meta["end_reason"] == "interrupted":
                         now = time.monotonic_ns()
-                        if now - min(last_received.values()) > args.max_gap_s * NS:
+                        if min(now, deadline) - min(last_received.values()) > args.max_gap_s * NS:
                             meta["end_reason"] = "receipt_timeout"
-                        elif now - started >= args.seconds * NS:
+                        elif now >= deadline:
                             meta["end_reason"] = "duration_reached"
                         else:
-                            rclpy.spin_once(node, timeout_sec=0.02)
+                            rclpy.spin_once(node, timeout_sec=min(0.02, (deadline - now) / NS))
                 finally:
-                    meta["end_receipt_ns"] = time.monotonic_ns()
+                    finished = time.monotonic_ns()
+                    meta["end_receipt_ns"] = min(finished, deadline)
+                    meta["capture_loop_finished_ns"] = finished
                     (args.folder / "metadata.json").write_text(json.dumps(meta, indent=2) + "\n")
         finally:
             node.destroy_node()

@@ -1,5 +1,7 @@
 # Reconstruct and resume
 
+For the latest session, follow the [new SSH handover](HANDOVER_NEW_SSH.md). It distinguishes reconnecting to the same Jetson from restoring only the Git branch on another computer, lists the verified artifact paths and gives a hardware-free evidence check.
+
 1. Connect over Remote SSH to the operator-confirmed machine. Inspect robot label, OS, CPU, disk, access and working-tree ownership. Never put SSH keys in a project folder. Use a fresh private directory when another person or process is using the intended checkout.
 2. On a new machine without a checkout, clone the authorized branch. Inspect existing checkouts in place without replacing their content.
 
@@ -12,7 +14,7 @@
 5. Check the current host and active ROS/Docker runtime against the [environment audit](ENVIRONMENT_AUDIT.md). Fill a private copy of config templates with actual local settings. Discover endpoint types, QoS, frame IDs, domain and sensor geometry. Scope domain changes to the diagnostic process. Never copy a previous hostname, command route or domain into application logic.
 6. Restore dependencies into a private directory following [dependencies](DEPENDENCIES.md). The host-only conversion and CPU replay can use `python3 -m pip install --target "$PRIVATE_PACKAGES" mcap-ros2-support==0.5.7 onnxruntime==1.16.3 numpy==1.24.4` on this Python 3.8/aarch64 setup. Use `PYTHONPATH="$PRIVATE_PACKAGES"` for only those commands. On a different platform resolve compatible wheels and record versions. A missing ensurepip on this image makes a stock venv incomplete. Avoid changing the system Python.
 7. Run the file-only test suite; optional MCAP tests should execute before claiming full regression coverage. No ROS build is needed for Mahmoud's pure Python tools. Restore the pinned existing image and validated weights for real inference. Use only a compatible, non-actuating isolated runtime. Review scripts first.
-8. Read the experiment index, reproduce an existing offline result into a **new** ID, check digests and raw logs. Resume the next unfinished milestone in HANDOVER.md. Recheck sensor/guard interfaces and obtain a new supervised test approval before physical acquisition or motion. Previous physical approvals expire when changing deployments or sessions.
+8. Read the experiment index, reproduce an existing offline result into a **new** ID, check digests and raw logs. Resume the next unfinished milestone in HANDOVER.md. On the actual robot, recheck sensor identity, running owners, timestamps and the device/network boundaries of the proposed test. The operator’s standing authorization covers bounded chassis-stationary sensor and report-only experiments. Any drive-capable startup or wheel command needs the specific motion procedure and current operator supervision. A previous motion approval expires on a changed deployment or interrupted session. See the [current safety procedure](SAFETY_PROTOCOL.md).
 
 ## Source and evidence backup
 

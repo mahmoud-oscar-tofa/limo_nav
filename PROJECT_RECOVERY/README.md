@@ -1,6 +1,8 @@
 # LIMO-NAV recovery
 
-**Current milestone.** Real RGB/text LeLaN inference, FP32/FP16 benchmarking and a TensorRT export ran on the Orin Nano using the Stanford Mobiπ checkpoint. The original author checkpoint, real LIMO fine-tune and closed-loop trials remain open. The only approved stationary attempt was canceled at precheck. Start with [handover](HANDOVER.md), [results](RESULTS.md) and [current blockers](FAILURE_REGISTRY.md).
+**Start here on a new login.** Follow the [SSH handover](HANDOVER_NEW_SSH.md). It distinguishes a second login to the same Jetson from recovery on a different machine. The [11 December session record](SESSION_RECORD_2026-12-11.md) ties the operator's decisions to the code, experiments, failed attempts and remaining work. The [presentation evidence guide](PRESENTATION_EVIDENCE.md) relates those results to the official project description.
+
+**Latest physical result.** On `limo003367`, a single hardware stream provided eight sets of 24 predicted velocity pairs using a real Stanford Mobiπ LeLaN checkpoint. At the eight decision instants, frame age was 73.41–136.39 ms against a 250 ms budget. The maximum absolute camera–scan skew was 49.85 ms against a 50 ms budget. All decisions were STOP. The next physical milestone is a supervised, contained test of this chassis's independent stop and behavior after loss of commands. [Commissioning report](phase_reports/stationary_commissioning.md) · [Live stream](experiments/EXP_STREAM_021/procedure.md) · [Chassis readiness](analysis/chassis_stop_readiness.md)
 
 | Need | Source |
 |---|---|

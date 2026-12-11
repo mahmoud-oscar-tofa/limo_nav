@@ -1,7 +1,10 @@
 import importlib.util
+import json
+import sys
+import tempfile
 import math
 import subprocess
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -81,6 +84,50 @@ class HealthTests(unittest.TestCase):
                                              stderr="NVPM ERROR: failed to read PARAM EMC")
         with patch.object(preflight.subprocess, "run", return_value=result):
             self.assertEqual(preflight.power_mode()["status"], "partial")
+
+    def test_capture_deadline_excludes_late_callbacks_and_preserves_earlier_fault(self):
+        for callback_offset, frame, reason, expected_count in (
+                (9_000_000, "cam", "duration_reached", 1),
+                (10_000_000, "cam", "duration_reached", 0),
+                (12_000_000, "cam", "duration_reached", 0),
+                (6_000_000, "", "invalid_frame", 1)):
+            with self.subTest(offset=callback_offset), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                start = health.NS
+                clock = [start]
+                node = MagicMock()
+                ros = MagicMock()
+                ros.create_node.return_value = node
+                node.get_publishers_info_by_topic.return_value = [SimpleNamespace(topic_type=health.TYPES["rgb"])]
+                node.get_clock.return_value.now.return_value.nanoseconds = start
+                stamp = SimpleNamespace(sec=1, nanosec=0)
+                image = SimpleNamespace(header=SimpleNamespace(stamp=stamp, frame_id=frame), height=1,
+                                        width=1, step=1, encoding="mono8", data=bytes(1))
+                def spin_once(node, timeout_sec):
+                    self.assertLessEqual(timeout_sec, .010)
+                    clock[0] = start + callback_offset
+                    node.create_subscription.call_args.args[2](image)
+                    # Emulate scheduling jitter after callback dispatch.
+                    clock[0] = start + 13_000_000
+                ros.spin_once.side_effect = spin_once
+                mapping = {"rgb": {"topic": "/fixture/rgb", "type": health.TYPES["rgb"]}}
+                topics = root / "topics.json"
+                topics.write_text(json.dumps(mapping))
+                args = SimpleNamespace(approved_and_supervised=True, experiment_id="unit_fixture",
+                                       hostname=health.platform.node(), domain_id=92, roles=["rgb"],
+                                       topics=topics, folder=root / "capture", seconds=.010,
+                                       max_age_s=.5, max_gap_s=.5, front_angle_deg=0, front_half_angle_deg=180)
+                mods = {"rclpy": ros, "rclpy.qos": MagicMock(), "sensor_msgs.msg": MagicMock(),
+                        "nav_msgs.msg": MagicMock(), "yaml": SimpleNamespace(safe_load=json.loads)}
+                with patch.dict(sys.modules, mods), patch.dict(health.os.environ, ROS_DOMAIN_ID="92"), \
+                        patch.object(health.time, "sleep"), patch.object(health.time, "monotonic_ns", side_effect=lambda: clock[0]):
+                    health.capture(args)
+                rows = (args.folder / "samples.jsonl").read_text().splitlines()
+                self.assertEqual(len(rows), expected_count)
+                meta = json.loads((args.folder / "metadata.json").read_text())
+                self.assertEqual(meta["end_reason"], reason)
+                self.assertEqual(meta["end_receipt_ns"], start + 10_000_000)
+                self.assertEqual(meta["capture_loop_finished_ns"], start + 13_000_000)
 
     def test_graph_discovery_does_not_infer_endpoint_from_name(self):
         report = {"topics":{"/found":{"types":["x"],"publishers":[]}}}

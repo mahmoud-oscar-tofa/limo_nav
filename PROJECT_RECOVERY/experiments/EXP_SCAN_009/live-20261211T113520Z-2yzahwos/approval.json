@@ -1,0 +1,27 @@
+{
+  "experiment": "EXP_SCAN_009",
+  "recorded_at_utc": "2026-12-11T11:35:20.751817+00:00",
+  "proposal_sha256": "7094181d71e9427607fb656b8e9c44bb2eaf7c863ccdff760b8796d255328742",
+  "supervisor_reply": "yes it is ready , but i have no idea how far is the box from robot i would say between 50 to 70 cm away from the robot",
+  "measurement_reply": "to the wall: between 35-40 cm i just measured\nto the box : between 95 to 100 cm , i measured it but to make sure lets consider these ranges",
+  "scope": "Single non-driving observation with the box ahead and wall on the left",
+  "lead_attestation": {
+    "approved": true,
+    "present": true,
+    "area_clear": true,
+    "local_stop_reachable": true,
+    "stationary": true,
+    "box_centered_ahead": true,
+    "wall_left": true
+  },
+  "attestation_context": "Operator answered yes and confirmed readiness to the question covering prepared scene, stepping clear and present supervision. Local stop availability previously confirmed beside same robot.",
+  "box_distance_interval_m": [
+    0.95,
+    1.0
+  ],
+  "wall_distance_interval_m": [
+    0.35,
+    0.4
+  ],
+  "reference_policy": "Use the tape intervals, superseding the earlier visual estimate. Score geometry independently. For supported landmarks report median, signed interval of errors (scan minus tape) and distance to nearest interval boundary when outside."
+}

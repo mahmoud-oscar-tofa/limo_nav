@@ -8,10 +8,10 @@ import platform
 import sys
 import time
 
-from prepare import file_hash, HORIZON, PERIOD_NS
+from prepare import file_hash, HORIZON, validate_format, validate_window
 
 
-def conditions(model, root, trajectories, device):
+def conditions(model, root, trajectories, device, manifest):
     import clip
     import torch
     from PIL import Image
@@ -19,7 +19,7 @@ def conditions(model, root, trajectories, device):
 
     transform = transforms.Compose([transforms.ToTensor(), transforms.Normalize(
         [0.485, 0.456, 0.406], [0.229, 0.224, 0.225])])
-    features, labels = [], []
+    features, labels, masks = [], [], []
     with torch.no_grad():
         for traj in trajectories:
             folder = root / traj["trajectory_id"]
@@ -35,16 +35,22 @@ def conditions(model, root, trajectories, device):
                 with Image.open(path) as image:
                     pixels = transform(image.convert("RGB").resize((224, 224))).unsqueeze(0).to(device)
                 obs = model("vision_encoder", obs_img=pixels, feat_text=text)
+                validate_window(row, manifest)
                 actions = torch.tensor(row["actions"], dtype=torch.float32)
-                if actions.shape != (HORIZON, 2) or not torch.isfinite(actions).all():
+                if actions.shape != (len(row["actions"]), 2) or not torch.isfinite(actions).all():
                     raise ValueError("invalid action horizon")
                 if (actions[:, 0] < 0).any() or (actions[:, 0] > 0.5).any() or (actions[:, 1].abs() > 1).any():
                     raise ValueError("reference velocity outside the representable LeLaN head range")
                 features.append(obs.detach().cpu())
-                labels.append(actions)
+                # NaN marks storage outside supervision. Both loss and MAE select observed
+                # pairs before arithmetic, so an unavailable label never becomes a stop.
+                padded = actions.new_full((HORIZON, 2), float('nan'))
+                padded[:len(actions)] = actions
+                labels.append(padded)
+                masks.append(torch.arange(HORIZON) < len(actions))
     if not labels:
         raise ValueError("split contains no windows")
-    return torch.cat(features), torch.stack(labels)
+    return torch.cat(features), torch.stack(labels), torch.stack(masks)
 
 
 def fit(args):
@@ -54,8 +60,7 @@ def fit(args):
 
     manifest_path = args.dataset / "manifest.json"
     manifest = json.loads(manifest_path.read_text())
-    if (manifest["format_version"], manifest["horizon"], manifest["period_ns"]) != (1, HORIZON, PERIOD_NS):
-        raise ValueError("incompatible demonstration format")
+    validate_format(manifest)
     if manifest["provenance"] != args.provenance or file_hash(args.weights) != args.weights_sha256:
         raise ValueError("dataset provenance or initial checkpoint digest mismatch")
     if args.epochs < 1 or args.batch_size < 1 or not math.isfinite(args.lr) or args.lr <= 0:
@@ -72,22 +77,27 @@ def fit(args):
     data = {}
     for split in ("train", "validation"):
         trajectories = [r for r in manifest["trajectories"] if r["split"] == split]
-        data[split] = conditions(model, args.dataset, trajectories, args.device)
+        data[split] = conditions(model, args.dataset, trajectories, args.device, manifest)
     optimizer = torch.optim.AdamW(head.parameters(), lr=args.lr)
     scale = torch.tensor([0.5, 1.0], device=args.device)
     logs, best_loss, best_weights, best_epoch = [], math.inf, None, None
     for epoch in range(1, args.epochs + 1):
         losses = {}
-        for split, (features, labels) in data.items():
+        for split, (features, labels, masks) in data.items():
             training = split == "train"
             head.train(training)
             order = torch.randperm(len(labels)) if training else torch.arange(len(labels))
-            total = 0.0
+            total, pairs = 0.0, 0
             for batch in order.split(args.batch_size):
                 with torch.set_grad_enabled(training):
                     v, w = head(features[batch].to(args.device))
                     predicted = torch.stack((v, w), dim=-1)
-                    error = (predicted - labels[batch].to(args.device)) / scale
+                    if not torch.isfinite(predicted).all():
+                        raise ValueError('nonfinite policy prediction')
+                    observed = masks[batch]
+                    predicted = predicted[observed.to(args.device)]
+                    targets = labels[batch][observed].to(args.device)
+                    error = (predicted - targets) / scale
                     loss = error.square().mean()
                     if not torch.isfinite(loss):
                         raise ValueError("nonfinite action loss")
@@ -95,8 +105,9 @@ def fit(args):
                         optimizer.zero_grad()
                         loss.backward()
                         optimizer.step()
-                total += loss.item() * len(batch)
-            losses[split] = total / len(labels)
+                total += loss.item() * len(targets)
+                pairs += len(targets)
+            losses[split] = total / pairs
         logs.append(dict(epoch=epoch, **losses))
         if losses["validation"] < best_loss:
             best_loss, best_epoch = losses["validation"], epoch
@@ -113,6 +124,8 @@ def fit(args):
                     hardware=torch.cuda.get_device_name() if args.device == "cuda" else platform.machine(),
                     seed=args.seed, batch_size=args.batch_size, epochs=args.epochs, learning_rate=args.lr,
                     trainable="dist_pred_net", optimizer="AdamW", loss="velocity-scale-normalized MSE",
+                    dataset_format=manifest['format_version'],
+                    observed_pairs={split: int(tensors[2].sum()) for split, tensors in data.items()},
                     windows={s: len(d[1]) for s, d in data.items()}, best_validation_epoch=best_epoch,
                     best_validation_loss=best_loss, elapsed_s=time.monotonic()-start)
     (args.output / "training.json").write_text(json.dumps(metadata, indent=2, allow_nan=False) + "\n")

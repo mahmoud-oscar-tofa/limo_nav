@@ -1,0 +1,7 @@
+{
+  "recorded_at_utc": "2026-12-11T11:04:14.111747+00:00",
+  "experiment": "EXP_RGB_005",
+  "answer": "Yes, I approve EXP_RGB_005; I\u2019m beside the robot, ready to supervise, and the area is clear.",
+  "scope": "One 640x480 MJPEG native buffer at nominal 30 Hz; decode in memory, discard pixels. Camera-only, four-second wait, eight-second hard limit.",
+  "proposal_sha256": "186fc309549f6b531f7f0f15938d596841767b2243e9000af2a7771799dff76c"
+}

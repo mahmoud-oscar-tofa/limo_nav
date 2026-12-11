@@ -6,7 +6,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from prepare import group_split, prepare, PERIOD_NS, HORIZON
+from prepare import (group_split, label_segments, observed_prefix, prepare, validate_format,
+                     validate_window, PERIOD_NS, HORIZON)
 try:
     from mcap_ros2.writer import Writer
     from PIL import Image
@@ -34,7 +35,7 @@ float64 y
 float64 z"""
 
 
-def write_fixture(path, color, prompt, last_step=24):
+def write_fixture(path, color, prompt, last_step=24, stop_from=None, commands_per_step=1):
     jpeg = BytesIO()
     Image.new("RGB", (4, 4), color).save(jpeg, format="JPEG")
     t0 = 1_000_000_000
@@ -46,7 +47,12 @@ def write_fixture(path, color, prompt, last_step=24):
         writer.write_message(TOPICS[2], text, {"data": prompt}, log_time=t0)
         for i in range(last_step):
             t = t0 + PERIOD_NS * i
-            writer.write_message(TOPICS[1], twist, {"linear": {"x": i / 100.0}, "angular": {"z": -0.1}}, log_time=t)
+            stopping = stop_from is not None and i >= stop_from
+            vx, wz = (0.0, 0.0) if stopping else (i / 100.0, -0.1)
+            n = commands_per_step if i < last_step - 1 else 1
+            for j in range(n):
+                writer.write_message(TOPICS[1], twist, {"linear": {"x": vx}, "angular": {"z": wz}},
+                                     log_time=t + j * PERIOD_NS // commands_per_step)
             writer.write_message(TOPICS[0], image, {"data": jpeg.getvalue(), "format": "jpeg"}, log_time=t)
         writer.finish()
 
@@ -90,6 +96,18 @@ class PreparationTests(unittest.TestCase):
             self.convert()
         self.assertFalse((self.output / "manifest.json").exists())
 
+    def test_short_trial_keeps_observed_terminal_stop(self):
+        write_fixture(self.root / "0.mcap", "red", "Approach the cup.", 4, stop_from=2, commands_per_step=4)
+        record = prepare(self.index, self.output, TOPICS, 100, 42, "synthetic", masked_tails=True)
+        self.assertEqual((record['format_version'], record['label_mode']), (2, 'observed_prefix'))
+        windows = json.loads((self.output / "traj0/windows.json").read_text())
+        self.assertEqual([len(r['actions']) for r in windows], [4, 3, 2, 1])
+        self.assertEqual(windows[-1]['actions'], [[0.0, 0.0]])
+        self.assertEqual(windows[-1]['action_source_ns'], [windows[-1]['stamp_ns']])
+        self.assertEqual(sum(r['actions'][0] == [0, 0] for r in windows), 2)
+        for row in windows:
+            validate_window(row, record)
+
     def test_refuse_mismatched_instruction(self):
         write_fixture(self.root / "0.mcap", "red", "Approach the bottle.")
         with self.assertRaisesRegex(ValueError, "instruction differs"):
@@ -123,3 +141,35 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(group_split(list("abcdef"), 4), group_split(list("fedcba"), 4))
         with self.assertRaises(ValueError):
             group_split(["g", "g"], 42)
+
+
+class ObservedPrefixTests(unittest.TestCase):
+    def test_no_bridge_over_mid_grid_gap_and_no_pre_prompt_or_post_end_extrapolation(self):
+        p = PERIOD_NS
+        # Commands at both grid ticks are fresh, but the gap between them exceeds 100 ms.
+        stamps = [p, p + 10, 2*p, 2*p + 50000000]
+        acts = [[0.1, 0.2], [0.2, 0.3], [0., 0.], [0., 0.]]
+        age = 100000000
+        ends = label_segments(stamps, p, age)
+        self.assertEqual(observed_prefix(p, stamps, acts, p, age, ends), ([acts[0]], [p]))
+        self.assertEqual(observed_prefix(p+11, stamps, acts, p, age, ends), ([], []))
+        self.assertEqual(observed_prefix(stamps[-1]+1, stamps, acts, p, age, ends), ([], []))
+        self.assertEqual(observed_prefix(2*p, stamps, acts, p, age, ends), ([acts[2]], [2*p]))
+        after_instruction = label_segments(stamps, p+20, age)
+        self.assertEqual(observed_prefix(p+21, stamps, acts, p+20, age, after_instruction), ([], []))
+
+    def test_format_v1_and_v2_require_consistent_horizons_and_stamps(self):
+        v1 = dict(format_version=1, horizon=24, period_ns=PERIOD_NS)
+        v2 = dict(v1, format_version=2, label_mode='observed_prefix', max_action_age_ms=100)
+        validate_format(v1)
+        validate_format(v2)
+        with self.assertRaises(ValueError):
+            validate_format(dict(v2, format_version=7))
+        validate_window({'actions': [[0., 0.]]*24}, v1)
+        with self.assertRaises(ValueError):
+            validate_window({'actions': [[0., 0.]]}, v1)
+        row = dict(stamp_ns=1000000000, actions=[[0., 0.]], action_source_ns=[1000000000])
+        validate_window(row, v2)
+        for stamps in ([], [1000000001], [800000000], [True]):
+            with self.assertRaises(ValueError):
+                validate_window(dict(row, action_source_ns=stamps), v2)

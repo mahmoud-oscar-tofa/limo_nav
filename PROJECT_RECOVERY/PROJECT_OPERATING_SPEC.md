@@ -1,5 +1,7 @@
 # LIMO-NAV — MASTER AUTONOMOUS ENGINEERING, DEVELOPMENT AND RESEARCH SPECIFICATION
 
+**Archival note, 11 December 2026.** The original specification follows. The operator subsequently amended its per-test approval requirement for stationary work and asked to be called to supervise before commands to run or move the robot. Use the [current approval record](TEST_APPROVALS.md) and [operating procedure](SAFETY_PROTOCOL.md) when applying the physical experiment sections. Mahmoud also subsequently requested regular publication of reviewed code, documentation and compact evidence on Mahmoud_Dev. The [current operating agreement](../AGENTS.md) and [session record](SESSION_RECORD_2026-12-11.md) cover that publication scope and the protected local inputs.
+
 ## 1. ROLE AND PRIMARY MISSION
 
 Act as the senior autonomous engineering and research agent responsible for the development of LIMO-NAV.

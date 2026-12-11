@@ -1,5 +1,9 @@
 # LIMO-NAV edge benchmarking and evaluation
 
+**Resume from a new SSH session.** The handover has the exact branch name, clone and verification commands, machine-specific assets to restore, and the next supervised milestone. For a presentation, use the evidence guide for slide notes, comparable measurements and the boundaries of each claim. [New SSH handover](PROJECT_RECOVERY/HANDOVER_NEW_SSH.md) · [Presentation evidence](PROJECT_RECOVERY/PRESENTATION_EVIDENCE.md) · [11 December session record](PROJECT_RECOVERY/SESSION_RECORD_2026-12-11.md)
+
+On the physical LIMO, eight sampled LeLaN decisions in one stationary RGB–LiDAR stream met the configured freshness and synchronization limits. All eight reported STOP. A private serial fixture verified the driver shutdown correction. A supervised floor approach and physical braking measurements are still outstanding. [Live stream](PROJECT_RECOVERY/experiments/EXP_STREAM_021/procedure.md) · [Driver test](PROJECT_RECOVERY/experiments/EXP_ROUTE_020/shutdown.md)
+
 Person B's work on `Mahmoud_Dev` covers inference performance, device setup and trial scoring. From the repository root, these two commands run offline with Python 3.8+:
 
 ```sh

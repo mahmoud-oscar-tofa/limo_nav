@@ -3,6 +3,12 @@ set -euo pipefail
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
 root=$(cd -- "$here/../.." && pwd -P)
 assets=${NANOOWL_ASSETS:-/home/student/nanoowl-engines}
+duration=65
+case ${1:-} in
+    --resident) duration=900 ;;
+    '') ;;
+    *) exit 2 ;;
+esac
 exec docker run --init --rm -i --pull never --runtime nvidia --network none --ipc private --log-driver none \
     --read-only --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" --group-add "$(stat -c %g /dev/nvmap)" \
     --hostname lelan-report-only --cpus 2 --pids-limit 128 --memory 3900m --memory-swap 3900m --ulimit core=0 \
@@ -13,4 +19,4 @@ exec docker run --init --rm -i --pull never --runtime nvidia --network none --ip
     --mount "type=bind,src=$root/PROJECT_RECOVERY/experiments/EXP_VLA_006/compute.py,dst=/worker/compute.py,readonly" \
     --mount "type=bind,src=$here/box_detector.py,dst=/worker/box_detector.py,readonly" \
     --entrypoint /usr/bin/timeout sha256:b1b713d9c0dcdb03d25a6fbe79c302f31257fe4301edccc5e8251a7cfe55b305 \
-    -s TERM -k 2 65 /usr/bin/python3 -B /worker/box_detector.py
+    -s TERM -k 2 "$duration" /usr/bin/python3 -B /worker/box_detector.py "$@"

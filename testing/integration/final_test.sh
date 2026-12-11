@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Start a single explicitly selected component. Check is read-only.
+set -eo pipefail
+here=$(cd -- "$(dirname -- "$0")" && pwd -P)
+root=$(cd -- "$here/../.." && pwd -P)
+mode=${1:-check}
+domain=${ROS_DOMAIN_ID:-$(awk -F= '$1=="ROS_DOMAIN_ID"{print $2; exit}' /etc/limo/robot.env)}
+network=(--network host)
+terminal=()
+runner=()
+entry=final_mission.py
+case "$mode" in
+    vision)
+        source /opt/ros/foxy/setup.bash
+        export ROS_DOMAIN_ID="$domain"
+        shift
+        exec /usr/bin/python3 -B "$here/final_vision.py" "$@" ;;
+    rehearse)
+        network=(--network none); domain=97; entry=final_fixture.py ;;
+    check) ;;
+    mission)
+        [[ $(hostname) == limo003367 && -t 0 ]] || { echo 'Physical mode requires the robot and a supervised terminal.' >&2; exit 2; }
+        terminal=(-it --mount 'type=bind,src={supervisor_dir},dst=/supervisor,readonly')
+        runner=(/usr/bin/python3 -B "$here/final_supervisor.py") ;;
+    *) echo 'Usage: final_test.sh [check|vision|rehearse|mission]' >&2; exit 2 ;;
+esac
+image=sha256:ba683c62c16e853ba6bd3fce0d8a1d0bbda43ef8a0ee53dab5e98bc6bef1a4fa
+args=(--rm --init --pull never --runtime runc --ipc private --read-only --cap-drop ALL --security-opt no-new-privileges
+      --user "$(id -u):$(id -g)" --pids-limit 160 --memory 1g --tmpfs /tmp:rw,noexec,nosuid,nodev,size=96m
+      --env HOME=/tmp --env ROS_LOG_DIR=/tmp/roslog --env ROS_DOMAIN_ID="$domain" --env PYTHONDONTWRITEBYTECODE=1
+      --mount "type=bind,src=$here,dst=/project/testing/integration,readonly"
+      --mount "type=bind,src=$root/testing/replay,dst=/project/testing/replay,readonly"
+      --mount "type=bind,src=$root/PROJECT_RECOVERY/config/safety.example.json,dst=/project/PROJECT_RECOVERY/config/safety.example.json,readonly")
+if [[ "$mode" != rehearse && -n "${ROS_DISCOVERY_SERVER:-}" ]]; then args+=(--env ROS_DISCOVERY_SERVER); fi
+exec "${runner[@]}" docker run "${args[@]}" "${terminal[@]}" "${network[@]}" --entrypoint /bin/bash "$image" \
+    -ec 'source /opt/ros/jazzy/setup.bash; exec python3 -B "/project/testing/integration/$1" "$2"' final "$entry" "$mode"

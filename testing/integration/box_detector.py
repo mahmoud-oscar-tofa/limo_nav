@@ -21,19 +21,19 @@ def overlap(a,b):
     return area / (max(0,(a[2]-a[0])*(a[3]-a[1])) + max(0,(b[2]-b[0])*(b[3]-b[1])) - area)
 
 
-def main():
-    check_isolation()
-    payload = sys.stdin.buffer.read(640*480*3+1)
-    if len(payload) != 640*480*3:
-        raise ValueError('expected one raw 640x480 RGB8 frame')
+def load_model():
     engine = Path('/engine.plan')
     if hashlib.sha256(engine.read_bytes()).hexdigest() != ENGINE_SHA:
         raise ValueError('unexpected image encoder engine')
-    img = Image.frombytes('RGB',(640,480),payload)
+    predictor = OwlPredictor('google/owlvit-base-patch32', image_encoder_engine=str(engine))
+    return predictor, predictor.encode_text(QUERIES)
+
+
+def predict(model, payload):
+    predictor, text_encodings = model
+    img = Image.frombytes('RGB', (640,480), payload)
     pixels = np.asarray(img)
-    with torch.inference_mode():
-        predictor = OwlPredictor('google/owlvit-base-patch32', image_encoder_engine=str(engine))
-        pred = predictor.predict(image=img, text=QUERIES, text_encodings=predictor.encode_text(QUERIES), threshold=.05, pad_square=False)
+    pred = predictor.predict(image=img, text=QUERIES, text_encodings=text_encodings, threshold=.05, pad_square=False)
     rows = []
     for label, score, box in zip(pred.labels.tolist(), pred.scores.tolist(), pred.boxes.tolist()):
         if not np.isfinite(box).all() or not np.isfinite(score):
@@ -60,7 +60,25 @@ def main():
                 status={0:'missing',1:'single_candidate'}.get(len(kept),'ambiguous'))
 
 
+def serve(output, resident):
+    check_isolation()
+    size = 640*480*3
+    with torch.inference_mode():
+        model = load_model()
+        if resident:
+            print('{"ready":true}', file=output, flush=True)
+        while True:
+            frame = sys.stdin.buffer.read(size if resident else size+1)
+            if resident and not frame:
+                return
+            if len(frame) != size:
+                raise ValueError('expected one complete RGB8 frame')
+            print(json.dumps(predict(model, frame), allow_nan=False), file=output, flush=True)
+            if not resident:
+                return
+
+
 if __name__ == '__main__':
     with os.fdopen(os.dup(1),'w') as stream:
         os.dup2(2,1)
-        print(json.dumps(main(), allow_nan=False),file=stream,flush=True)
+        serve(stream, sys.argv[1:] == ['--resident'])

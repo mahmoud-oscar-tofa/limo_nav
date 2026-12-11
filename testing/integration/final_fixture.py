@@ -1,0 +1,182 @@
+"""Private ROS transport fixture. Synthetic sensors and instant action responses; no motor I/O."""
+import json
+import math
+from pathlib import Path
+import threading
+import time
+
+from geometry_msgs.msg import TransformStamped, Twist
+from nav_msgs.msg import OccupancyGrid, Odometry
+from lifecycle_msgs.srv import GetState
+from nav2_msgs.action import Spin, NavigateToPose
+from rclpy.action import ActionServer, CancelResponse
+from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.task import Future
+from rclpy.executors import SingleThreadedExecutor
+from sensor_msgs.msg import LaserScan
+from std_msgs.msg import Bool, String
+from tf2_ros import TransformBroadcaster, StaticTransformBroadcaster
+
+from final_mission import Mission, ROUTE, rclpy
+from final_course import wrap
+
+
+def main():
+    if not Path('/.dockerenv').exists() or set(p.name for p in Path('/sys/class/net').iterdir()) != {'lo'}:
+        raise RuntimeError('Fixture requires an isolated container with only loopback')
+    rclpy.init()
+    mission = Mission()
+    executor = SingleThreadedExecutor()
+    nodes = {}
+    def node(name):
+        if name not in nodes:
+            nodes[name] = rclpy.create_node(name)
+            executor.add_node(nodes[name])
+        return nodes[name]
+
+    for topic,(pubs,subs) in ROUTE.items():
+        for name in pubs: node(name).create_publisher(Twist,topic,1)
+        for name in subs: node(name).create_subscription(Twist,topic,lambda _:None,1)
+    guard = nodes['cmd_vel_guard']
+    for k,v in [('max_linear',.1),('max_angular',.3),('timeout',.5)]:
+        guard.declare_parameter(k,v)
+    def active_state(request, response):
+        response.current_state.id=3
+        return response
+    nodes['collision_monitor'].create_service(GetState,'/collision_monitor/get_state',active_state)
+    world = node('fixture_scene')
+    imu_pose = [0.,0.,0.]
+    actions = []
+    fault_mode = False
+    stop_seen = threading.Event()
+    pending_spin=[]
+    async def spin(goal):
+        if fault_mode=='inject':
+            done=Future()
+            pending_spin.append((goal,done))
+            await done
+            goal.canceled()
+            return Spin.Result()
+        angle = goal.request.target_yaw
+        imu_pose[2] = wrap(imu_pose[2]+angle)
+        actions.append(('spin',angle))
+        goal.succeed()
+        return Spin.Result()
+    def nav(goal):
+        p = goal.request.pose.pose
+        imu_pose[:] = [p.position.x,p.position.y,2*math.atan2(p.orientation.z,p.orientation.w)]
+        actions.append(('navigate',list(imu_pose)))
+        goal.succeed()
+        return NavigateToPose.Result()
+    servers = [ActionServer(nodes['behavior_server'],Spin,'/spin',spin,callback_group=ReentrantCallbackGroup(),
+                          cancel_callback=lambda _:CancelResponse.ACCEPT),
+               ActionServer(node('bt_navigator'),NavigateToPose,'/navigate_to_pose',nav)]
+    stop = world.create_publisher(Bool,'/safety/estop',mission.latched)
+    nodes['twist_mux'].create_subscription(Bool,'/safety/remote_estop',
+                                           lambda m:stop_seen.set() if m.data else None,mission.latched)
+    scanpub = world.create_publisher(LaserScan,'/scan',1)
+    odompub = world.create_publisher(Odometry,'/odom',1)
+    boxes = world.create_publisher(String,'/mission/box_observations',1)
+    occupancy = world.create_publisher(OccupancyGrid,'/map',mission.latched)
+    grid=OccupancyGrid()
+    grid.header.frame_id='map'
+    grid.info.width=grid.info.height=120
+    grid.info.resolution=.05
+    grid.info.origin.position.x=grid.info.origin.position.y=-3.
+    grid.info.origin.orientation.w=1.
+    grid.data=[0]*14400
+    occupancy.publish(grid)
+    dynamic=TransformBroadcaster(world)
+    fixed=StaticTransformBroadcaster(world)
+    camera=TransformStamped()
+    camera.header.frame_id='base_link'; camera.child_frame_id='fixture_rgb_optical'
+    q=camera.transform.rotation
+    q.x,q.y,q.z,q.w=-.5,.5,-.5,.5
+    fixed.sendTransform(camera)
+    def tick():
+        now=world.get_clock().now()
+        ts=now.to_msg()
+        x,y,yaw=imu_pose
+        tf=TransformStamped()
+        tf.header.frame_id='map'; tf.header.stamp=ts; tf.child_frame_id='base_link'
+        tf.transform.translation.x,tf.transform.translation.y=x,y
+        tf.transform.rotation.z,tf.transform.rotation.w=math.sin(yaw/2),math.cos(yaw/2)
+        dynamic.sendTransform(tf)
+        odom=Odometry()
+        odom.header.stamp=ts; odom.header.frame_id='odom'; odom.child_frame_id='base_link'
+        odom.pose.pose.position.x,odom.pose.pose.position.y=x,y
+        odompub.publish(odom)
+        ls=LaserScan()
+        ls.header.stamp=ts; ls.header.frame_id='laser_link'
+        ls.angle_min=-math.pi; ls.angle_max=math.pi; ls.angle_increment=math.pi/180
+        ls.range_min=.03; ls.range_max=8.; ls.ranges=[.1 if fault_mode is True or pending_spin else 2.]*361
+        scanpub.publish(ls)
+        if pending_spin and pending_spin[0][0].is_cancel_requested:
+            _,done=pending_spin.pop()
+            done.set_result(True)
+        points=[]
+        for bx,by in ((2.,0.),(0.,-1.7)):
+            dx,dy=bx-x,by-y
+            forward=dx*math.cos(yaw)+dy*math.sin(yaw)
+            right=dx*math.sin(yaw)-dy*math.cos(yaw)
+            if abs(math.atan2(right,forward)) < math.radians(31):
+                points.append([right,0.,forward])
+        boxes.publish(String(data=json.dumps(dict(stamp_ns=now.nanoseconds,rgb_stamp_ns=now.nanoseconds,
+                                                  frame=camera.child_frame_id,points=points))))
+        stop.publish(Bool(data=False))
+    world.create_timer(.04,tick)
+    thread=threading.Thread(target=executor.spin,daemon=True)
+    thread.start()
+    try:
+        # Discovery and timer callbacks can arrive in either order; use the live preflight.
+        end=time.monotonic()+10
+        while time.monotonic()<end:
+            mission.tick()
+            reasons=mission.issues()
+            if not reasons: break
+        if reasons: raise RuntimeError(reasons)
+        mission.execute_approved()
+        spins=[a for k,a in actions if k=='spin']
+        navs=[a for k,a in actions if k=='navigate']
+        assert all(abs(a-b)<1e-5 for a,b in zip(spins,[-math.pi/4]*4+[math.pi/4]*4))
+        assert len(spins)==9 and len(navs)==2 and math.hypot(navs[0][0],navs[0][1]+1.05)<.02
+        assert math.hypot(*navs[1][:2])<.001
+        print(json.dumps(dict(fixture='private ROS actions, ideal pose updates',signed_sweep_rad=spins[:8],
+                              navigation_goals=navs,physical_wheel_commands=0)),flush=True)
+        fault_mode='inject'
+        try:
+            mission.execute_approved()
+        except RuntimeError as err:
+            assert 'lidar_stop' in str(err),err
+        else: raise AssertionError('active turn continued through a stop')
+        assert stop_seen.wait(1)
+        end=time.monotonic()+1
+        while pending_spin and time.monotonic()<end: mission.tick()
+        assert not pending_spin
+        print(json.dumps(dict(fault='near obstacle during accepted spin',active_spin_cancelled=True,
+                              remote_stop_received=True)),flush=True)
+        fault_mode=True
+        end=time.monotonic()+1
+        while time.monotonic()<end:
+            mission.tick()
+            if 'lidar_stop' in mission.issues(): break
+        assert 'lidar_stop' in mission.issues()
+        count=len(actions)
+        try:
+            mission.execute_approved()
+        except RuntimeError as err:
+            assert 'lidar_stop' in str(err),err
+        else: raise AssertionError('unsafe scan admitted')
+        assert len(actions)==count and stop_seen.wait(1)
+        print(json.dumps(dict(fault='lidar_stop',additional_motion_goals=0,remote_stop_received=True)),flush=True)
+    finally:
+        executor.shutdown()
+        thread.join(timeout=2)
+        for server in servers: server.destroy()
+        for n in nodes.values(): n.destroy_node()
+        mission.node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__=='__main__':
+    main()

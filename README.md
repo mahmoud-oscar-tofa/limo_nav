@@ -25,3 +25,5 @@ The first command writes a timing row for a fixed CPU workload. The second score
 | Score the proposal’s visible-object approach trials | [Approach scoring and paired comparisons](testing/evaluation/APPROACH.md) · [Edge decision record](docs/edge_decisions.md) |
 
 For the active robot audit, reproducible LeLaN measurements, test approvals and continuation instructions, start with the [recovery index](PROJECT_RECOVERY/README.md) and [operating agreement](AGENTS.md).
+
+The [final physical test runbook](PROJECT_RECOVERY/experiments/EXP_FINAL_029/procedure.md) covers the supervised −180°/+180° sweep, nearest-box stand-off and return to the recorded home pose. Run `bash testing/integration/final_test.sh check` on the robot for current readiness.

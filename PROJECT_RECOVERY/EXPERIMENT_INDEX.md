@@ -69,3 +69,5 @@ The [five-stage final integration plan](FINAL_INTEGRATION.md) includes one comma
 The [black-box round trip and real dashboard](experiments/EXP_BOX_RETURN_026/procedure.md) add a bounded out-of-view search, stop at the box and return to the saved start in simulation. The real camera viewer runs over SSH port 8766. Physical driving is pending commissioning.
 
 [EXP_ARCHIVE_PATROL_027](experiments/EXP_ARCHIVE_PATROL_027/procedure.md) replays the prior assignment's classroom map and four real waypoint coordinates using isolated Nav2 and simulated tracking. All four legs passed.
+
+[EXP_FINAL_029](experiments/EXP_FINAL_029/procedure.md) prepares the signed sweep, closest-box stand-off and return course. The private ROS mission rehearsal and resident perception fixture passed. The read-only check on the robot reported missing live dependencies.

@@ -1,5 +1,7 @@
 # Decision register
 
+**14 December 2026 · [EXP_READY_039](experiments/EXP_READY_039/procedure.md).** Keep the unit restriction during commissioning. A simulation session provides no physical mission services.
+
 **14 December 2026 · [EXP_MAPPING_038](experiments/EXP_MAPPING_038/procedure.md).** Use fresh online SLAM per environment. Rank new views from observed space, preserve unknown cells in planning and wait for an updated grid after arrival. Keep the existing motion limits.
 
 **14 December 2026 · [EXP_SEARCH_037](experiments/EXP_SEARCH_037/procedure.md).** Keep supervision and stop checks active throughout the ten seconds. An empty view starts a search on an approved mission. The stationary viewer only inspects navigation readiness.

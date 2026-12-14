@@ -1,5 +1,7 @@
 # Failure registry
 
+**14 December 2026 · [EXP_READY_039](experiments/EXP_READY_039/procedure.md).** Exit 2 on limo003520 includes both new online mapping checks and all eleven previous unmet conditions.
+
 **14 December 2026 · [EXP_MAPPING_038](experiments/EXP_MAPPING_038/procedure.md).** The old rehearsal gave away the hallway, the mission and planner used different grids and the planner allowed unknown space. The launcher now rejects the old parameters. Grid timestamps alone cannot identify relocation with a mapper still running.
 
 **14 December 2026 · [EXP_SEARCH_037](experiments/EXP_SEARCH_037/procedure.md).** 036 closed the monitor at ten seconds and export.py subsequently timed out writing sensor data. The viewer now remains online and drains pending packets during shutdown. The repeat ROS fixture also exposed prior-trial odometry in the stationary check. Corrected and retested.

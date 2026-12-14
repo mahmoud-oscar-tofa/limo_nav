@@ -1,5 +1,7 @@
 # Resume LIMO-NAV from a new SSH or Codex session
 
+**14 December 2026 · [EXP_READY_039](experiments/EXP_READY_039/procedure.md).** On limo003520 the named readiness check now reports 13 unmet conditions. Verify unit-specific stopping and commissioning before any supervised start.
+
 **14 December 2026 · [EXP_MAPPING_038](experiments/EXP_MAPPING_038/procedure.md).** Use the new search demo and regenerate private Nav2 parameters before offline inspection. Start a fresh mapping session after relocation when authorized. Never reuse a previous room’s running mapper. Physical startup remains blocked on limo003520.
 
 **14 December 2026 · [EXP_SEARCH_037](experiments/EXP_SEARCH_037/procedure.md).** The ten seconds now precede automatic search in the supervised named mission. The hallway viewer remains read-only, checks the separate course graph and stays live for 180 more seconds. The 11 blockers persist on limo003520. Next verify unit-specific stop and localization with the lab.

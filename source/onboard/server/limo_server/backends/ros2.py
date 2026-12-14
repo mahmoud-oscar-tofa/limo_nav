@@ -10,7 +10,7 @@ cancel every Nav2 motion goal and the mission (``/mission/cancel``).
 Pause: true on ``pause`` (a twist_mux lock below teleop): Nav2, the VLA and recoveries are held, the
 teleop input (``drive``) still works. Tests and the mission read it too and wait.
 
-The map (``/map_live`` or ``/map``, whichever came last), the robot pose in it (TF map -> base_link)
+The map (``/map_live`` whenever it runs, else ``/map``), the robot pose in it (TF map -> base_link)
 and ``/detections`` and ``/objects`` are kept for the client's live view while a stack provides them.
 """
 import base64
@@ -180,7 +180,10 @@ class Ros2Backend(Backend):
     def grid(self) -> dict:
         if not self._maps:
             raise Unavailable("no map: start mapping or localization")
-        topic, (version, m) = max(self._maps.items(), key=lambda kv: kv[1][0])
+        # /map_live is /map with its corrections, rebuilt from every /map: whenever it runs it is the
+        # map (taking whichever came last made the view jump to slam_toolbox's raw map and back)
+        topic = next(t for t in MAP_TOPICS if t in self._maps)
+        version, m = self._maps[topic]
         if self._grid_cache is None or self._grid_cache[0] != version:
             info = m.info
             self._grid_cache = (version, {

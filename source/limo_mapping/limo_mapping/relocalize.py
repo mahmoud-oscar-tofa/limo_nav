@@ -6,8 +6,11 @@ and a jump (wheels slipping, the robot carried, a bad match in a corridor) stays
 - At start: matches the scan against the whole map (relocalize_core.global_search) and puts the
   robot there (/initialpose for slam_toolbox). Nothing is assumed: until a match is clear, the state
   is not "localized" and mission_control does not drive. When two places fit about equally (a
-  symmetric room), the robot turns once on the spot (`turn_speed` on `turn_topic`, through
-  twist_mux and the collision monitor) and matches the full turn's 360 deg of points.
+  symmetric room), the state is "ambiguous" until the robot is driven somewhere that tells the two
+  apart (the gamepad, or a goal from the app); the search runs again every `check_period` s. With
+  `turn_when_ambiguous` true it turns once on the spot instead (`turn_speed` on `turn_topic`,
+  through twist_mux and the collision monitor) and matches the full turn's 360 deg of points; off
+  by default: the LIMO's wheels scrub and it barely turns on the spot.
 - While running: every `check_period` s the current pose is scored against the map. When the score
   stays below `lost` for `lost_time` s, a nearby search (+-0.5 m, +-20 deg) and then the whole map is
   searched; a pose that fits clearly better (Verdict.correct) replaces it. Otherwise the state is
@@ -57,6 +60,7 @@ class Relocalize(Node):
         self.check_period = p('check_period', 1.0).value
         self.lost_time = p('lost_time', 3.0).value
         self.turn_speed = p('turn_speed', 0.5).value
+        self.turn_when_ambiguous = p('turn_when_ambiguous', False).value
         self.verdict = Verdict(good=p('good', 0.5).value, lost=p('lost', 0.3).value,
                                better=p('better', 0.15).value, margin=p('margin', 0.06).value)
         self.model = None
@@ -153,7 +157,11 @@ class Relocalize(Node):
             self.apply(best, stamp, 'found on the map' if first else
                        f'corrected: the map fits {best.score:.2f} there, {self.score:.2f} here')
             return
-        if best is not None and best.score >= self.verdict.good:
+        if best is not None and best.score >= self.verdict.good and not self.turn_when_ambiguous:
+            self.set_state('ambiguous', f'{best.score:.2f} at ({best.x:.1f}, {best.y:.1f}) and '
+                           f'{other.score:.2f} at ({other.x:.1f}, {other.y:.1f}) fit about equally: '
+                           'drive it a little to tell them apart')
+        elif best is not None and best.score >= self.verdict.good:
             self.start_turn(f'{best.score:.2f} at ({best.x:.1f}, {best.y:.1f}) and '
                             f'{other.score:.2f} at ({other.x:.1f}, {other.y:.1f}) fit about equally')
         else:

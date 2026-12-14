@@ -130,10 +130,22 @@ jobs:
 
   robot:
     kind: stack
-    replaces: [safety, teleop, mapping, localization, mission]
-    doc: "the robot for the app: everything (safety, SLAM localization, Nav2, LightNav-0, user tracking, speech, mission); go to objects from the map"
-    params: {map: test_area, speech: "true"}
-    cmd: ros2 launch mission_control limo_mission.launch.py map:=/data/maps/{map} speech:={speech}
+    replaces: [safety, teleop, mapping, localization, mission, objects]
+    doc: "the robot for the app: everything (safety, SLAM localization, Nav2, LightNav-0, user tracking, speech, mission, objects); go to objects from the map"
+    params: {map: test_area, speech: "true", model: yolo26n.onnx}
+    # objects as in the objects job, but starting with the objects saved with the map
+    cmd:
+      - ros2 launch mission_control limo_mission.launch.py map:=/data/maps/{map} speech:={speech}
+      - ros2 launch object_detection detection.launch.py model:={model} max_rate:=5
+      - ros2 launch object_localization localization.launch.py objects_file:=/data/maps/{map}.objects.yaml
+
+  collect:
+    kind: task
+    needs: [robot]
+    doc: "LightNav-0 training data: camera frames + positions while the robot heads for <target> (mode mission: it drives; manual: you drive, then halt); saved in /data/demos"
+    params: {target: chair, mode: mission, rate: "4", timeout: "300"}
+    cwd: /data
+    cmd: ros2 run demo_recording collect.py --target {target} --mode {mode} --rate {rate} --timeout {timeout} --out /data/demos
 
   find:
     kind: task

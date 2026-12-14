@@ -6,13 +6,15 @@ robot can reach, until none is left (mode full) or only the big open parts, quic
                                                              stops after time_limit; then back
 
 Needs mapping.launch.py (slam_toolbox, map -> base_link) and Nav2 (navigate_to_pose, spin). The
-LiDAR only sees forward (-110° to +110°): it turns once at the start, faces each frontier, and in
-full mode turns a full circle at every goal. Goals the robot cannot reach (Nav2 fails, no
-progress within goal_timeout, or it got no closer within stuck_time: going back and forth in front
-of something) are left out from then on; when it got stuck it turns half a circle on the spot before
-the next goal, to see what is around it. Where it cannot turn (a corner would hit the wall it faces)
-it first backs up 0.15 m, slowly: along the track it has just driven, the only place behind it that
-it knows is free. A pause (/safety/pause, limo_server
+LiDAR only sees forward (-110° to +110°). It does not turn on the spot (turn_in_place false): the
+LIMO's wheels scrub, it barely turns, and the map smears (walls twice at different angles). It
+drives 0.3 m ahead at the start, onto what the LiDAR sees, and Nav2 (Smac Hybrid-A*) drives arcs
+to each frontier, so the LiDAR sweeps the room on the way. Goals the robot cannot reach (Nav2
+fails, no progress within goal_timeout, or it got no closer within stuck_time: going back and forth
+in front of something) are left out from then on; when it got stuck it backs up 0.25 m, slowly:
+along the track it has just driven, the only place behind it that it knows is free.
+With turn_in_place true it turns once at the start, a full circle at every goal in full mode and
+half a circle when stuck, as before. A pause (/safety/pause, limo_server
 pause()) cancels the current goal; after it, the next frontier is chosen again.
 
 After reaching a goal it waits for the next map from slam_toolbox (every 2 s) before it chooses again.
@@ -30,6 +32,7 @@ Parameters (-1 = the mode's default):
   stuck_time      s without getting stuck_distance closer to the goal: stuck (15)
   stuck_distance  m (0.15)
   return_home     drive back to where it started (true)
+  turn_in_place   turn on the spot to look around (false)
 """
 import json
 import math
@@ -80,7 +83,8 @@ class Explorer:
         self.stuck_time = p('stuck_time', 15.0)
         self.stuck_distance = p('stuck_distance', 0.15)
         self.return_home = p('return_home', True)
-        self.spin_at_goals = d['spin_at_goals']
+        self.turn_in_place = p('turn_in_place', False)
+        self.spin_at_goals = d['spin_at_goals'] and self.turn_in_place
 
         self.map = None
         self.maps = 0               # maps received: "a new map since then"
@@ -198,8 +202,14 @@ class Explorer:
         return 'ok' if self.nav.getResult() == TaskResult.SUCCEEDED else 'failed'
 
     def unstick(self):
-        """Half a turn on the spot: away from what held it, and the LiDAR sees what is around. Too
-        close to a wall to turn (Nav2 refuses: a corner would hit it): back up 0.15 m first."""
+        """Back up 0.25 m along the track it came (no turn_in_place), so Nav2 has room for an arc
+        to the next goal. turn_in_place: half a turn on the spot, away from what held it; too close
+        to a wall to turn (Nav2 refuses: a corner would hit it): back up 0.15 m first."""
+        if not self.turn_in_place:
+            say('   stuck: backing up 0.25 m the way it came')
+            self.nav.backup(backup_dist=0.25, backup_speed=0.08, time_allowance=12)
+            self.run_task(20)
+            return
         say('   stuck: turning half a circle on the spot')
         self.nav.spin(spin_dist=math.pi, time_allowance=30)
         if self.run_task(40) == 'failed':
@@ -212,6 +222,11 @@ class Explorer:
     def turn_around(self):
         self.nav.spin(spin_dist=2 * math.pi, time_allowance=60)
         return self.run_task(80)
+
+    def step_ahead(self):
+        """0.3 m straight on, into what the LiDAR sees: the robot's own spot is not on the map yet."""
+        self.nav.driveOnHeading(dist=0.3, speed=0.1, time_allowance=10)
+        return self.run_task(15)
 
     # -------------------------------------------------- exploring
 
@@ -235,8 +250,12 @@ class Explorer:
         start, t0, wall0 = self.pose(), self.now(), time.monotonic()
         area0 = self.grid().known_area()
         self.set_speed(self.speed)
-        say('turning once to see all around')
-        self.turn_around()
+        if self.turn_in_place:
+            say('turning once to see all around')
+            self.turn_around()
+        else:
+            say('driving 0.3 m ahead onto the map')
+            self.step_ahead()
 
         goals = reached = 0
         empty_since, complete = None, False

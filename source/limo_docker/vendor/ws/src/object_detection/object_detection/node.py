@@ -22,7 +22,11 @@ from vision_msgs.msg import Detection2D, Detection2DArray, ObjectHypothesisWithP
 
 from object_detection import yolo
 
-DEMO_CLASSES = ['bottle', 'cup', 'backpack', 'laptop', 'chair', 'suitcase', 'person']
+# The things found in a room (COCO names the YOLO model knows) and people (user_tracking).
+DEMO_CLASSES = ['bottle', 'cup', 'backpack', 'laptop', 'chair', 'suitcase',
+                'handbag', 'umbrella', 'couch', 'potted plant', 'bed', 'dining table', 'tv', 'keyboard',
+                'cell phone', 'book', 'clock', 'vase', 'teddy bear', 'sports ball', 'bowl', 'bench',
+                'refrigerator', 'microwave', 'sink', 'toilet', 'person']
 
 
 def to_bgr(msg):

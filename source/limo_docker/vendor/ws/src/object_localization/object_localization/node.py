@@ -35,9 +35,15 @@ from object_localization.core import (ObjectMap, TargetTrack, back_project, box_
                                       depth_in_m, to_centre)
 
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
-MAPPED_CLASSES = ['bottle', 'cup', 'backpack', 'laptop', 'chair', 'suitcase']
+# Things in a room to put on the map (not people: they move)
+MAPPED_CLASSES = ['bottle', 'cup', 'backpack', 'laptop', 'chair', 'suitcase',
+                  'handbag', 'umbrella', 'couch', 'potted plant', 'bed', 'dining table', 'tv', 'keyboard',
+                  'cell phone', 'book', 'clock', 'vase', 'teddy bear', 'sports ball', 'bowl', 'bench',
+                  'refrigerator', 'microwave', 'sink', 'toilet']
 COLORS = {'bottle': (0.2, 0.6, 1.0), 'cup': (1.0, 0.6, 0.1), 'backpack': (0.6, 0.3, 0.9),
-          'laptop': (0.1, 0.8, 0.5), 'chair': (0.9, 0.2, 0.3), 'suitcase': (0.3, 0.3, 0.3)}
+          'laptop': (0.1, 0.8, 0.5), 'chair': (0.9, 0.2, 0.3), 'suitcase': (0.3, 0.3, 0.3),
+          'couch': (0.6, 0.4, 0.2), 'dining table': (0.8, 0.7, 0.3), 'tv': (0.1, 0.1, 0.6),
+          'potted plant': (0.2, 0.7, 0.2), 'bed': (0.9, 0.5, 0.7)}   # others: grey
 
 
 def transform_point(t, p):

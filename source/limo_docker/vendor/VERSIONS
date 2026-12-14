@@ -1,12 +1,12 @@
 ws/src/limo_safety  source-limo_safety e961c2e
-ws/src/limo_mapping  source-limo_mapping 59fbc32
-ws/src/limo_nav2  source-limo_nav2 de715f2
+ws/src/limo_mapping  source-limo_mapping 12e57ea
+ws/src/limo_nav2  source-limo_nav2 7a9f6dd
 ws/src/limo_teleop  source-limo_teleop c742b03
 ws/src/limo_vln_adapter  source-limo_vln_adapter d0263b0
-ws/src/target_search  source-target_search 4f511cb
-ws/src/mission_control  source-mission_control 3c618d7
-ws/src/object_detection  source-object_detection 59fd711
-ws/src/object_localization  source-object_localization 327b80e
+ws/src/target_search  source-target_search 235c67d
+ws/src/mission_control  source-mission_control ff08bcd
+ws/src/object_detection  source-object_detection 793c238
+ws/src/object_localization  source-object_localization 8d8e2e3
 ws/src/user_tracking  source-user_tracking 4928c71
 ws/src/speech_command  source-speech_command 3ec1675
 ws/src/lightnav_robot  source-lightnav_robot 5d67b76
@@ -14,5 +14,5 @@ ws/src/demo_recording  source-demo_recording 238d5ef
 server  source-connector-server f2acc24
 testing  testing-limo_navigation 16abfd5
 suites  testing-integration 8f902b8
-app_src  source-limo_app f098032
-app  source-limo_app f098032 (web build)
+app_src  source-limo_app 45d6663
+app  source-limo_app 45d6663 (web build)

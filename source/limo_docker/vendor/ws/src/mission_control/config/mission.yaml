@@ -27,6 +27,8 @@ mission_control:
     idle_after: 5.0            # s in ARRIVED / FAILED before accepting a new command
     guide_user: false          # find: false = drive to the object; true = back to the user, then guide them (T9/T10)
     search_conf: 0.25          # detection score that counts for the target while finding it (more sensitive)
+    search_spin: 0.0           # rad turned on the spot at each search spot: none, it stands and looks
+    look_time: 4.0             # s standing at each search spot
     check_time: 8.0            # s facing an object seen before, waiting for the camera to see it again
     check_gap: 0.8             # m from the object where it looks (closer, the camera only sees its legs)
     check_needed: 2            # detection frames with the target within check_time: it is still there

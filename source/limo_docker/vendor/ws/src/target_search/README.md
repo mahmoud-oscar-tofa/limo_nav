@@ -1,13 +1,15 @@
 # target_search (T7)
 
-Find an object by visiting pre-mapped search points with Nav2 and turning a full circle at each.
+Find an object by visiting pre-mapped search points with Nav2 and turning a full circle at each
+(`spin_angle`). mission_control sets `spin_angle` 0 (`search_spin`): the robot stands still for
+`look_time` (4 s) at each spot instead, no turning on the spot, and sees other angles from more views.
 
 - `in_range` (optional): also required before FOUND. mission_control passes "a `/mission/target_pose`
   in the last 3 s", so a target seen beyond the depth camera's range keeps the search going.
 - Confirmed when the target class has confidence ≥ 0.5 in at least 5 of the last 10 frames on
   `/detections` (`target_search.confirm`). Checked all the time, also while driving: Nav2 is
   cancelled at once.
-- A point Nav2 cannot reach is skipped (the robot turns where it stands instead). So is a point
+- A point Nav2 cannot reach is skipped (the robot looks from where it stands instead). So is a point
   the robot gets stuck on: not 0.25 m closer in 30 s, or more than `point_time` (120 s) on the way
   (`target_search.progress`; Nav2's own recoveries could otherwise go on for minutes).
 - Result: `FOUND` (with the index of the point, so a search can continue there), `NOT_FOUND`,

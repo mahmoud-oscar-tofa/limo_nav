@@ -24,15 +24,21 @@ With mapping and Nav2 running (the `mapping` job starts both), `explore` drives 
 known map until it is done, then back to where it started. Save the map afterwards as above.
 
 ```bash
-ros2 run limo_mapping explore --ros-args -p mode:=full    # every place it can reach, a turn at each goal
-ros2 run limo_mapping explore --ros-args -p mode:=fast    # big openings first, no turns, at most 5 min
+ros2 run limo_mapping explore --ros-args -p mode:=full    # every place it can reach
+ros2 run limo_mapping explore --ros-args -p mode:=fast    # big openings first, at most 5 min
 ```
+
+No turning on the spot (`turn_in_place: false`): on the real LIMO the wheels scrub, it barely turns,
+and the map got walls twice at different angles. It drives 0.3 m ahead at the start, Nav2 drives
+arcs to each frontier (Smac Hybrid-A*, limo_nav2), and when stuck it backs up 0.25 m along its
+track. `-p turn_in_place:=true` brings back the turns below (start, each goal in full mode, stuck).
+relocalize likewise reports "ambiguous" instead of turning (`turn_when_ambiguous: false`).
 
 | | full | fast |
 | --- | --- | --- |
 | goes to | every reachable frontier, nearest first | the most new map per metre driven first |
 | shortest frontier | 0.3 m | 0.8 m |
-| at each goal | a full turn (the LiDAR only sees forward) | none |
+| at each goal | a full turn, only with `turn_in_place` | none |
 | speed | 0.3 m/s (sharper map) | 0.5 m/s |
 | stops | when no reachable frontier is left (or 30 min) | the same, or after 5 min |
 

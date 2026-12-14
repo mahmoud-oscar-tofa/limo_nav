@@ -3,7 +3,9 @@
   python build_dataset.py --index material/demonstrations/index.csv --out <dir> \
       --action-tokenizer <LightNav-0 checkpoint>/action_tokenizer
 
-Reads every successful bag of index.csv (T11's record_demo.py), samples it at 4 fps and writes:
+Reads every successful episode of index.csv: a bag of T11's record_demo.py, or a folder of
+demo_recording's collect.py (frames and positions saved while the robot heads for the object, started
+from the app). Samples it at 4 fps and writes:
   <out>/frames/<traj_id>/<i>.jpg   the camera frames of the episode (original size: the training
                                    script resizes them with LightNav-0's own preprocessing)
   <out>/train.jsonl, val.jsonl, test.jsonl   one sample per frame (labels.py says what is in it)
@@ -61,6 +63,24 @@ def read_bag(path, target):
             sorted(boxes, key=lambda x: x[0]))
 
 
+def read_episode(path):
+    """The same as read_bag, from an episode folder of demo_recording's collect.py (odom.csv,
+    frames.csv, frames/*.jpg): the frames there are only those taken while heading for the object."""
+    odom_t, odom_p, images, boxes = [], [], [], []
+    with open(os.path.join(path, 'odom.csv'), newline='') as f:
+        for r in csv.DictReader(f):
+            odom_t.append(float(r['t']))
+            odom_p.append((float(r['x']), float(r['y']), float(r['yaw'])))
+    with open(os.path.join(path, 'frames.csv'), newline='') as f:
+        for r in csv.DictReader(f):
+            t = float(r['t'])
+            with open(os.path.join(path, 'frames', r['file']), 'rb') as img:
+                images.append((t, img.read()))
+            boxes.append((t, (float(r['box_cx']), float(r['box_cy'])) if r['box_cx'] else None))
+    order = np.argsort(odom_t)
+    return np.asarray(odom_t)[order], np.asarray(odom_p)[order], sorted(images, key=lambda x: x[0]), boxes
+
+
 def nearest(items, t, max_gap):
     """The item (t, value) closest to t within max_gap s, else None."""
     if not items:
@@ -84,7 +104,11 @@ def build_trajectory(row, a, bundle, out):
     import cv2
 
     tid, target = row['traj_id'], row['target_class']
-    times, poses, images, boxes = read_bag(row['bag_path'], target)
+    path = row['bag_path']
+    if os.path.isfile(os.path.join(path, 'odom.csv')):          # collect.py's episode folder
+        times, poses, images, boxes = read_episode(path)
+    else:
+        times, poses, images, boxes = read_bag(path, target)
     if len(times) < 2 or not images:
         return [], 'no odom or no images'
     frames_dir = os.path.join(out, 'frames', tid)

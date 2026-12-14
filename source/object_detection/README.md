@@ -20,7 +20,7 @@ never queued, so `/detections` is never late.
 | `model_path` | `yolo26n.onnx` | a bare name is looked for in `$LIMO_MODELS` (robot image: `/opt/limo/models`); `.onnx` runs on ONNX Runtime (CPU), `.pt` / `.engine` on Ultralytics (M5's TensorRT engine) |
 | `conf` | `0.5` | minimum score |
 | `imgsz` | `640` | network input size (an ONNX export with a fixed size uses its own) |
-| `classes` | bottle, cup, backpack, laptop, chair, person | COCO names to publish |
+| `classes` | bottle, cup, backpack, laptop, chair, suitcase, handbag, umbrella, couch, potted plant, bed, dining table, tv, keyboard, cell phone, book, clock, vase, teddy bear, sports ball, bowl, bench, refrigerator, microwave, sink, toilet, person | COCO names to publish |
 | `max_rate` | `10.0` | Hz at most (the robot's `objects` job uses 5) |
 | `threads` | `2` | CPU threads for ONNX Runtime; the rest stays free for SLAM and Nav2 |
 

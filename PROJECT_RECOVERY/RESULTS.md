@@ -74,3 +74,7 @@ A scanner-only test on limo003367 obtained 51 full-width scans with 63–87 vali
 ## Final integration rehearsal, 11 December
 
 The [five-stage final integration plan](FINAL_INTEGRATION.md) includes one command to rehearse text grounding, YOLO and LeLaN, mapping, obstacle handling and Nav2 navigation. The [025 experiment](experiments/EXP_INTEGRATION_025/procedure.md) verified a detected cup, three rejected requests, a generated map, direct and detour paths, and an impassable barrier. Model inference used archived real images. Tracking and mapping used a synthetic room. The physical integration milestone remains open.
+
+## 14 December 2026 · [EXP_SCENE_031](experiments/EXP_SCENE_031/procedure.md)
+
+One physical frame on limo003520 returned 10 raw proposals across 8 prompts. Best chair score 0.413. No independent labels, distances or travel.

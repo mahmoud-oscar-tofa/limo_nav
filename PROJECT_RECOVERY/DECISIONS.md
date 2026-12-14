@@ -24,3 +24,7 @@
 ## 11 December end-of-day decisions
 
 Use Jazzy loopback domain 93 for the native course graph and Foxy domain 16 for host display and detection. Report sensor freshness and mission readiness independently. Keep the existing appearance and LiDAR gates while investigating the dark-case false negative and short returns. The additional classroom round trip has its own acceptance record alongside the proposal's learned-policy comparison. [Transport and readiness](experiments/EXP_FINAL_029/procedure.md) · [Evidence and next work](HANDOVER_NEW_SSH.md)
+
+## 14 December 2026 · [EXP_SCENE_031](experiments/EXP_SCENE_031/procedure.md)
+
+Mahmoud clarified that the black box was an example. Keep the existing rehearsal reproducible while testing arbitrary object descriptions separately. Bounded viewpoint search remains an extension.

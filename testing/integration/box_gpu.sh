@@ -4,7 +4,9 @@ here=$(cd -- "$(dirname -- "$0")" && pwd -P)
 root=$(cd -- "$here/../.." && pwd -P)
 assets=${NANOOWL_ASSETS:-/home/student/nanoowl-engines}
 duration=65
+worker=box_detector.py
 case ${1:-} in
+    --scene) worker=scene_probe.py; shift ;;
     --resident) duration=900 ;;
     '') ;;
     *) exit 2 ;;
@@ -17,6 +19,6 @@ exec docker run --init --rm -i --pull never --runtime nvidia --network none --ip
     --mount "type=bind,src=$assets/hf-cache,dst=/cache,readonly" \
     --mount "type=bind,src=$assets/owl_image_encoder_patch32.engine,dst=/engine.plan,readonly" \
     --mount "type=bind,src=$root/PROJECT_RECOVERY/experiments/EXP_VLA_006/compute.py,dst=/worker/compute.py,readonly" \
-    --mount "type=bind,src=$here/box_detector.py,dst=/worker/box_detector.py,readonly" \
+    --mount "type=bind,src=$here/$worker,dst=/worker/$worker,readonly" \
     --entrypoint /usr/bin/timeout sha256:b1b713d9c0dcdb03d25a6fbe79c302f31257fe4301edccc5e8251a7cfe55b305 \
-    -s TERM -k 2 "$duration" /usr/bin/python3 -B /worker/box_detector.py "$@"
+    -s TERM -k 2 "$duration" /usr/bin/python3 -B "/worker/$worker" "$@"

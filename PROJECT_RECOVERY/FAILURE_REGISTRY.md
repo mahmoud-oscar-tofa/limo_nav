@@ -41,3 +41,7 @@
 | A visible dark case produced an empty overlay | All five full-frame positive proposals in the inspected region with the strongest score passed confidence, but their dark-pixel fractions were below 0.50. More zoom raised scores and acceptance stayed at zero. Evaluate lighting and distractors with independent labels. [Detector diagnosis](experiments/EXP_DIAG_030/detector.md) |
 | The scan stream was fresh and readiness still reported `lidar_stop` | On 42 live scans, the right-sector minimum was 22.9–25.7 cm. In 41 scans, the rear sector also contained a return within 6.5 cm. Both sectors were within the full-turn 40 cm limit on every scan. Identify the physical surfaces and mount. [Clearance measurements](experiments/EXP_DIAG_030/procedure.md) |
 | `check && mission` returned to the shell before a turn | The conjunctive command stopped at the failed readiness check. The registered sensor graph alone lacks the commissioned base, stop chain, map, transforms and Nav2 actions. [Operator record](experiments/EXP_DIAG_030/operator-run.json) · [Motion dependencies](experiments/EXP_FINAL_029/procedure.md) |
+
+## 14 December 2026 · [EXP_SCENE_031](experiments/EXP_SCENE_031/procedure.md)
+
+Porting issue on limo003520. Earlier LeLaN paths are unavailable and the local TensorRT engine differs. NanoOWL ran with a portability warning. Its 685 ms first query is too slow for the prior freshness limit. Do not feed snapshot proposals to motion.

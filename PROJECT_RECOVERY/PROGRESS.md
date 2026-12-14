@@ -69,3 +69,7 @@ The [five-stage final integration plan](FINAL_INTEGRATION.md) includes one comma
 The [black-box round trip and real dashboard](experiments/EXP_BOX_RETURN_026/procedure.md) add a bounded out-of-view search, stop at the box and return to the saved start in simulation. The real camera viewer runs over SSH port 8766. Physical driving is pending commissioning.
 
 **Final course prepared.** Six Jazzy packages built in a private overlay. The ROS action client completed the signed sweep, approach and return in the private fixture and canceled an active turn on injected LiDAR stop. Live commissioning and supervised travel remain pending. [Runbook and evidence](experiments/EXP_FINAL_029/procedure.md)
+
+## 14 December 2026 · [EXP_SCENE_031](experiments/EXP_SCENE_031/procedure.md)
+
+18:05 Asia/Shanghai · Phase 2 · Verified one isolated camera observation and eight NanoOWL queries on limo003520. Two synthetic runs and 28 integration tests passed. Next verify labeled presence and absence.

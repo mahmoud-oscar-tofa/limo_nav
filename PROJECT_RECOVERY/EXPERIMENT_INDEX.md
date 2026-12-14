@@ -1,6 +1,8 @@
 # Experiment index
 
-For the sequence of events, see the [session record](SESSION_RECORD_2026-12-11.md). The latest stationary diagnostics are [EXP_DIAG_030 LiDAR](experiments/EXP_DIAG_030/procedure.md) and [EXP_DIAG_030 detector](experiments/EXP_DIAG_030/detector.md). The last LeLaN streaming experiment was [EXP_STREAM_021](experiments/EXP_STREAM_021/procedure.md). The final corrected-driver result belongs to a [private serial fixture](experiments/EXP_ROUTE_020/shutdown.md).
+**14 December 2026.** [EXP_SCENE_031](experiments/EXP_SCENE_031/procedure.md) · Two synthetic checks and one stationary Dabai frame on limo003520 with eight object queries. Zero commands.
+
+For the sequence of events, see the [session record](SESSION_RECORD_2026-12-11.md). The 11 December stationary diagnostics are [EXP_DIAG_030 LiDAR](experiments/EXP_DIAG_030/procedure.md) and [EXP_DIAG_030 detector](experiments/EXP_DIAG_030/detector.md). The last LeLaN streaming experiment was [EXP_STREAM_021](experiments/EXP_STREAM_021/procedure.md). The final corrected-driver result belongs to a [private serial fixture](experiments/EXP_ROUTE_020/shutdown.md).
 
 | ID | Input, experiment and status | Evidence |
 |---|---|---|

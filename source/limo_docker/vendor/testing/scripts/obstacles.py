@@ -15,7 +15,11 @@ straight ahead between the robot and the goal (defaults: spot 1.5 m, goal 3 m ah
         reaches the goal by going around it, then drives back to the start around it.
   stick a stick (3-4 cm high) lies across the way at the spot. PASS as low; a bump is reported
         (only the depth camera can see a stick this low before the robot gets there).
-  low and stick start by clearing the marks of earlier runs (live_map's ~/clear_virtual).
+  wall  something across the way that neither the LiDAR nor the camera sees (a glass pane; in the
+        simulation a wall with no visual). PASS: limo_safety's stall_guard stops the robot
+        (/safety/stall_event: told to move, the scans show it does not), bump_guard marks it and
+        backs out, and the robot reaches the goal around it and drives back.
+  low, stick and wall start by clearing the marks of earlier runs (live_map's ~/clear_virtual).
 
   python3 scripts/obstacles.py box  --spot 1.5,0 --goal 3,0
   python3 scripts/obstacles.py gone --spot 1.5,0
@@ -32,6 +36,7 @@ from geometry_msgs.msg import PolygonStamped
 from nav2_simple_commander.robot_navigator import BasicNavigator
 from nav_msgs.msg import OccupancyGrid
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
 from common import Sensors, init, result, spin_for, wait_for
@@ -98,7 +103,7 @@ def false_bumps(bumps):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('part', choices=['box', 'gone', 'low', 'stick'])
+    parser.add_argument('part', choices=['box', 'gone', 'low', 'stick', 'wall'])
     parser.add_argument('--spot', type=point, default=(1.5, 0.0), help='x,y of the box / low board (map)')
     parser.add_argument('--goal', type=point, default=(3.0, 0.0), help='x,y of the goal (map)')
     parser.add_argument('--start', type=point, default=(0.0, 0.0), help='x,y of the start mark (map)')
@@ -110,6 +115,8 @@ def main():
     live_map = Costmap(nav, '/map_live', latched=True)     # what live_map keeps: low obstacles, virtual walls
     bumps = []
     nav.create_subscription(PolygonStamped, '/nav/bump', bumps.append, 10)
+    stalls = []
+    nav.create_subscription(String, '/safety/stall_event', stalls.append, 10)
     nav.nav_to_pose_client.wait_for_server()
     if not wait_for(nav, lambda: sensors.map_pose() is not None and costmap.msg is not None, 30.0):
         raise SystemExit('no TF map -> base_link or no /global_costmap/costmap')
@@ -151,7 +158,7 @@ def main():
 
     else:
         part = args.part
-        thing = 'low board' if part == 'low' else 'stick'
+        thing = {'low': 'low board', 'stick': 'stick', 'wall': 'invisible wall'}[part]
         clear_virtual(nav)
         print(f'{part}: driving to ({gx:.2f}, {gy:.2f}) over the {thing} at ({sx:.2f}, {sy:.2f})', flush=True)
         row = go(nav, sensors, (gx, gy, heading))
@@ -166,8 +173,13 @@ def main():
         result('obstacles', part=f'{part}_back', bumps=len(bumps), reached=back[0], time_s=back[1],
                pos_err_m=back[2])
         ok = marked and row[0] and back[0]
+        extra = ''
+        if part == 'wall':
+            ok = ok and bool(stalls)
+            extra = f'; stall_guard stopped it {len(stalls)} time(s)' if stalls else '; stall_guard NEVER stopped it'
+            result('obstacles', part='wall_stalls', stalls=len(stalls))
         print(('PASS' if ok else 'FAIL') + f': {thing} {how}; goal {"reached" if row[0] else "not reached"}, '
-              f'back {"reached" if back[0] else "not reached"}', flush=True)
+              f'back {"reached" if back[0] else "not reached"}{extra}', flush=True)
 
     set_speed(nav, 0.5)
     rclpy.shutdown()

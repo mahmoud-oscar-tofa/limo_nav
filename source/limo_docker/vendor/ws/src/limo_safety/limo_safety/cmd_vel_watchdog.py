@@ -9,6 +9,8 @@ import rclpy
 from geometry_msgs.msg import Twist
 from rclpy.node import Node
 
+from limo_safety.run import spin
+
 
 class CmdVelWatchdog(Node):
     def __init__(self):
@@ -36,7 +38,8 @@ class CmdVelWatchdog(Node):
 
 def main():
     rclpy.init()
-    rclpy.spin(CmdVelWatchdog())
+    node = CmdVelWatchdog()
+    spin(node)
 
 
 if __name__ == '__main__':

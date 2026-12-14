@@ -1,0 +1,8 @@
+{
+  "recorded_at_utc": "2026-12-11T10:57:39.234701+00:00",
+  "answer": "yes",
+  "experiment_id": "EXP_RGB_003",
+  "question": "Do you approve EXP_RGB_003, and are you beside the robot with the area clear and ready to supervise?",
+  "proposal_sha256": "7cd13fafd4e7299d5cf5251305ffee680569a41c0622f4a392e1c09428de90d1",
+  "scope": "One stationary camera frame, metadata only, no wheel or ROS access."
+}

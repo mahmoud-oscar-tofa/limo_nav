@@ -1,0 +1,8 @@
+vln_client/ and vln_mpc/ are copied unchanged from LightNav-0's robot_deploy:
+
+  https://github.com/lightrobo/LightNav-0  (robot_deploy/src/vln_client, robot_deploy/src/vln_mpc)
+  commit 3015508b70fb6e30bbd66701e94c9b916dcb8df8
+
+Copyright the LightNav-0 authors, licensed under the Apache License 2.0 (LICENSE in this folder).
+
+lightnav_robot/ (the LIMO launch, parameters and the vln/mode publisher) is written for LIMO-NAV.

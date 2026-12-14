@@ -143,6 +143,22 @@ class ObjectMap:
         self.counter.clear()
         self.version += 1
 
+    def load(self, entries, now=None):
+        """Objects saved with the map (save_objects: dicts with id, class, x, y, z, size, score), so
+        the map shows them before the camera has seen them again. They count as confirmed, and like
+        any object they are dropped after max_misses looks at their spot without seeing them."""
+        now = time.monotonic() if now is None else now
+        for e in entries:
+            cls = str(e['class'])
+            oid = str(e.get('id') or f'{cls}_{self.counter.get(cls, 0) + 1}')
+            self.objects.append(MappedObject(oid, cls, float(e['x']), float(e['y']), float(e.get('z') or 0.0),
+                                             float(e.get('size') or 0.2), float(e.get('score') or 0.5),
+                                             hits=self.min_hits, first_seen=now, last_seen=now))
+            tail = oid.rsplit('_', 1)[-1]
+            n = int(tail) if tail.isdigit() else 0          # new ones of this class get the next number
+            self.counter[cls] = max(self.counter.get(cls, 0), n)
+        self.version += 1
+
 
 class TargetTrack:
     """O4's rule for /mission/target_pose: 5 consecutive sightings of one object whose spread is at

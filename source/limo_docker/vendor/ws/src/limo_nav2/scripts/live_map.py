@@ -34,11 +34,22 @@ frames that agree; with 2 a single noisy frame on a speckled floor left a phanto
 /map_live and /nav/virtual_map. The LiDAR passes over them, so scans never clear them, and they stay
 when the robot is so close that the camera no longer sees them.
 
+Straight walls (`straighten`, limo_mapping.walls): before anything else, slam_toolbox's map is
+redrawn with its walls as straight lines of even thickness (scattered wall pixels, specks and the
+doubled walls of a few cm of drift go). The wall segments go out on /map/walls (std_msgs/String,
+JSON: {"frame": "map", "walls": [[x1, y1, x2, y2], ...]}) for the UI.
+
+Kept across restarts (`edits_file`): the cells the LiDAR sees through (a wall that is not there) and
+the new obstacles are written to a JSON file every `edits_period` s and when the node stops, and
+read back when the map comes in. They correct themselves as at runtime: a beam ending on a freed
+cell makes it a wall again.
+
 Virtual walls (bump_guard: something lower than the LiDAR stopped the robot): lethal in /map_live and
 /nav/virtual_map until this node stops. Scans never clear them.
   ros2 service call /live_map/clear_virtual std_srvs/srv/Trigger     removes them and the low obstacles
 """
 import array
+import json
 import os
 import sys
 
@@ -53,11 +64,17 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profi
 from rclpy.time import Time
 from sensor_msgs.msg import LaserScan, PointCloud2
 from sensor_msgs_py import point_cloud2
+from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from live_map_core import Grid, LiveGrid, clearing_ranges  # noqa: E402
+
+try:
+    from limo_mapping.walls import straighten
+except ImportError:                 # limo_mapping not built: the map stays as slam_toolbox draws it
+    straighten = None
 
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
 
@@ -86,6 +103,10 @@ class LiveMap(Node):
         self.dirty = False
         self.scans = 0
         self.freed_count = 0
+        self.straighten = p('straighten', True).value and straighten is not None
+        self.edits_file = os.path.expanduser(p('edits_file', '').value)
+        self.edits_loaded = False
+        self.saved_edits = None
 
         self.tf = Buffer()
         TransformListener(self.tf, self)
@@ -98,16 +119,51 @@ class LiveMap(Node):
         self.create_subscription(PointCloud2, '/depth/floor', self.on_floor, 5)
         self.create_subscription(PointCloud2, '/depth/low_obstacles', self.on_low, 5)
         self.create_service(Trigger, '~/clear_virtual', self.on_clear)
+        self.walls_pub = self.create_publisher(String, '/map/walls', LATCHED)
         self.create_timer(self.publish_period, self.publish_if_changed)
+        if self.edits_file:
+            self.create_timer(p('edits_period', 30.0).value, self.save_edits)
 
     # -------------------------------------------------- input
 
     def on_map(self, msg):
         i = msg.info
         grid = Grid(i.resolution, i.origin.position.x, i.origin.position.y, i.width, i.height)
-        self.live.set_map(grid, msg.data)
+        data = np.asarray(msg.data, dtype=np.int8).reshape(i.height, i.width)
+        if self.straighten:
+            data, segs = straighten(data, i.resolution)
+            ox, oy = i.origin.position.x, i.origin.position.y
+            walls = [[round(ox + s.x1, 3), round(oy + s.y1, 3), round(ox + s.x2, 3), round(oy + s.y2, 3)] for s in segs]
+            self.walls_pub.publish(String(data=json.dumps({'frame': self.map_frame, 'walls': walls})))
+        self.live.set_map(grid, data)
         self.header = msg.header
+        if self.edits_file and not self.edits_loaded:
+            self.edits_loaded = True
+            try:
+                with open(self.edits_file, encoding='utf-8') as f:
+                    n = self.live.import_edits(json.load(f))
+                self.get_logger().info(f'{n} map edits from {self.edits_file}')
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError) as e:
+                self.get_logger().warn(f'map edits not read ({e})')
         self.publish()
+
+    def save_edits(self):
+        if not self.edits_file or self.live.grid is None:
+            return
+        edits = self.live.export_edits()
+        if edits == self.saved_edits:
+            return
+        tmp = self.edits_file + '.tmp'
+        try:
+            os.makedirs(os.path.dirname(self.edits_file) or '.', exist_ok=True)
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(edits, f)
+            os.replace(tmp, self.edits_file)         # never a half-written file
+            self.saved_edits = edits
+        except OSError as e:
+            self.get_logger().warn(f'map edits not saved ({e})')
 
     def on_scan(self, msg):
         clear = LaserScan(header=msg.header, angle_min=msg.angle_min, angle_max=msg.angle_max,
@@ -226,6 +282,7 @@ def main():
         pass
     finally:
         try:
+            node.save_edits()
             node.destroy_node()
             rclpy.try_shutdown()
         except KeyboardInterrupt:   # a second Ctrl-C (ros2 launch sends one too) while closing down

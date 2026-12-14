@@ -1,0 +1,11 @@
+# vln_mpc on the LIMO (fixed values: docs/issues.md, O7 / T8). Everything else keeps vln_mpc's defaults.
+vln_mpc:
+  ros__parameters:
+    odom_topic: /odom
+    odom_frame: odom
+    base_frame: base_link
+    objnav_v_max: 0.3      # m/s, LightNav-0 approach speed
+    track_v_max: 0.3       # m/s, never faster on the LIMO, whatever the mode
+    w_max: 1.0             # rad/s
+    a_max_v: 0.5           # m/s^2
+    a_max_w: 1.5           # rad/s^2

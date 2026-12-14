@@ -8,7 +8,8 @@
 # itself, fast or full) is the same job as on the real robot, only on sim time.
 #
 # run_sim.sh sets: LIMO_TESTS (testing/limo_navigation), LIMO_DATA (like /data on the robot: maps/,
-# goals.yaml, results/), LIMO_GAZEBO (true: Gazebo window), LIMO_SIM_ARGS (variations, e.g. mass:=4.5).
+# goals.yaml, results/), LIMO_GAZEBO (true: Gazebo window), LIMO_SIM_ARGS (variations, e.g. mass:=4.5),
+# LIMO_WS (the colcon workspace) and LIMO_SUITES (the testing-integration checkout, for test_units).
 # Every ROS node runs on sim time.
 
 watchdog: 3.0
@@ -41,7 +42,7 @@ jobs:
   scene:
     kind: task
     needs: [sim]
-    doc: "set the scene: start (start mark), safety (in front of a wall), box, gone, low, stick"
+    doc: "set the scene: start (start mark), safety (in front of a wall), box, gone, low, stick, elsewhere, kidnap, wall"
     params: {name: start}
     cmd: ros2 run limo_sim_tools scene {name}
 
@@ -81,7 +82,16 @@ jobs:
       - >-
         ros2 launch limo_mapping localization.launch.py map:="$LIMO_DATA/maps/{map}" x:={x} y:={y} yaw:={yaw}
         imu_topic:={imu} use_sim_time:=true
-      - ros2 launch limo_nav2 nav2.launch.py use_sim_time:=true
+      - ros2 launch limo_nav2 nav2.launch.py use_sim_time:=true map_edits:="$LIMO_DATA/maps/{map}.edits.json"
+
+  test_units:
+    kind: task
+    doc: "every unit test suite: ours (package tests) and the integration track's; nothing moves"
+    params: {suite: all}
+    # suite: all, ours, mahmoud or one suite's name (limo_nav2, integration, ...)
+    cmd: >-
+      LIMO_WS="${LIMO_WS:-$HOME/limo_ws}" LIMO_SUITES="${LIMO_SUITES:-$LIMO_TESTS/../../../testing-integration}"
+      python3 -u "$LIMO_TESTS/scripts/run_suites.py" {suite}
 
   test_safety:
     kind: task
@@ -137,12 +147,41 @@ jobs:
     cmd:
       - >-
         ros2 launch mission_control limo_mission.launch.py use_sim_time:=true joy:=false map:="$LIMO_DATA/maps/{map}"
+        lightnav:=false user_tracking:=false
         search_points:="$(ros2 pkg prefix target_search)/share/target_search/config/search_points_small_house.yaml"
       - ros2 launch limo_sim_tools stand_ins.launch.py perception:=false auto_pauses:="4,6;14,5;24,5"
 
+  robot:
+    kind: stack
+    needs: [sim]
+    replaces: [safety, mapping, localization, mission, objects]
+    doc: "everything for the app, as on the robot: go to objects picked on the map; vln false = no LightNav-0 stand-in (Nav2 approach)"
+    params: {map: test_area, vln: "true", model: yolo26n.onnx}
+    # the objects stack again, but starting with the objects saved with the map (the app can pick them at once)
+    cmd:
+      - >-
+        LIMO_MODELS="$LIMO_DATA/models" ros2 launch object_detection detection.launch.py model:={model}
+        max_rate:=5 use_sim_time:=true
+      - >-
+        ros2 launch object_localization localization.launch.py use_sim_time:=true
+        objects_file:="$LIMO_DATA/maps/{map}.objects.yaml"
+      - >-
+        ros2 launch mission_control limo_mission.launch.py use_sim_time:=true joy:=false map:="$LIMO_DATA/maps/{map}"
+        lightnav:=false user_tracking:=false
+        search_points:="$(ros2 pkg prefix target_search)/share/target_search/config/search_points_small_house.yaml"
+      - ros2 launch limo_sim_tools stand_ins.launch.py perception:=false vln:={vln}
+
+  collect:
+    kind: task
+    needs: [robot]
+    doc: "LightNav-0 training data: camera frames + positions while the robot heads for <target> (mode mission: it drives; manual: you drive, then halt); saved in $LIMO_DATA/demos"
+    params: {target: chair, mode: mission, rate: "4", timeout: "300"}
+    cmd: >-
+      ros2 run demo_recording collect.py --target {target} --mode {mode} --rate {rate} --timeout {timeout}
+      --out "$LIMO_DATA/demos" --ros-args -p use_sim_time:=true
+
   find:
     kind: task
-    needs: [mission]
     doc: give the running mission a target class to search for and guide to
     params: {target: chair}
     # sent once, so it waits until every listener the graph shows is matched (mission_control, the

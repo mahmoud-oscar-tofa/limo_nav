@@ -28,6 +28,8 @@ def main(argv=None) -> int:
     p.add_argument("--jobs", metavar="FILE", help="jobs file: commands clients may start (see limo_server/jobs.py)")
     p.add_argument("--watchdog", type=float, help="s without a client watching before running tasks are "
                    "stopped and the e-stop goes on (default: from the jobs file, 3); 0 = off")
+    p.add_argument("--app", default=os.environ.get("LIMO_APP_DIR"), metavar="DIR",
+                   help="serve the app's web build from DIR at /app/ (env LIMO_APP_DIR)")
     p.add_argument("--discovery-port", type=int, default=discovery.PORT, help="UDP port that answers 'limo?'")
     p.add_argument("--no-discovery", action="store_true", help="do not answer discovery probes")
     a = p.parse_args(argv)
@@ -74,7 +76,8 @@ def main(argv=None) -> int:
         funcs.close()
 
     providers = (funcs, jobs) if jobs else (funcs,)
-    uvicorn.run(create_app(Registry(*providers), on_shutdown=shutdown, token=a.token, public=public),
+    uvicorn.run(create_app(Registry(*providers), on_shutdown=shutdown, token=a.token, public=public,
+                           app_dir=a.app),
                 host=a.host, port=a.port)
     return 0
 

@@ -4,7 +4,9 @@ map -> odom, which Nav2 and mission control use.
   ros2 launch limo_mapping localization.launch.py map:=/path/to/test_area x:=0 y:=0 yaw:=0
 
 map: the serialized pose graph saved by save_map, without extension (.posegraph / .data)
-x, y, yaw: where the robot stands in that map at start (a marked reference spot)
+x, y, yaw: only slam_toolbox's first guess. relocalize (limo_mapping/relocalize.py) then works out
+where the robot really is from the scan and the map, and corrects it whenever the surroundings say
+it is wrong; /localization/status says "localized" once it is sure.
 """
 import os
 import tempfile
@@ -50,6 +52,8 @@ def _slam(context):
         launch_arguments={'slam_params_file': path, 'use_lifecycle_manager': 'true',
                           'use_sim_time': arg('use_sim_time')}.items()),
             activator(arg('use_sim_time') == 'true'),
+            Node(package='limo_mapping', executable='relocalize', output='screen',
+                 parameters=[{'use_sim_time': arg('use_sim_time') == 'true'}]),
             gyro_odom(arg('use_sim_time') == 'true', arg('imu_topic'))]
 
 

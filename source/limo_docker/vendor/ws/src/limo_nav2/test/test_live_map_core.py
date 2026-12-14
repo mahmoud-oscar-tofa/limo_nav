@@ -236,3 +236,20 @@ def test_no_low_obstacle_under_the_robot():
     live.free_robot(2.0, 2.0, 0.22)
     assert not live.low_cells()[g.cell(2.0, 2.0)] and not live.low_cells()[g.cell(2.1, 2.0)]
     assert live.low_cells()[g.cell(3.0, 2.0)]
+
+
+def test_edits_survive_a_restart():
+    g = Grid(0.05, 0.0, 0.0, 40, 40)
+    data = np.zeros((40, 40), np.int8)
+    data[20, :] = 100
+    a = LiveGrid(votes=3)
+    a.set_map(g, data.ravel())
+    a.votes[20, 5] = 3                   # seen through 3 times: freed
+    a.hits[5, 30] = a.add_votes          # new obstacle
+    edits = a.export_edits()
+    assert len(edits['freed']) == 1 and len(edits['added']) == 1
+    b = LiveGrid(votes=3)
+    b.set_map(g, data.ravel())
+    assert b.import_edits(edits) == 2
+    out = b.live()
+    assert out[20, 5] == 0 and out[5, 30] == 100

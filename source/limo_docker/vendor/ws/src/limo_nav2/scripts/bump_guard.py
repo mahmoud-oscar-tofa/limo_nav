@@ -23,6 +23,12 @@
    moves any more, not even a turn. Noticed as: motion commanded for `held_window` s while the
    collision monitor is stopping. Nothing is marked (the obstacle is in the costmaps already).
 
+3. limo_safety's stall_guard says so (/safety/stall_event, direction "forward"): it compares the
+   commanded motion with scan matching over all motion, notices first, and holds Nav2 and VLA. The
+   same as 1. then, without waiting for this node's own window. Direction "turn" (told to turn on
+   the spot, the scan does not turn: a wheel wedged against something low): backed up as in 2.,
+   nothing marked.
+
 Either way it then backs up `backup` m at `backup_speed` m/s on /nav/recovery_cmd_vel (twist_mux
 priority 90: above Nav2 and VLA, below the gamepad; the e-stop still blocks it), never further than
 the robot drove forward just before: it backs along its own track, which it has just left. The
@@ -30,6 +36,7 @@ LiDAR does not see behind the robot, so this is the only reversing in the stack.
 to turn and plan again. Nothing happens while the gamepad drives (/nav/teleop_cmd_vel in the last
 second): the person steering sees what the robot cannot.
 """
+import json
 import math
 import os
 import sys
@@ -46,6 +53,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
+from std_msgs.msg import String
 from tf2_ros import Buffer, TransformException, TransformListener
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -104,6 +112,7 @@ class BumpGuard(Node):
         self.create_subscription(Twist, '/nav/teleop_cmd_vel', self.on_teleop, 10)
         self.create_subscription(LaserScan, '/scan', self.on_scan, qos_profile_sensor_data)
         self.create_subscription(Odometry, '/odom', self.on_odom, qos_profile_sensor_data)
+        self.create_subscription(String, '/safety/stall_event', self.on_stall, 10)
         self.create_timer(0.05, self.tick)
 
     def now(self):
@@ -149,6 +158,24 @@ class BumpGuard(Node):
             self.odom.popleft()
 
     # -------------------------------------------------- the loop
+
+    def on_stall(self, msg):
+        try:
+            direction = json.loads(msg.data).get('direction')
+        except (ValueError, AttributeError):
+            return
+        t = self.now()
+        if direction not in ('forward', 'turn') or self.backing or t - self.teleop_at < 1.0:
+            return
+        if direction == 'turn':
+            # wedged: a wheel against something it cannot see (it turns freely in open space), so
+            # Nav2's spins fail again and again. Backing up along the track gives it room to turn.
+            self.get_logger().warn('stall_guard: cannot turn on the spot')
+            self.free(t, mark=False, why='cannot turn')
+            return
+        self.anchor = None
+        self.get_logger().warn('stall_guard: pushing forward without moving')
+        self.free(t, mark=True)
 
     def tick(self):
         t = self.now()
@@ -218,7 +245,7 @@ class BumpGuard(Node):
                                f'{t1 - t0:.1f} s, came {came:.3f} m closer to what is ahead')
         return True
 
-    def free(self, t, mark):
+    def free(self, t, mark, why='held by the safety layer'):
         """Mark a low wall (when mark) and back up along the track."""
         window = self.window if mark else self.held_window
         if mark:
@@ -233,7 +260,7 @@ class BumpGuard(Node):
                 f'(no {self.map_frame} frame: not marked)'
             what = f'bump {self.bumps} {where}: something below the LiDAR; marked it'
         else:
-            what = 'held by the safety layer'
+            what = why
         if distance < 0.03 or not self.odom:
             self.get_logger().warn(f'{what}; no track to back up along, not backing up')
             self.quiet_until = t + self.cooldown

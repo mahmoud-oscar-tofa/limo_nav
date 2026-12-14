@@ -34,6 +34,8 @@ def generate_launch_description():
         DeclareLaunchArgument('params_file', default_value=os.path.join(share, 'config', 'nav2_params.yaml')),
         DeclareLaunchArgument('cmd_vel', default_value='/nav/nav2_cmd_vel',
                               description='Final velocity output (/cmd_vel to drive without limo_safety)'),
+        DeclareLaunchArgument('map_edits', default_value='',
+                              description="JSON file for the map's corrections (live_map edits_file), '' = not kept"),
 
         Node(package='nav2_controller', executable='controller_server', parameters=common,
              remappings=to_smoother),
@@ -46,7 +48,8 @@ def generate_launch_description():
         Node(package='nav2_bt_navigator', executable='bt_navigator', name='bt_navigator',
              parameters=common + [{'default_nav_to_pose_bt_xml':
                                    os.path.join(share, 'behavior_trees', 'navigate_to_pose.xml')}]),
-        Node(package='limo_nav2', executable='live_map.py', name='live_map', parameters=common),
+        Node(package='limo_nav2', executable='live_map.py', name='live_map',
+             parameters=common + [{'edits_file': LaunchConfiguration('map_edits')}]),
         Node(package='limo_nav2', executable='bump_guard.py', name='bump_guard', parameters=common),
         Node(package='limo_nav2', executable='depth_obstacles.py', name='depth_obstacles', parameters=common),
         Node(package='limo_mapping', executable='activate', name='activate_navigation', output='screen',

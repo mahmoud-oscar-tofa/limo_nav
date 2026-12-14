@@ -1,5 +1,7 @@
 # Experiment index
 
+**14 December 2026 · [EXP_PLACEMENT_043](experiments/EXP_PLACEMENT_043/procedure.md).** Stationary box placement, prompt comparison and sensor release.
+
 **14 December 2026 · [EXP_CHASSIS_042](experiments/EXP_CHASSIS_042/procedure.md).** Private serial feedback and velocity expiry with the prepared classroom base and guard.
 
 **14 December 2026 · [EXP_PROFILE_041](experiments/EXP_PROFILE_041/procedure.md).** Lab profile selection, offline inspection and rehearsal, stationary RGB-D and LiDAR on limo003520.

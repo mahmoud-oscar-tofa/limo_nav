@@ -1,5 +1,7 @@
 # Verified results · 11 December 2026
 
+**14 December 2026 · [EXP_PLACEMENT_043](experiments/EXP_PLACEMENT_043/procedure.md).** 179/179 steady matches with median 1.42 m range. No matches in the early or late windows.
+
 **14 December 2026 · [EXP_CHASSIS_042](experiments/EXP_CHASSIS_042/procedure.md).** Four isolated guard and odometry tests passed. The live graph remains unavailable.
 
 **14 December 2026 · [EXP_PROFILE_041](experiments/EXP_PROFILE_041/procedure.md).** 269 stationary vision results had median age 140 ms. Two exceeded 250 ms. The carrying case prompt exceeded or met 0.31 in 263 frames and black box in three.

@@ -1,5 +1,7 @@
 # Resume LIMO-NAV from a new SSH or Codex session
 
+**14 December 2026 · [EXP_PLACEMENT_043](experiments/EXP_PLACEMENT_043/procedure.md).** Next compare a visually similar distractor with timestamped placement. Exit the viewer with Ctrl+C once and wait.
+
 **14 December 2026 · [EXP_CHASSIS_042](experiments/EXP_CHASSIS_042/procedure.md).** Run bash testing/integration/check_robot.sh "$HOME/limo-map-params.JROG26XV" on limo003520. The driver uses a private virtual port. Physical commissioning remains open.
 
 **14 December 2026 · [EXP_PROFILE_041](experiments/EXP_PROFILE_041/procedure.md).** Run python3 -B testing/integration/robot_profile.py on a new unit. Verify the printed label. Next obtain unit-specific command-loss measurements and compare target placement with removal.

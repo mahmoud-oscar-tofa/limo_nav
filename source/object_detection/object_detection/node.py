@@ -1,6 +1,9 @@
 """YOLO26 on the colour camera: /detections (vision_msgs/Detection2DArray) and /detections/image.
 
-Detects the demo classes, person, and whatever is on /mission/target_class. Each detection keeps the
+Detects the demo classes, person, and whatever is on /mission/target_class. That target class is
+looked for more sensitively (target_conf instead of conf) until the mission ends (/mission/state
+back to IDLE): a find searches harder for exactly the object asked for, without more false
+detections of everything else. Each detection keeps the
 image's stamp and frame, so object_localization can look up the camera pose at that moment. Only the
 newest image is processed: when inference is slower than the camera, old frames are skipped, not queued.
 """
@@ -19,7 +22,7 @@ from vision_msgs.msg import Detection2D, Detection2DArray, ObjectHypothesisWithP
 
 from object_detection import yolo
 
-DEMO_CLASSES = ['bottle', 'cup', 'backpack', 'laptop', 'chair', 'person']
+DEMO_CLASSES = ['bottle', 'cup', 'backpack', 'laptop', 'chair', 'suitcase', 'person']
 
 
 def to_bgr(msg):
@@ -46,12 +49,25 @@ def model_file(path):
     return os.path.join(os.environ.get('LIMO_MODELS', '/opt/limo/models'), path)
 
 
+def keep(boxes, classes, conf, target='', target_conf=None):
+    """The boxes worth publishing: the usual classes from conf up, the target class from target_conf."""
+    out = []
+    for b in boxes:
+        if target and b.cls == target:
+            if b.score >= (conf if target_conf is None else target_conf):
+                out.append(b)
+        elif b.cls in classes and b.score >= conf:
+            out.append(b)
+    return out
+
+
 class ObjectDetection(Node):
     def __init__(self):
         super().__init__('object_detection')
         p = self.declare_parameter
         self.model_path = model_file(p('model_path', 'yolo26n.onnx').value)
         self.conf = p('conf', 0.5).value
+        self.target_conf = p('target_conf', 0.25).value   # the class a mission looks for
         imgsz = p('imgsz', 640).value
         self.classes = set(p('classes', DEMO_CLASSES).value)
         self.max_rate = p('max_rate', 10.0).value
@@ -66,6 +82,8 @@ class ObjectDetection(Node):
         self.pub = self.create_publisher(Detection2DArray, '/detections', 10)
         self.image_pub = self.create_publisher(Image, '/detections/image', 1)
         self.create_subscription(String, '/mission/target_class', self.on_target, 10)
+        self.mission_state = None
+        self.create_subscription(String, '/mission/state', self.on_mission_state, 10)
         msg_type = CompressedImage if image_topic.endswith('/compressed') else Image
         self.create_subscription(msg_type, image_topic, self.on_image, qos_profile_sensor_data)
 
@@ -78,7 +96,17 @@ class ObjectDetection(Node):
                                f'classes {sorted(self.classes)}, images from {image_topic}')
 
     def on_target(self, msg):
-        self.target = msg.data.strip()
+        target = msg.data.strip()
+        if target != self.target:
+            self.get_logger().info(f'looking for {target!r} more sensitively (conf {self.target_conf})'
+                                   if target else 'no target class any more')
+        self.target = target
+
+    def on_mission_state(self, msg):
+        """The mission is over (back to IDLE): its target is no longer looked for more sensitively."""
+        if msg.data == 'IDLE' and self.mission_state not in (None, 'IDLE') and self.target:
+            self.on_target(String(data=''))
+        self.mission_state = msg.data
 
     def on_image(self, msg):
         self.latest = msg
@@ -109,8 +137,8 @@ class ObjectDetection(Node):
         bgr = to_bgr(msg)
         if bgr is None:
             return
-        wanted = self.classes | ({self.target} if self.target else set())
-        boxes = [b for b in self.model(bgr, self.conf) if b.cls in wanted]
+        boxes = keep(self.model(bgr, min(self.conf, self.target_conf)), self.classes, self.conf,
+                     self.target, self.target_conf)
         out = Detection2DArray(header=msg.header)
         for b in boxes:
             d = Detection2D(header=msg.header, id=b.cls)

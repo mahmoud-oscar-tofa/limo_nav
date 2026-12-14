@@ -31,3 +31,15 @@ def test_decode_classic_output_with_nms():
     out[0, 4 + 39, 2] = 0.6                            # bottle
     boxes = decode(out, 0.5, r=1.0, left=0, top=0, width=640, height=640)
     assert sorted(b.cls for b in boxes) == ['bottle', 'cup']
+
+
+def test_the_target_class_is_kept_from_a_lower_score():
+    from object_detection.node import keep
+    from object_detection.yolo import Box
+    boxes = [Box('chair', 0.3, 0, 0, 1, 1), Box('chair', 0.6, 0, 0, 1, 1), Box('suitcase', 0.3, 0, 0, 1, 1),
+             Box('bottle', 0.3, 0, 0, 1, 1), Box('dog', 0.9, 0, 0, 1, 1)]
+    classes = {'chair', 'suitcase', 'bottle'}
+    assert [(b.cls, b.score) for b in keep(boxes, classes, 0.5)] == [('chair', 0.6)]
+    got = keep(boxes, classes, 0.5, target='suitcase', target_conf=0.25)
+    assert [(b.cls, b.score) for b in got] == [('chair', 0.6), ('suitcase', 0.3)]
+    assert [b.cls for b in keep(boxes, classes, 0.5, target='dog', target_conf=0.25)] == ['chair', 'dog']

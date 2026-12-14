@@ -136,6 +136,13 @@ cd ~/limo/source/limo_docker && bash setup.sh
 Every container talks DDS over UDP only (`FASTDDS_BUILTIN_TRANSPORTS=UDPv4` in compose.yaml): they
 run as different users on different network namespaces, and shared memory between them does not work.
 
+Running it again is quick when nothing changed:
+- An image is rebuilt only when its files changed (`vendor/`, `Dockerfile`, `jobs.yaml`, `entrypoint.sh`, `camera/`, `compose.yaml`) or it is missing. The fingerprints are kept in `.build/`.
+- `.env` is written only when a value changes.
+- Containers that are up to date keep running.
+
+`bash setup.sh --rebuild` builds every image again (for example, after a failed build left an image behind).
+
 Update and restart:
 
 ```bash

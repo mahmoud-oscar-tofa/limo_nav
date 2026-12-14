@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# Sets up and starts the whole robot side from this folder; safe to run again.
-#   bash setup.sh
+# Sets up and starts the whole robot side from this folder; safe to run again, and quick when
+# nothing changed: an image is only rebuilt when its files changed (or it is missing), .env is only
+# written when a value changes, and running containers that are up to date are left alone.
+#   bash setup.sh             build what changed, start what is not running
+#   bash setup.sh --rebuild   build every image again (docker's layer cache still applies)
 # 1. docker compose plugin
 # 2. .env: token, your user id, the robot's ROS settings (/etc/limo/robot.env, like the lab's start.sh)
 # 3. the robot is free: no other lab container holds the driver / discovery server
@@ -8,10 +11,19 @@
 # 5. check that /odom and /scan reach the limo server (and the camera image: only a warning)
 set -euo pipefail
 cd "$(dirname "$0")"
+REBUILD=''
+[ "${1:-}" = --rebuild ] && REBUILD=1
 
 say() { printf '\n== %s\n' "$*"; }
 get_env() { [ -f .env ] && sed -n "s/^$1=//p" .env | tail -1 || true; }
-set_env() { touch .env; grep -v "^$1=" .env > .env.tmp || true; echo "$1=$2" >> .env.tmp; mv .env.tmp .env; }
+set_env() {   # only writes .env when the value changes
+  [ -f .env ] && grep -qxF "$1=$2" .env && return 0
+  touch .env; grep -v "^$1=" .env > .env.tmp || true; echo "$1=$2" >> .env.tmp; mv .env.tmp .env
+}
+# a fingerprint of the files an image is built from (names and contents)
+fingerprint() { find "$@" -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16; }
+STAMPS=.build                   # not in git (.gitignore); survives updates
+
 ask() { local answer; read -r -p "$1" answer < /dev/tty; echo "$answer"; }
 PORT=$(get_env LIMO_PORT); PORT=${PORT:-8000}
 LAB_IMAGE=$(get_env LIMO_LAB_IMAGE); LAB_IMAGE=${LAB_IMAGE:-limo-lab:jazzy}
@@ -74,8 +86,27 @@ fi
 echo "ok"
 
 # ------------------------------------------------------------------ 4
-say "4/5 build and start (the first build takes a while: the camera driver alone ~15 min)"
-docker compose up -d --build
+say "4/5 build what changed and start (the first build takes a while: the camera driver alone ~15 min)"
+mkdir -p "$STAMPS"
+stale=()
+check_image() {   # service, image, files it is built from
+  local svc=$1 image=$2; shift 2
+  local now; now=$(fingerprint compose.yaml "$@")
+  if [ -n "$REBUILD" ] || ! docker image inspect "$image" > /dev/null 2>&1 \
+     || [ "$(cat "$STAMPS/$svc" 2>/dev/null)" != "$now" ]; then
+    stale+=("$svc"); echo "$now" > "$STAMPS/$svc.new"
+  else
+    echo "  $svc: image up to date"
+  fi
+}
+check_image limo limo_robot:latest Dockerfile vendor jobs.yaml goals_example.yaml entrypoint.sh
+check_image camera limo_camera:latest camera
+if [ ${#stale[@]} -gt 0 ]; then
+  echo "  building: ${stale[*]}"
+  docker compose build "${stale[@]}"
+  for svc in "${stale[@]}"; do mv "$STAMPS/$svc.new" "$STAMPS/$svc"; done   # only after a good build
+fi
+docker compose up -d            # recreates only the containers whose image or settings changed
 echo "waiting for the server ..."
 for _ in $(seq 1 60); do curl -fs -m 2 "http://127.0.0.1:$PORT/health" > /dev/null && break; sleep 2; done
 curl -fs -m 2 "http://127.0.0.1:$PORT/health" || { echo "the server does not answer: docker compose logs limo"; exit 1; }
@@ -96,7 +127,10 @@ for f in odom scan; do
   esac
 done
 # the camera is not needed to drive: a missing image is a warning
-for _ in $(seq 1 15); do r=$(call snapshot); case "$r" in *'"result"'*) break ;; esac; sleep 2; done
+r='camera container not running'
+if docker compose ps --status running --services 2>/dev/null | grep -qx camera; then
+  for _ in $(seq 1 15); do r=$(call snapshot); case "$r" in *'"result"'*) break ;; esac; sleep 2; done
+fi
 case "$r" in
   *'"result"'*) echo "  camera: ok" ;;
   *) echo "  camera: no image yet (docker compose logs camera). Driving works; the camera view, the object"

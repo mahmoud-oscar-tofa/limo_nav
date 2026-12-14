@@ -1,0 +1,23 @@
+# LoRA fine-tune of LightNav-0 on our demonstrations (O9). Starting values from docs/issues.md.
+model_path: /shared/models/LightNav-0          # the released checkpoint (eval_config.json, action_tokenizer/)
+data_dir: /shared/datasets/limo_nav_v1         # build_dataset.py output (train/val/test.jsonl, frames/)
+out_dir: /shared/runs/lightnav_lora_v1
+seed: 0
+
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  # attention and MLP projections of the language model only; the vision tower stays frozen
+  target: '.*language_model.*\.(q_proj|k_proj|v_proj|o_proj|gate_proj|up_proj|down_proj)$'
+
+train:
+  epochs: 3
+  lr: 1.0e-4
+  warmup_steps: 20
+  batch_size: 1
+  grad_accum: 8
+  max_grad_norm: 1.0
+  gradient_checkpointing: true
+  val_every_steps: 200        # optimizer steps; also at the end of every epoch
+  val_waypoint_samples: 200   # val samples decoded for the waypoint error (all: 0)

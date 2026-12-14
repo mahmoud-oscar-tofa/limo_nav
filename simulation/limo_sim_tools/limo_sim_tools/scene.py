@@ -9,6 +9,13 @@ robot (carry it to the start mark, put a box down, take it away).
                                            (the LiDAR at 0.116 m does not see it; the bumper hits it)
   ros2 run limo_sim_tools scene stick      a stick 0.03 m thick, 0.6 m long across the way at the spot
                                            (only the depth camera sees it: limo_nav2 depth_obstacles)
+  ros2 run limo_sim_tools scene elsewhere  robot away from the start mark (-5.0, -2.5, 115°), localization
+                                           still guesses the start mark: it must find out by itself
+  ros2 run limo_sim_tools scene kidnap     robot carried to (3.0, -1.5, -126°) while localization runs:
+                                           its pose is now clearly wrong and must be corrected
+  ros2 run limo_sim_tools scene wall       a wall across the way at the spot that nothing sees (collision
+                                           only, no visual: not the LiDAR, not the camera): the wheels
+                                           push, the robot stays (limo_safety stall_guard)
 
 Moving the robot is like carrying it: the wheels do not turn, so /odom does not jump (the real
 robot's /odom does not either). Stop mapping / localization first and start them again afterwards,
@@ -23,8 +30,9 @@ import time
 WORLD = 'default'
 ROBOT = 'limo'
 SPOT = (1.5, 0.0)
-POSES = {'start': (0.0, 0.0, 0.0), 'safety': (-6.5, -3.0, math.pi)}
-OBJECTS = ('test_box', 'test_low_board', 'test_stick')
+POSES = {'start': (0.0, 0.0, 0.0), 'safety': (-6.5, -3.0, math.pi),
+         'elsewhere': (-5.0, -2.5, math.radians(115)), 'kidnap': (3.0, -1.5, math.radians(-126))}
+OBJECTS = ('test_box', 'test_low_board', 'test_stick', 'test_invisible_wall')
 
 
 def gz(service, reqtype, reptype, req, timeout=5000):
@@ -35,12 +43,15 @@ def gz(service, reqtype, reptype, req, timeout=5000):
 
 
 def box_sdf(name, size, z, colour):
+    """colour None: no visual at all (the LiDAR and the camera render visuals, so they miss it)."""
     sx, sy, sz = size
     geometry = f"<geometry><box><size>{sx} {sy} {sz}</size></box></geometry>"
+    visual = '' if colour is None else (
+        f"<visual name='v'>{geometry}<material><diffuse>{colour}</diffuse><ambient>{colour}</ambient>"
+        f"</material></visual>")
     return (f"<sdf version='1.9'><model name='{name}'><static>true</static><link name='link'>"
-            f"<pose>0 0 {z} 0 0 0</pose><collision name='c'>{geometry}</collision>"
-            f"<visual name='v'>{geometry}<material><diffuse>{colour}</diffuse><ambient>{colour}</ambient>"
-            f"</material></visual></link></model></sdf>")
+            f"<pose>0 0 {z} 0 0 0</pose><collision name='c'>{geometry}</collision>{visual}"
+            f"</link></model></sdf>")
 
 
 def exists(name):
@@ -84,13 +95,13 @@ def place_robot(x, y, yaw):
 
 
 def main():
-    names = ('start', 'safety', 'box', 'gone', 'low', 'stick')
+    names = ('start', 'safety', 'box', 'gone', 'low', 'stick', 'elsewhere', 'kidnap', 'wall')
     name = sys.argv[1] if len(sys.argv) > 1 else ''
     if name not in names:
         print(__doc__)
         return 2
     if name in POSES:
-        for obj in OBJECTS:
+        for obj in OBJECTS if name != 'kidnap' else ():
             remove(obj)
         x, y, yaw = POSES[name]
         ok = place_robot(x, y, yaw)
@@ -104,7 +115,10 @@ def main():
     else:
         for obj in OBJECTS:
             remove(obj)
-        if name == 'low':
+        if name == 'wall':
+            ok = spawn('test_invisible_wall', (0.05, 1.0, 0.4), *SPOT, None)
+            print(f'invisible wall {"put" if ok else "NOT put"} across the way at ({SPOT[0]}, {SPOT[1]})', flush=True)
+        elif name == 'low':
             ok = spawn('test_low_board', (0.1, 0.6, 0.06), *SPOT, '0.3 0.3 0.3 1')
             print(f'low board {"put" if ok else "NOT put"} across the way at ({SPOT[0]}, {SPOT[1]})', flush=True)
         else:

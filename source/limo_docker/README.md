@@ -140,6 +140,10 @@ Running it again is quick when nothing changed:
 - An image is rebuilt only when its files changed (`vendor/`, `Dockerfile`, `jobs.yaml`, `entrypoint.sh`, `camera/`, `compose.yaml`) or it is missing. The fingerprints are kept in `.build/`.
 - `.env` is written only when a value changes.
 - Containers that are up to date keep running.
+- Inside the image the slow steps (PyTorch, transformers, ONNX Runtime, the models, the apt
+  dependencies from the `package.xml` files) come before the code. After a code change only the
+  workspace (`colcon build`, a few minutes) and the small layers after it are built again. Changing
+  a `package.xml` reruns rosdep; the first build after this layout came in builds everything once.
 
 `bash setup.sh --rebuild` builds every image again (for example, after a failed build left an image behind).
 
@@ -272,7 +276,8 @@ bash source/limo_docker/sync.sh          # in the source-limo_docker worktree
 git add source/limo_docker/vendor && git commit -m "build: vendor packages for the robot image" && git push
 ```
 
-Then `git pull && docker compose up -d --build` on the robot.
+`sync.sh` also copies every `package.xml` to `vendor/deps/` (the image installs the dependencies
+from those before the code arrives). Then `git pull && bash setup.sh` on the robot.
 
 The first build after `objects` was added also downloads Ultralytics and PyTorch (CPU) in a separate
 stage, to export `yolo26n.onnx`; only the `.onnx` file (10 MB) goes into the robot image. Another model:

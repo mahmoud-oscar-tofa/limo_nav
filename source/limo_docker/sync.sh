@@ -37,6 +37,10 @@ take() {  # take <branch> <folder> <destination under vendor/>
 NEW=$(mktemp -d)
 trap 'rm -rf "$NEW"' EXIT
 for p in "${PACKAGES[@]}"; do take "source-$p" "source/$p" "ws/src/$p"; done
+# The package.xml files alone (and the ignore markers rosdep honours): the image installs the
+# dependencies from them before the code comes in, so a code change does not reinstall them
+(cd "$NEW/ws/src" && find . \( -name package.xml -o -name COLCON_IGNORE -o -name AMENT_IGNORE \
+   -o -name CATKIN_IGNORE \) -exec install -D -m 644 {} "$NEW/deps/{}" \;)
 server=''
 for s in "${SERVERS[@]}"; do exists "${s%%:*}" "${s#*:}" && { server=$s; break; }; done
 [ -n "$server" ] || { echo "missing: the connector server (${SERVERS[*]})"; exit 1; }

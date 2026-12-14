@@ -26,19 +26,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         python3-pip python3-colcon-common-extensions python3-pytest \
     && rm -rf /var/lib/apt/lists/*
 
-# Dependencies from the package.xml files first, so a code change does not reinstall them
-COPY vendor/ws/src /opt/limo/ws/src
-RUN apt-get update && rosdep update --rosdistro jazzy \
-    && rosdep install --from-paths /opt/limo/ws/src --ignore-src -y --rosdistro jazzy --skip-keys ament_python \
-    && rm -rf /var/lib/apt/lists/*
+# Layer order = how often it changes: the slow installs (pip, models, apt dependencies) first, the
+# code last. A code change then only rebuilds the workspace (colcon) and the small layers after it,
+# not 15 minutes of downloads. Changing a package.xml reruns rosdep; changing pyproject.toml reruns
+# the server's dependencies.
 
-RUN source /opt/ros/jazzy/setup.bash && cd /opt/limo/ws \
-    && colcon build --event-handlers console_direct- \
-    && rm -rf build log \
-    && find /opt/limo/ws/install -path '*/lib/*' -type f \( -name '*.py' -o -name '*.sh' \) -exec chmod +x {} +
-# (scripts committed from Windows lose their executable bit, and ros2 run only finds executables)
-
-# ONNX Runtime for YOLO26 on the CPU. numpy<2: keep Ubuntu's numpy, which ROS's OpenCV is built against
+# ONNX Runtime for YOLO26 on the CPU. numpy<2: keep numpy 1.x, which ROS's OpenCV is built against
 RUN pip install --no-cache-dir --break-system-packages onnxruntime "numpy<2" \
     || echo "WARNING: onnxruntime not installed, object detection will not run"
 COPY --from=model /models /opt/limo/models
@@ -58,6 +51,26 @@ RUN (pip install --no-cache-dir --break-system-packages torch --index-url https:
      && python3 -c "from transformers import AutoProcessor, MoonshineStreamingForConditionalGeneration as M; \
 AutoProcessor.from_pretrained('${SPEECH_MODEL}'); M.from_pretrained('${SPEECH_MODEL}')") \
     || echo "WARNING: Moonshine not installed, speech commands will not run (typed commands still do)"
+
+# The connector server's dependencies (from its pyproject.toml), without its code
+COPY vendor/server/pyproject.toml /tmp/server/pyproject.toml
+RUN python3 -c "import tomllib; print('\n'.join(tomllib.load(open('/tmp/server/pyproject.toml', 'rb'))['project']['dependencies']))" \
+    > /tmp/server/requirements.txt \
+    && pip install --no-cache-dir --break-system-packages -r /tmp/server/requirements.txt && rm -rf /tmp/server
+
+# The workspace's apt dependencies, from the package.xml files alone (sync.sh copies them to
+# vendor/deps): a code change does not reinstall them
+COPY vendor/deps /opt/limo/deps
+RUN apt-get update && rosdep update --rosdistro jazzy \
+    && rosdep install --from-paths /opt/limo/deps --ignore-src -y --rosdistro jazzy --skip-keys ament_python \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY vendor/ws/src /opt/limo/ws/src
+RUN source /opt/ros/jazzy/setup.bash && cd /opt/limo/ws \
+    && colcon build --event-handlers console_direct- \
+    && rm -rf build log \
+    && find /opt/limo/ws/install -path '*/lib/*' -type f \( -name '*.py' -o -name '*.sh' \) -exec chmod +x {} +
+# (scripts committed from Windows lose their executable bit, and ros2 run only finds executables)
 
 COPY vendor/server /opt/limo/server
 # PEP 668: Ubuntu 24.04's python is "externally managed"; in a container installing next to it is fine

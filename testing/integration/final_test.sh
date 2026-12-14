@@ -39,13 +39,12 @@ case "$mode" in
     check) domain=${LIMO_COURSE_DOMAIN:-93} ;;
     mission)
         domain=${LIMO_COURSE_DOMAIN:-93}
-        [[ $(hostname) == limo003367 ]] || { echo "Physical launch unavailable on $(hostname). This build targets limo003367. Check unit commissioning." >&2; exit 2; }
+        python3 -B "$here/robot_profile.py" course >/dev/null
         [[ -t 0 ]] || { echo 'Physical launch requires a supervised terminal.' >&2; exit 2; }
         terminal=(-it --mount 'type=bind,src={supervisor_dir},dst=/supervisor,readonly')
         runner=(/usr/bin/python3 -B "$here/final_supervisor.py") ;;
     *) echo 'Usage: final_test.sh [check|clearance|sensors|vision|rehearse|rehearse-search|mission]' >&2; exit 2 ;;
 esac
-image=sha256:ba683c62c16e853ba6bd3fce0d8a1d0bbda43ef8a0ee53dab5e98bc6bef1a4fa
 args=(--rm --init --pull never --runtime runc --ipc private --read-only --cap-drop ALL --security-opt no-new-privileges
       --user "$(id -u):$(id -g)" --pids-limit 160 --memory 1g --tmpfs /tmp:rw,noexec,nosuid,nodev,size=96m
       --env HOME=/tmp --env ROS_LOG_DIR=/tmp/roslog --env ROS_DOMAIN_ID="$domain" --env PYTHONDONTWRITEBYTECODE=1
@@ -53,9 +52,7 @@ args=(--rm --init --pull never --runtime runc --ipc private --read-only --cap-dr
       --mount "type=bind,src=$root/testing/replay,dst=/project/testing/replay,readonly"
       --mount "type=bind,src=$root/PROJECT_RECOVERY/config/safety.example.json,dst=/project/PROJECT_RECOVERY/config/safety.example.json,readonly")
 if [[ "$mode" == rehearse || "$mode" == rehearse-search ]]; then
-    if [[ $(hostname) == limo003520 ]]; then
-        image=sha256:02e330184201eb334bfb20b6838e957ff10736dbf30a24d4d21c9b5dc4e19ceb
-    fi
+    image=$(python3 -B "$here/robot_profile.py" offline-image)
 else
     [[ "$domain" != 16 ]] || { echo 'Domain 16 hosts the Foxy dashboard. Use the Jazzy course domain.' >&2; exit 2; }
     # This image includes CycloneDDS, which receives the scanner across private container IPC.

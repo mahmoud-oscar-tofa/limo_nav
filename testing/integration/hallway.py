@@ -1,6 +1,7 @@
 """Loopback-only perception dashboard. Read-only telemetry, no navigation client."""
 import argparse
 import mission_stop
+import robot_profile
 import base64
 from contextlib import ExitStack
 import hashlib
@@ -374,6 +375,7 @@ def guarded(board, name, operation, *args):
 
 
 def preflight(host):
+    robot_profile.require("hallway")
     status = check(host)
     h = runpy.run_path(str(EXP/'EXP_SCAN_007/host_precheck.py'))
     scan = h['scanner_identity'](Path('/dev/ydlidar'))
@@ -384,7 +386,7 @@ def preflight(host):
             raise RuntimeError('Unexpected camera identity')
         targets.append(Path('/dev/bus/usb/%03d/%03d' % (int((p/'busnum').read_text()), int((p/'devnum').read_text()))))
     owners = h['command']('fuser', *map(str, targets), expected=(0, 1))
-    if (not status['passed'] or host != 'limo003520' or
+    if (not status['passed'] or
             [scan[k] for k in ('usb_port', 'driver', 'usb_vid', 'usb_pid')] != ['1-2.4', 'cp210x', '10c4', 'ea60']
             or owners.returncode != 1 or owners.stdout.strip() or owners.stderr.strip()
             or h['conflicting_containers'](targets)):

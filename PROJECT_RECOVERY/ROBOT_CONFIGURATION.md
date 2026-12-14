@@ -1,5 +1,7 @@
 # Robot configuration and interfaces
 
+**14 December 2026 · [EXP_PROFILE_041](experiments/EXP_PROFILE_041/procedure.md).** Lab metadata on limo003520 identifies ttyTHS0 for the base and ttyUSB0 for LiDAR. The profile reader cross-checks local identity before hardware launch.
+
 Use private copies of the [robot record](config/robot.example.yaml), [shell settings](config/environment.example.env) and [role-to-topic mapping](config/ros_topics.example.yaml). Keep the originals empty where values depend on the target. No application uses a classroom hostname, IP address or domain as a deployment default.
 
 ## Current configuration evidence

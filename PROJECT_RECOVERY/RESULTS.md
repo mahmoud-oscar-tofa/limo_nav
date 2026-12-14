@@ -1,5 +1,7 @@
 # Verified results · 11 December 2026
 
+**14 December 2026 · [EXP_PROFILE_041](experiments/EXP_PROFILE_041/procedure.md).** 269 stationary vision results had median age 140 ms. Two exceeded 250 ms. The carrying case prompt exceeded or met 0.31 in 263 frames and black box in three.
+
 **14 December 2026 · [EXP_STOP_040](experiments/EXP_STOP_040/procedure.md).** 62 tests passed. A synthetic turn was cancelled on a dashboard stop request.
 
 **14 December 2026 · [EXP_READY_039](experiments/EXP_READY_039/procedure.md).** The read-only query on domain 93 found no exclusive mapping sources or current live grid. Motion remained blocked.

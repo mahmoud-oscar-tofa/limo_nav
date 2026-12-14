@@ -10,7 +10,7 @@ args=(--show-args)
 case "$mode" in
     inspect) ;;
     navigation)
-        [[ $(hostname) == limo003367 ]] || { echo "Physical launch unavailable on $(hostname). This build targets limo003367. Check unit commissioning." >&2; exit 2; }
+        course_image=$(python3 -B "$here/robot_profile.py" course)
         [[ -t 0 ]] || { echo 'Physical launch requires a supervised terminal.' >&2; exit 2; }
         echo 'Activates mapping, collision monitoring and Nav2 on the live graph. Requires commissioned guarded chassis, local stop, dedicated supervision and approval for this specific activation.'
         read -r -p 'Enter SUPERVISED NAVIGATION START to continue: ' approval
@@ -30,9 +30,10 @@ docker run --rm --pull never --runtime runc --network none --read-only --cap-dro
       cd /opt/ros/jazzy
       tar -cf - lib/librmw_cyclonedds_cpp.so lib/aarch64-linux-gnu/{libddsc.so*,libiceoryx*.so} \
         share/ament_index/resource_index/*/rmw_cyclonedds_cpp' | tar -xf - -C "$cyclone"
-image=sha256:ba683c62c16e853ba6bd3fce0d8a1d0bbda43ef8a0ee53dab5e98bc6bef1a4fa
-if [[ $mode == inspect && $(hostname) == limo003520 ]]; then
-    image=sha256:02e330184201eb334bfb20b6838e957ff10736dbf30a24d4d21c9b5dc4e19ceb
+if [[ $mode == inspect ]]; then
+    image=$(python3 -B "$here/robot_profile.py" offline-image)
+else
+    image=$course_image
 fi
 docker run --rm --init --pull never --runtime runc "${net[@]}" --ipc private --read-only --cap-drop ALL \
     --security-opt no-new-privileges --user "$(id -u):$(id -g)" --pids-limit 380 --cpus 3 --memory 2g \

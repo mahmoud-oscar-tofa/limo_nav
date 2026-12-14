@@ -2,6 +2,7 @@
 # Publish /scan on the private Jazzy loopback graph using only the verified Tmini serial device.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
+here="$root/testing/integration"
 exp="$root/PROJECT_RECOVERY/experiments"
 mode=${1:-inspect}
 seconds=${LIMO_SENSOR_SECONDS:-120}
@@ -41,9 +42,10 @@ fi
 if [[ "$mode" != inspect ]]; then
     [[ $(id -u) != 0 ]]
     if [[ $domain == 94 ]]; then
-        [[ $(hostname) == limo003520 ]]
+        python3 -B "$here/robot_profile.py" hallway >/dev/null
     else
-        [[ $(hostname) == limo003367 && ${ROS_DOMAIN_ID:-16} == 16 ]]
+        python3 -B "$here/robot_profile.py" course >/dev/null
+        [[ ${ROS_DOMAIN_ID:-16} == 16 ]]
     fi
     tty=$(python3 -B - "$exp/EXP_SCAN_007/host_precheck.py" <<'PY'
 import runpy, sys

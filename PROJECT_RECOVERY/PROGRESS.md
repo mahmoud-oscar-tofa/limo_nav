@@ -1,5 +1,7 @@
 # Session log · 11 Dec 2026 · Asia/Shanghai
 
+**14 December 2026 · [EXP_PROFILE_041](experiments/EXP_PROFILE_041/procedure.md).** Centralized lab identity and launch compatibility. Stationary sensor verification passed on limo003520.
+
 **14 December 2026 · [EXP_STOP_040](experiments/EXP_STOP_040/procedure.md).** Added a one-way mission stop and tested a browser click and ROS cancellation separately.
 
 **14 December 2026 · [EXP_READY_039](experiments/EXP_READY_039/procedure.md).** Rechecked the named mission on the idle course graph with the search demo open. No chassis startup.

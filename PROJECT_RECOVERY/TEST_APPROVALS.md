@@ -1,5 +1,7 @@
 # Physical approval register
 
+**14 December 2026 · [EXP_PROFILE_041](experiments/EXP_PROFILE_041/procedure.md).** Mahmoud confirmed access to the onboard emergency button. Standing stationary authorization covered this 60-second sensor check. No movement approval or measurement of braking behavior was implied.
+
 ## Standing authorization from 11 December 2026
 
 After confirming the EXP_GUI_013 preview, the operator amended the prior approval cadence in the following words.

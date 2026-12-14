@@ -1,5 +1,7 @@
 # Failure registry
 
+**14 December 2026 · [EXP_PROFILE_041](experiments/EXP_PROFILE_041/procedure.md).** The generic launch defaults to absent ttyUSB1 while the lab selects ttyTHS0. Scanner checksum and camera property warnings persist. No chassis port was opened.
+
 **14 December 2026 · [EXP_STOP_040](experiments/EXP_STOP_040/procedure.md).** A dashboard receipt cannot verify physical braking. Loss of SSH can prevent delivery.
 
 **14 December 2026 · [EXP_READY_039](experiments/EXP_READY_039/procedure.md).** Exit 2 on limo003520 includes both new online mapping checks and all eleven previous unmet conditions.

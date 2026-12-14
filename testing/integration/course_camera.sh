@@ -26,10 +26,11 @@ case "$mode" in
         [[ $(id -u) != 0 ]]
         domain=93
         if [[ "$mode" == hallway ]]; then
-            [[ $(hostname) == limo003520 ]]
+            python3 -B "$here/robot_profile.py" hallway >/dev/null
             domain=94
         else
-            [[ $(hostname) == limo003367 && ${ROS_DOMAIN_ID:-16} == 16 ]]
+            python3 -B "$here/robot_profile.py" course >/dev/null
+            [[ ${ROS_DOMAIN_ID:-16} == 16 ]]
         fi
         args+=(--network host --env ROS_DOMAIN_ID=$domain --env ROS_LOCALHOST_ONLY=1 --env FASTDDS_BUILTIN_TRANSPORTS=UDPv4)
         devices=()

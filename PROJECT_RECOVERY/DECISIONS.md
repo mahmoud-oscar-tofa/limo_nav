@@ -1,5 +1,7 @@
 # Decision register
 
+**14 December 2026 · [EXP_PROFILE_041](experiments/EXP_PROFILE_041/procedure.md).** Unknown matching lab units get inventory only. Existing physical eligibility remains unchanged. Select offline images by installed digest.
+
 **14 December 2026 · [EXP_STOP_040](experiments/EXP_STOP_040/procedure.md).** Keep the independent physical stop. The dashboard can request cancellation only on the local host.
 
 **14 December 2026 · [EXP_READY_039](experiments/EXP_READY_039/procedure.md).** Keep the unit restriction during commissioning. A simulation session provides no physical mission services.

@@ -1,5 +1,7 @@
 # Resume LIMO-NAV from a new SSH or Codex session
 
+**14 December 2026 · [EXP_PROFILE_041](experiments/EXP_PROFILE_041/procedure.md).** Run python3 -B testing/integration/robot_profile.py on a new unit. Verify the printed label. Next obtain unit-specific command-loss measurements and compare target placement with removal.
+
 **14 December 2026 · [EXP_STOP_040](experiments/EXP_STOP_040/procedure.md).** Use --observe --mission-stop for a local supervised session with matching software. Host restrictions remain.
 
 **14 December 2026 · [EXP_READY_039](experiments/EXP_READY_039/procedure.md).** On limo003520 the named readiness check now reports 13 unmet conditions. Verify unit-specific stopping and commissioning before any supervised start.

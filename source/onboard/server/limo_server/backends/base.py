@@ -63,6 +63,20 @@ class Backend(ABC):
         the map frame. Unavailable while no object localization publishes."""
         raise Unavailable("no object map")
 
+    # Text topics (std_msgs/String, mostly JSON) of the stack, by key (see TEXT_IN / TEXT_OUT).
+
+    def text(self, key: str) -> str:
+        """Latest message of the text topic key (walls, localization, mission_state, mission_result,
+        heard). Unavailable while nothing publishes it."""
+        raise Unavailable(f"no {key}: the stack that publishes it does not run")
+
+    def send_text(self, key: str, text: str) -> None:
+        """Publish text on the text topic key (goto, find, speech)."""
+        raise Unavailable(f"cannot send {key} without ROS 2")
+
+    def cancel_mission(self) -> None:
+        """Cancel the running mission."""
+
     def set_pause(self, on: bool) -> None:
         """on: hold the autonomous velocity sources (Nav2, VLA, recovery) but not teleop; off: release."""
 

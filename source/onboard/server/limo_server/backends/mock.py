@@ -4,6 +4,7 @@ A point robot in a 6 x 4 m empty room: velocity commands move it (unicycle model
 the scan is ray-cast to the walls and the camera returns a generated PNG. The map is the room
 (already known, in the map frame = odom), and a "detector" sees the marker in the camera image.
 """
+import json
 import math
 import random
 import struct
@@ -49,6 +50,8 @@ class MockBackend(Backend):
         self.params = {}           # (node, name) -> value: pretend nodes that always run
         self._t = time.monotonic()
         self._grid = None
+        self.sent = []             # (key, text) of send_text, for tests
+        self.mission_state = "IDLE"
 
     @property
     def connected(self) -> bool:
@@ -122,6 +125,25 @@ class MockBackend(Backend):
                              "size": 0.45},
                             {"id": "bottle_1", "class_id": "bottle", "score": 0.7, "x": -0.8, "y": 1.2, "z": 0.1,
                              "size": 0.08}]}
+
+    def text(self, key: str) -> str:
+        x0, x1, y0, y1 = ROOM
+        if key == "walls":
+            return json.dumps({"frame": "map", "walls": [[x0, y0, x1, y0], [x1, y0, x1, y1], [x1, y1, x0, y1],
+                                                         [x0, y1, x0, y0]]})
+        if key == "localization":
+            return json.dumps({"state": "localized", "score": 0.9, "corrections": 0, "text": "mock: map = odom"})
+        if key == "mission_state":
+            return self.mission_state
+        raise Unavailable(f"mock backend has no {key}")
+
+    def send_text(self, key: str, text: str) -> None:
+        self.sent.append((key, text))
+        if key in ("goto", "find"):
+            self.mission_state = "COMMAND"
+
+    def cancel_mission(self) -> None:
+        self.mission_state = "IDLE"
 
     def odom(self) -> dict:
         with self._lock:

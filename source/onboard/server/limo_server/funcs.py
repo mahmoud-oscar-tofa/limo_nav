@@ -4,6 +4,7 @@ Add a function by writing a method with type-hinted parameters and a docstring a
 marking it ``@expose(category)``. It then shows up in ``GET /funcs`` and in the client.
 """
 import base64
+import json
 import math
 import threading
 import time
@@ -286,6 +287,84 @@ class LimoFuncs:
         """Latest color camera image as base64 in data, with its format (jpeg or png)."""
         fmt, data = self._backend.image()
         return {"format": fmt, "data": base64.b64encode(data).decode()}
+
+
+    @expose("sensors", readonly=True)
+    def walls(self) -> dict:
+        """The map's walls as straight segments (limo_nav2 straightens slam_toolbox's map):
+        walls [[x1, y1, x2, y2]] in m in the map frame, for a clean vector map."""
+        return json.loads(self._backend.text("walls"))
+
+    @expose("sensors", readonly=True)
+    def localization(self) -> dict:
+        """Whether the robot knows where it is: state (searching, turning, localized, lost,
+        ambiguous), score, corrections so far and a text. The pose is checked against the map all
+        the time and corrected when it clearly does not fit."""
+        return json.loads(self._backend.text("localization"))
+
+    # mission
+
+    @expose("mission", readonly=True)
+    def mission(self) -> dict:
+        """Mission state (IDLE, COMMAND, SEARCH, ..., ARRIVED, FAILED), how the last mission ended
+        (result) and the last spoken command (heard); None for what is not running."""
+        out = {}
+        for key, name, parse in (("state", "mission_state", False), ("result", "mission_result", True),
+                                 ("heard", "heard", True)):
+            try:
+                text = self._backend.text(name)
+                out[key] = json.loads(text) if parse else text
+            except (Unavailable, ValueError):
+                out[key] = None
+        return out
+
+    @expose("mission")
+    def goto(self, object_id: str) -> dict:
+        """Drive next to an object of objects(), as close as is safe, facing it. LightNav-0 drives the
+        last metres; Nav2 when it does not answer."""
+        found = [o for o in self._backend.objects()["objects"] if str(o["id"]) == str(object_id)]
+        if not found:
+            raise ValueError(f"no object {object_id!r} on the map")
+        o = found[0]
+        return self._send_goto({"id": str(o["id"]), "class": o["class_id"], "x": o["x"], "y": o["y"],
+                                "z": o.get("z"), "size": o.get("size")})
+
+    @expose("mission")
+    def goto_point(self, x: float, y: float) -> dict:
+        """Drive next to the point x, y (m, map frame), as close as is safe, facing it."""
+        if not (math.isfinite(x) and math.isfinite(y)):
+            raise ValueError("x and y must be numbers")
+        return self._send_goto({"x": x, "y": y})
+
+    def _send_goto(self, goal: dict) -> dict:
+        if self._estop:
+            raise ValueError("the e-stop is on; release it first with estop(on=false)")
+        self._backend.send_text("goto", json.dumps(goal))
+        return {"sent": goal}
+
+    @expose("mission")
+    def find(self, target: str) -> dict:
+        """Start a "find the <target>" mission (a YOLO26 COCO class such as chair or bottle): search,
+        come back, guide the user there."""
+        if self._estop:
+            raise ValueError("the e-stop is on; release it first with estop(on=false)")
+        target = target.strip().lower()
+        if not target:
+            raise ValueError("target is empty")
+        self._backend.send_text("find", target)
+        return {"sent": target}
+
+    @expose("mission")
+    def say(self, text: str) -> dict:
+        """A typed command, handled like a spoken one ("find the chair")."""
+        self._backend.send_text("speech", text)
+        return {"sent": text}
+
+    @expose("mission")
+    def cancel(self) -> dict:
+        """Cancel the running mission (the robot stops; Nav2 goals are cancelled)."""
+        self._backend.cancel_mission()
+        return {"cancelled": True}
 
 
 def _clamp(value: float, limit: float) -> float:

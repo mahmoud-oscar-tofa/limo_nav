@@ -165,3 +165,35 @@ def test_clearance_given_again_to_a_restarted_nav2():
         assert all(backend.params[(n, "footprint_padding")] == 0.1 for n in funcs_module.CLEARANCE_NODES)
     finally:
         funcs.close()
+
+
+def test_walls_localization_and_mission(client):
+    walls = call(client, "walls")["walls"]
+    assert len(walls) == 4 and all(len(w) == 4 for w in walls)
+    assert call(client, "localization")["state"] == "localized"
+    assert call(client, "mission")["state"] == "IDLE"
+
+
+def test_goto_object_sends_its_pose():
+    funcs = LimoFuncs(MockBackend())
+    with TestClient(create_app(Registry(funcs), on_shutdown=funcs.close)) as c:
+        sent = call(c, "goto", object_id="chair_1")["sent"]
+        assert sent["class"] == "chair" and sent["x"] == 1.0
+        key, text = funcs._backend.sent[-1]
+        assert key == "goto" and '"chair_1"' in text
+        assert c.post("/call/goto", json={"object_id": "sofa_9"}).status_code == 422
+        assert c.post("/call/goto", json={}).status_code == 422
+        assert call(c, "goto_point", x=2.0, y=-1.0)["sent"] == {"x": 2.0, "y": -1.0}
+        call(c, "find", target=" Bottle ")
+        assert funcs._backend.sent[-1] == ("find", "bottle")
+        call(c, "estop", on=True)
+        assert c.post("/call/goto", json={"object_id": "chair_1"}).status_code == 422
+
+
+def test_app_served_on_the_same_port(tmp_path):
+    (tmp_path / "index.html").write_text("<html>limo app</html>")
+    funcs = LimoFuncs(MockBackend())
+    with TestClient(create_app(Registry(funcs), on_shutdown=funcs.close, token="t", app_dir=str(tmp_path))) as c:
+        assert "limo app" in c.get("/app/").text            # no token needed for the files
+        assert c.get("/", follow_redirects=False).headers["location"] == "/app/"
+        assert c.post("/call/walls").status_code == 401     # the functions still need it

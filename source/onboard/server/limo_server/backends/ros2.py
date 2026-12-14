@@ -30,7 +30,7 @@ from nav_msgs.msg import OccupancyGrid
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import CompressedImage, LaserScan
-from std_msgs.msg import Bool, Empty
+from std_msgs.msg import Bool, Empty, String
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from ..registry import Unavailable
@@ -49,6 +49,16 @@ MAX_AGE = 1.0  # s; older sensor data counts as unavailable
 DETECTIONS_MAX_AGE = 2.0
 MAP_TOPICS = ("/map_live", "/map")    # limo_nav2's live map (moved objects, virtual walls), slam_toolbox's
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
+# text topics kept for text(): key -> (topic, latched)
+TEXT_IN = {
+    "walls": ("/map/walls", True),                     # limo_nav2 live_map: straight walls, JSON
+    "localization": ("/localization/status", True),    # limo_mapping relocalize, JSON
+    "mission_state": ("/mission/state", True),
+    "mission_result": ("/mission/result", True),       # JSON {"target", "result"[, "object"]}
+    "heard": ("/speech/heard", False),                 # speech_command, JSON
+}
+# text topics send_text() publishes on
+TEXT_OUT = {"goto": "/mission/goto", "find": "/mission/target_class", "speech": "/speech/text"}
 # Nav2 actions that move the robot: the e-stop cancels their goals
 MOTION_ACTIONS = ("navigate_to_pose", "navigate_through_poses", "follow_path", "spin", "drive_on_heading",
                   "backup", "assisted_teleop", "wait")
@@ -92,6 +102,9 @@ class Ros2Backend(Backend):
             self._node.create_subscription(Detection3DArray, "/objects", self._keeper("objects"), LATCHED)
         except ImportError:        # vision_msgs not installed: no detector can publish either
             pass
+        for key, (topic, latched) in TEXT_IN.items():
+            self._node.create_subscription(String, topic, self._keeper("text:" + key), LATCHED if latched else 10)
+        self._text_out = {k: self._node.create_publisher(String, t, 10) for k, t in TEXT_OUT.items()}
         self._param_clients = {}   # (service type, node) -> client
         self._tf = Buffer()
         self._tf_listener = TransformListener(self._tf, self._node)
@@ -275,6 +288,22 @@ class Ros2Backend(Backend):
         if not result.successful:
             raise ValueError(f"{node} refused {name}={value}: {result.reason}")
 
+    def cancel_mission(self) -> None:
+        self._mission_cancel.publish(Empty())
+
+    def text(self, key: str) -> str:
+        if key not in TEXT_IN:
+            raise ValueError(f"unknown text topic {key!r}")
+        got = self._last.get("text:" + key)
+        if got is None:
+            raise Unavailable(f"nothing on {TEXT_IN[key][0]} yet")
+        return got[1].data
+
+    def send_text(self, key: str, text: str) -> None:
+        if key not in TEXT_OUT:
+            raise ValueError(f"unknown text topic {key!r}")
+        self._text_out[key].publish(String(data=text))
+
     def echo(self, topic: str, timeout: float) -> dict:
         from rosidl_runtime_py.convert import message_to_ordereddict
         from rosidl_runtime_py.utilities import get_message
@@ -289,13 +318,27 @@ class Ros2Backend(Backend):
                 got.append(msg)
                 ready.set()
 
-        sub = self._node.create_subscription(get_message(types[0]), topic, first, qos_profile_sensor_data)
+        sub = self._node.create_subscription(get_message(types[0]), topic, first, self._echo_qos(topic))
         try:
             if not ready.wait(timeout):
                 raise Unavailable(f"no message on {topic} within {timeout} s")
         finally:
             self._node.destroy_subscription(sub)
         return _plain(message_to_ordereddict(got[0], truncate_length=64))
+
+    def _echo_qos(self, topic: str):
+        """QoS that hears every publisher of topic: latched topics (transient local, e.g. /map/walls,
+        /localization/status) need a transient local reliable subscriber to get their last message;
+        everything else is read best effort so sensor publishers match too."""
+        from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+
+        infos = self._node.get_publishers_info_by_topic(topic)
+        if infos and all(i.qos_profile.durability == DurabilityPolicy.TRANSIENT_LOCAL for i in infos):
+            return QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                              reliability=ReliabilityPolicy.RELIABLE)
+        if infos and all(i.qos_profile.reliability == ReliabilityPolicy.RELIABLE for i in infos):
+            return QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE)
+        return qos_profile_sensor_data
 
     def close(self) -> None:
         self.set_velocity(0.0, 0.0)

@@ -6,16 +6,19 @@ GET  /funcs              every function: name, category, doc, params, readonly
 POST /call/{name}        JSON body = keyword arguments, returns {"result": ...}
 WS   /stream/{name}      ?rate=Hz&args=<json>; readonly functions only, sends {"t", "result"|"error"}
 GET  /docs               interactive API page (FastAPI)
+GET  /app/               the LIMO app (Flutter web build) when app_dir is given; / redirects there
 """
 import asyncio
 import json
 import math
+import os
 import secrets
 import time
 from contextlib import asynccontextmanager
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
 from . import __version__
 from .registry import BadArgs, Registry, Unavailable
@@ -34,8 +37,10 @@ def jsonable(value):
     return value
 
 
-def create_app(registry: Registry, on_shutdown=None, token: str = None, public=None) -> FastAPI:
-    """public(): what /health shows without a token (name, backend, e-stop, ...)."""
+def create_app(registry: Registry, on_shutdown=None, token: str = None, public=None, app_dir: str = None) -> FastAPI:
+    """public(): what /health shows without a token (name, backend, e-stop, ...). app_dir: a folder
+    with the app's web build (index.html), served at /app/ on the same port; the app itself asks
+    for the token, so the files need none."""
     @asynccontextmanager
     async def lifespan(app):
         yield
@@ -118,6 +123,13 @@ def create_app(registry: Registry, on_shutdown=None, token: str = None, public=N
                 await asyncio.sleep(max(0.0, period - (loop.time() - start)))
         except WebSocketDisconnect:
             pass
+
+    if app_dir and os.path.isfile(os.path.join(app_dir, "index.html")):
+        app.mount("/app", StaticFiles(directory=app_dir, html=True), name="app")
+
+        @app.get("/", include_in_schema=False)
+        def root():
+            return RedirectResponse("/app/")
 
     return app
 

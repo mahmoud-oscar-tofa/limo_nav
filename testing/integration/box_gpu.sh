@@ -12,6 +12,11 @@ case ${1:-} in
     '') ;;
     *) exit 2 ;;
 esac
+if [[ -n ${LIMO_PROJECT:-} && ${1:-} == --watch ]]; then
+    export LIMO_ASSETS="$assets" LIMO_GPU_GID=$(stat -c %g /dev/nvmap)
+    exec bash "$here/compose_service.sh" vision "$LIMO_PROJECT-vision" -s TERM -k 2 "$duration" \
+        /usr/bin/python3 -B "/worker/$worker" "$@"
+fi
 exec docker run --init --rm -i --pull never --runtime nvidia --network none --ipc private --log-driver none \
     --read-only --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" --group-add "$(stat -c %g /dev/nvmap)" \
     --hostname lelan-report-only --cpus 2 --pids-limit 128 --memory 3900m --memory-swap 3900m --ulimit core=0 \

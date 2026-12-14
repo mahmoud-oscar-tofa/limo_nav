@@ -34,6 +34,13 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 # CycloneDDS receives the FastDDS scanner across private IPC namespaces.
 image=sha256:75078d6ed68c0018eae1059954509fb9ee7721e0c8497e16b244a1c5d7f69401
+if [[ -n ${LIMO_PROJECT:-} && $mode == hallway ]]; then
+    export LIMO_RELAY="$relay"
+    bash "$here/compose_service.sh" relay "$container" -s INT -k 2 "$seconds" /bin/bash -ec \
+      'source /opt/ros/jazzy/setup.bash; exec python3 -B /export.py' &
+    wait "$!"
+    exit
+fi
 docker create --name "$container" --init --rm --pull never --runtime runc --network host --ipc private \
     --read-only --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
     --cpus 2 --pids-limit 128 --memory 500m --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m \

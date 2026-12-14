@@ -1,5 +1,7 @@
 # Decision register
 
+**14 December 2026 · [EXP_COMPOSE_048](experiments/EXP_COMPOSE_048/procedure.md).** Retain host sensor ownership checks and start Compose services individually in a unique project. Keep the synthetic safety stack isolated.
+
 **14 December 2026 · [EXP_SAFETY_047](experiments/EXP_SAFETY_047/procedure.md).** Verify mux and watchdog ownership and active lifecycle state before isolated input.
 
 **14 December 2026 · [EXP_UART_046](experiments/EXP_UART_046/procedure.md).** Accept the stationary telemetry check independently of movement approval.

@@ -1,5 +1,7 @@
 # Failure registry
 
+**14 December 2026 · [EXP_COMPOSE_048](experiments/EXP_COMPOSE_048/procedure.md).** Fixed GPU hostname and duplicate camera removal. Camera property 2035 and LiDAR checksum errors recurred during streaming.
+
 **14 December 2026 · [EXP_SAFETY_047](experiments/EXP_SAFETY_047/procedure.md).** Discovery, a missed brief watchdog stimulus and a monitor shutdown crash required fixture changes.
 
 **14 December 2026 · [EXP_UART_046](experiments/EXP_UART_046/procedure.md).** The physical feedback gap is resolved at rest. Command-loss behavior remains unmeasured.

@@ -65,7 +65,9 @@ cleanup() {
     trap - EXIT INT TERM HUP
     if docker container inspect "$container" >/dev/null 2>&1; then
         docker stop --time 5 "$container" >/dev/null || rc=1
-        docker rm -f "$container" >/dev/null || rc=1
+        if [[ -z ${LIMO_PROJECT:-} || $mode != hallway ]]; then
+            docker rm -f "$container" >/dev/null || rc=1
+        fi
     fi
     if [[ "$started" == true && "$mode" != inspect ]]; then
         (cd "$here" && /usr/bin/python3 -B -c 'from nearest_box import restore_preview; restore_preview()') || rc=1
@@ -78,6 +80,14 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
+if [[ -n ${LIMO_PROJECT:-} && $mode == hallway ]]; then
+    export LIMO_RGB="${devices[0]}" LIMO_DEPTH="${devices[1]}" LIMO_VIDEO_GID=$(stat -c %g /dev/video0)
+    started=true
+    bash "$here/compose_service.sh" camera "$container" -s INT -k 5 "$seconds" /bin/bash -ec \
+      'source /opt/ros/jazzy/setup.bash; source /opt/limo_ws/install/local_setup.bash; exec "$@"' camera "${launch[@]}" &
+    wait "$!"
+    exit
+fi
 docker create --name "$container" --stop-signal SIGINT "${args[@]}" --entrypoint /usr/bin/timeout "$image" \
     -s INT -k 5 "$seconds" /bin/bash -ec \
     'source /opt/ros/jazzy/setup.bash; source /opt/limo_ws/install/local_setup.bash; exec "$@"' camera "${launch[@]}" >/dev/null

@@ -1,5 +1,7 @@
 # Verified results · 11 December 2026
 
+**14 December 2026 · [EXP_COMPOSE_048](experiments/EXP_COMPOSE_048/procedure.md).** Stationary runs processed 263 and 57 frames. The isolated watchdog reached zero in 0.545 s. Physical stopping remains unmeasured.
+
 **14 December 2026 · [EXP_SAFETY_047](experiments/EXP_SAFETY_047/procedure.md).** Measured software limiting, watchdog output and obstacle suppression on a virtual port.
 
 **14 December 2026 · [EXP_UART_046](experiments/EXP_UART_046/procedure.md).** 2,615 decoded packets with stationary wheels, 49.95 Hz motion and 99.899 Hz inertial streams.

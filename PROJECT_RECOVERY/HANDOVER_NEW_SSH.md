@@ -1,5 +1,7 @@
 # Resume LIMO-NAV from a new SSH or Codex session
 
+**14 December 2026 · [EXP_COMPOSE_048](experiments/EXP_COMPOSE_048/procedure.md).** Use /home/student/limo-compose.vT20m9hc/project on LM-003520. Start stationary monitoring with ./limo.sh start and follow ./limo.sh logs. Next integrate the live course graph and commission downstream stopping separately.
+
 **14 December 2026 · [EXP_SAFETY_047](experiments/EXP_SAFETY_047/procedure.md).** Use the isolated safety stack test on this Jetson. The physical graph and braking remain unverified.
 
 **14 December 2026 · [EXP_UART_046](experiments/EXP_UART_046/procedure.md).** Passive chassis reception passed on LM-003520. Next verify downstream command-loss stopping and the guarded ROS route.

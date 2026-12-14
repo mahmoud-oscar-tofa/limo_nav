@@ -1,5 +1,7 @@
 # LIMO-NAV edge benchmarking and evaluation
 
+**14 December 2026 · [EXP_COMPOSE_048](PROJECT_RECOVERY/experiments/EXP_COMPOSE_048/procedure.md).** Run `./limo.sh start --target "black box" --seconds 300` on the prepared Jetson for stationary live perception. Use `./limo.sh logs` for one combined error log.
+
 **Search in an unfamiliar room · 14 December 2026.** Run `bash testing/integration/hallway.sh --search-demo --seconds 600` from this branch on the Jetson. Forward port 8767 and open http://127.0.0.1:8767/. Choose an environment, set **Out of sight**, enter **find a red backpack** and click **Run simulation**. Watch the map grow as the robot searches and returns. [Online mapping, trials and physical limits](PROJECT_RECOVERY/experiments/EXP_MAPPING_038/procedure.md)
 
 **Mahmoud Asadi Heris (@MahmoudAsadiH)** is the project contributor responsible for edge AI deployment, inference benchmarking and trial evaluation (Person B). Mahmoud set up the classroom scene, measured the obstacle distances and supervised the stationary robot work. The contribution record identifies team responsibilities, upstream models and Codex-assisted implementation. [Contributor profile](https://github.com/MahmoudAsadiH) · [Contribution record](PROJECT_RECOVERY/TEAM_CONTRIBUTIONS.md)

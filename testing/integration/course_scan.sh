@@ -71,6 +71,18 @@ image=sha256:ba683c62c16e853ba6bd3fce0d8a1d0bbda43ef8a0ee53dab5e98bc6bef1a4fa
 if [[ $domain == 94 ]]; then
     image=sha256:02e330184201eb334bfb20b6838e957ff10736dbf30a24d4d21c9b5dc4e19ceb
 fi
+if [[ -n ${LIMO_PROJECT:-} && $mode == hallway ]]; then
+    export LIMO_SCANNER="$tty" LIMO_SCAN_GID=$(stat -Lc %g "$tty") LIMO_SCAN_CONFIG="$profile"
+    container_id="$LIMO_PROJECT-lidar"
+    bash "$here/compose_service.sh" lidar "$container_id" -s INT -k 2 "$seconds" /bin/bash -ec '
+        source /opt/ros/jazzy/setup.bash
+        source /opt/limo_ws/install/local_setup.bash
+        executable=/opt/limo_ws/install/lib/ydlidar_ros2_driver/ydlidar_ros2_driver_node
+        echo "12e5deeb169b997b7ce0f2dbd46f61c43d4171a0b91d3b47e6be3d16a34ce509  $executable" | sha256sum --check --status
+        exec "$executable" --ros-args -r __ns:=/ -r __node:=ydlidar_ros2_driver_node --params-file /scan.yaml' &
+    wait "$!"
+    exit
+fi
 container_id=$(docker create --init --rm --pull never --runtime runc "${net[@]}" "${device[@]}" \
     --ipc private --read-only --cap-drop ALL --security-opt no-new-privileges \
     --user "$(id -u):$(id -g)" --pids-limit 128 --cpus 2 --memory 700m \

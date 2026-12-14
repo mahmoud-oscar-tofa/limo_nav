@@ -218,6 +218,7 @@ fi
 
 if [ "$MODE" = connect ]; then
   export LIMO_TESTS=$HERE LIMO_DATA=${LIMO_DATA:-$HOME/limo_sim_data} LIMO_GAZEBO=$GAZEBO LIMO_SIM_ARGS=$SIM_ARGS
+  export LIMO_WS=$WS LIMO_SUITES=${LIMO_SUITES:-$(cd "$HERE/../../.." && pwd)/testing-integration}
   mkdir -p "$LIMO_DATA/maps"
   [ -f "$LIMO_DATA/goals.yaml" ] || cp "$HERE/goals_small_house.yaml" "$LIMO_DATA/goals.yaml"
   PY=''
@@ -236,7 +237,10 @@ if [ "$MODE" = connect ]; then
   view map
   # the server starts the sim and the safety layer itself (autostart jobs) and halts every job when
   # it stops; stop_all then clears whatever of this partition is left
-  "$PY" -m limo_server --backend ros2 --host 127.0.0.1 --port "$PORT" --token "$TOKEN" --name limo-sim     --no-discovery --jobs "$HERE/sim_jobs.yaml" --topic cmd_vel=/nav/teleop_cmd_vel
+  # the app (source/limo_app's web build), at http://localhost:$PORT/app/ like on the robot
+  APP=${LIMO_APP_DIR:-$(cd "$HERE/../../.." && pwd)/source-limo_app/source/limo_app/build/web}
+  APP_ARGS=(); [ -f "$APP/index.html" ] && { APP_ARGS=(--app "$APP"); echo "app:           http://localhost:$PORT/app/?token=$TOKEN"; }
+  "$PY" -m limo_server --backend ros2 --host 127.0.0.1 --port "$PORT" --token "$TOKEN" --name limo-sim     --no-discovery --jobs "$HERE/sim_jobs.yaml" --topic cmd_vel=/nav/teleop_cmd_vel "${APP_ARGS[@]}"
   stop_all
   exit 0
 fi

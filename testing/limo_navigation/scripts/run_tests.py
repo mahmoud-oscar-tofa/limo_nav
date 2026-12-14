@@ -107,7 +107,7 @@ LINE = re.compile(r'^\S+ \[([\w-]+)\] (.*)$')        # "12:40:37 [job] text"
 RESULT = re.compile(r'RESULT (\{.*\})\s*$')
 NAV_READY = re.compile(r'active: .*bt_navigator')    # limo_mapping activate: Nav2 is up
 ENDED = re.compile(r'^(?:ended with code (-?\d+)|stopped)$')
-LOCALIZING = ('mapping', 'localization', 'mission')  # stacks that must restart when the robot is moved
+LOCALIZING = ('mapping', 'localization', 'mission', 'robot')  # stacks that must restart when the robot is moved
 
 SETTINGS = os.path.join(os.path.expanduser('~'), '.limo_tests.json')   # View and log filter choices
 VIEW = {        # View menu: key -> (label, shown by default); a separator before the keys in VIEW_GROUPS
@@ -243,6 +243,12 @@ def plan():
              'run_sim.sh connect). Nothing moves: this checks the connection, /odom, /scan, the camera '
              'and the safety layer.',
              {}, [('check',)], drives=False),
+        Step('units', 'Unit tests',
+             'Nothing moves. Runs every unit test suite on the robot (in the simulation: on this '
+             'computer): the tests of our ROS packages and those of the integration track. suite: all, '
+             'ours, mahmoud or one suite\'s name.\nPASS: no suite fails (a suite whose Python module '
+             'is not installed there is SKIP).',
+             {'suite': 'all'}, [('task', 'test_units', {'suite': '$suite'})], drives=False),
         Step('safety', 'T6  Safety stop',
              'Put the robot 2-3 m in front of a box or a wall, facing it, with at least 2 m of free '
              'space behind it. It drives at the obstacle at each speed until the safety layer stops '
@@ -281,7 +287,7 @@ def plan():
              'both about 60 cm long, ready.'
              '\nPASS: it sees the box and drives around it; once the box is gone the map is free there '
              'again; the low board and the stick are marked in the map (by the depth camera, or after '
-             'running into them) and it gets past them.',
+             'running into them) and it gets past them; against the soft wall it stops within 2 s.',
              {'map': 'test_area', 'spot': '1.5,0', 'goal': '3,0'},
              [('scene', 'start', None, True),
               ('scene', 'box', None, False),
@@ -294,7 +300,12 @@ def plan():
               ('task', 'test_obstacles', {**spot, 'part': 'low'}),
               ('scene', 'stick', 'Take the board away and lay the stick (3-4 cm thick) across the way on '
                                  'the spot, then press Continue.', False),
-              ('task', 'test_obstacles', {**spot, 'part': 'stick'})]),
+              ('task', 'test_obstacles', {**spot, 'part': 'stick'}),
+              ('scene', 'wall', 'Take the stick away and put something soft the LiDAR cannot see (a '
+                                'cushion lower than 0.12 m against a heavy box) on the spot, then '
+                                'press Continue. The robot drives into it: the stall guard must stop it.',
+               False),
+              ('task', 'test_obstacles', {**spot, 'part': 'wall'})]),
         Step('mission', 'T9 + T10  Missions',
              'Needs the camera: the lab\'s robot.launch.py does not start it (the check step says '
              'whether images arrive). Put the <target> object somewhere in the mapped area, the robot '
@@ -307,6 +318,16 @@ def plan():
               ('mission', 'missing', 'FAILED'),
               ('halt', 'mission')],
              sim={'target': 'chair'}),     # the small house has no real bottle, only chairs YOLO can see
+        Step('collect', 'T11  Record an approach (LightNav-0 data)',
+             'Needs the camera. The <target> object in the mapped area, the robot on the start mark. '
+             'The robot drives to the nearest <target> on the object map (or searches it) and saves '
+             'camera frames and positions on the way in demos/ (the same as Record in the app).\n'
+             'PASS: the episode ends ARRIVED with frames.',
+             {'map': 'test_area', 'target': 'chair'},
+             [('scene', 'start', None, True),
+              ('start', 'robot', {'map': '$map'}),
+              ('task', 'collect', {'target': '$target'}),
+              ('halt', 'robot')]),
         Step('keepup', 'T13  Keep up with the user',
              'Needs the camera and a person. Robot on the start mark, the <target> object in the area. '
              'When the robot guides you to it, walk behind it and fall back three times (stand still '

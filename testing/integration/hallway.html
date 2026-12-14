@@ -21,12 +21,16 @@ button{cursor:pointer;font-weight:600;font-size:13px}button:hover{background:#ee
 #mode{letter-spacing:.3px}#nav .stats{padding-top:2px}#nav p{padding:0 18px 14px}.compact{font-size:12px}.tip{font-size:12px;margin:12px 0 28px;color:var(--sub)}
 @media(max-width:930px){.grid{grid-template-columns:1fr}.mapholder{min-height:350px}.tools form{flex:1}header{height:auto;min-height:66px;padding:10px 0}.stats div{padding:0 7px}.stats strong{font-size:16px}.title{padding:12px}.tools{gap:10px}.tools input[type=text]{min-width:140px;width:50%;flex:1}.stage{margin:0 9px}}
 @media(max-width:510px){.stats{grid-template-columns:1fr 1fr;row-gap:12px}.stats div:nth-child(even){border:0}#host{display:none}.tabs button{font-size:12px}header{gap:7px}form{min-width:100%}.foot{padding:10px}.title{gap:8px}}
+#checkPanel{margin:0 0 12px;padding:10px 14px;border:1px solid #d5e3fc;background:#f3f8ff;border-radius:10px}
+#checkPanel.blocked{background:#fff8eb;color:#754002;border-color:#f6dfa9}
+#checkPanel summary{cursor:pointer;font-weight:650}#checkPanel ul{margin:8px 0;padding-left:22px;max-height:none;list-style:disc}
 </style>
 <header><svg width="38" height="38" viewBox="0 0 26 26" fill="none" stroke="white" stroke-width="2.1" stroke-linejoin="round"><path d="M13 2 24 23 13 18 2 23Z"/><path d="M13 10v7"/></svg><b>LIMO <span style="color:#1959d1">NAV</span></b><span id="host" class="muted"></span><span class="spacer"></span><span id="mode" class="badge">Connecting</span><strong id="clock"></strong></header>
 <main>
 <section class="tools"><h1>Hallway monitor</h1><span class="spacer"></span>
 <form id="search"><label for="target">Find</label><input id="target" type="text" value="black box" maxlength="48" required><button class="primary">Apply target</button></form>
 <label>Min score <input id="cut" type="range" min="5" max="90" value="10" step="1"> <strong id="level">0.10</strong></label></section>
+<details id="checkPanel" hidden><summary id="checkStatus"></summary><p id="checkNote"></p><ul id="checkList"></ul></details>
 <div id="alerts" class="badge warn" hidden></div>
 <div class="grid">
 <article>
@@ -139,11 +143,27 @@ function draw(){
  spatial(c,rows);
 }
 function decode(src){return new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=src})}
+function showCheck(data){
+ const panel=$('checkPanel'),check=data.readiness;
+ panel.hidden=!data.stationary_check&&!check;
+ if(panel.hidden)return;
+ panel.classList.toggle('blocked',Boolean(check&&check.status!=='checking'));
+ let status='Loading model · Robot stationary';
+ if(data.stationary_check&&data.seconds!==null)status='Stationary check · '+data.seconds+' s until navigation readiness check';
+ if(check){
+  const summary={checking:'Checking navigation',blocked:'Search blocked',unavailable:'Readiness check unavailable',unarmed:'Navigation graph available · Mission unarmed'};
+  status=summary[check.status]+' · '+check.target+(check.issues.length?' · '+check.issues.length+' issues':'')+' · Read only';
+ }
+ txt('checkStatus',status);
+ txt('checkNote','The camera and LiDAR use the stationary session. Navigation readiness is checked once on the separate course network. This monitor cannot start motion.');
+ $('checkList').replaceChildren(...(check?check.issues:[]).map(issue=>{const li=document.createElement('li');li.textContent=issue;return li}));
+}
 async function tick(){
  try{
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),3500);
   const res=await fetch('/state',{signal:controller.signal});clearTimeout(timer);if(!res.ok)throw Error();
   const data=await res.json();online=true;
+  showCheck(data);
   txt('host',data.host);txt('clock',data.seconds===null?'Loading model…':Math.floor(data.seconds/60)+':'+String(data.seconds%60).padStart(2,'0'));
   badge('mode',data.mode==='demo'?'SYNTHETIC DEMO':data.mode==='hallway'?'STATIONARY · READ ONLY':'ROS · READ ONLY',data.mode==='demo'?'warn':'good');
   if(!frozen){
@@ -155,7 +175,7 @@ async function tick(){
     if(o&&o.age<1){if(lastOdom!==o.frame)trace=[];lastOdom=o.frame;trace.push(o);if(trace.length>1200)trace.shift()}
     state=data;frame=next;room=map;draw()
   }
- }catch(err){online=false;txt('clock','—');badge('mode','OFFLINE','warn');if(!state)note('alerts','No viewer connection. Check the terminal and port forward.');draw()}
+ }catch(err){online=false;$('checkPanel').hidden=true;txt('clock','—');badge('mode','OFFLINE','warn');if(!state)note('alerts','No viewer connection. Check the terminal and port forward.');draw()}
  setTimeout(tick,180)
 }
 window.onresize=draw;tick()

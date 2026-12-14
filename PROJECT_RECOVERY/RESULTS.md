@@ -1,5 +1,7 @@
 # Verified results · 11 December 2026
 
+**14 December 2026 · [EXP_SEARCH_037](experiments/EXP_SEARCH_037/procedure.md).** The physical viewer logged 72 results below the 0.31 display threshold. In isolated ROS, the first goal arrived after 10.084 s and the simulated robot returned. The live graph remains blocked.
+
 **14 December 2026 · [EXP_TIMER_036](experiments/EXP_TIMER_036/procedure.md).** In one synthetic RGB run the Jetson model became ready after 18.409 s. Viewer teardown started 10.0004 s later.
 
 **14 December 2026 · [EXP_READY_035](experiments/EXP_READY_035/procedure.md).** The metadata check passed on limo003520. The named search graph check failed on 11 conditions with no motion commands sent. The operator’s simulation ended with no reported errors.

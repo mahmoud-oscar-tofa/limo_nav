@@ -50,10 +50,11 @@ async function tick(){
   const a=d.channels.simulation;
   if(a){
     $('scene').src='data:image/jpeg;base64,'+a.jpg;$('task').textContent=d.target;
-    $('phase').textContent=label(a.phase);$('visible').textContent=a.visible?'Yes':'No';$('gap').textContent=m(a.gap);
+    const recent=a.steps[a.steps.length-1];
+    $('phase').textContent=label(a.phase)+(recent&&recent.remaining_s?' · '+recent.remaining_s+' s':'');$('visible').textContent=a.visible?'Yes':'No';$('gap').textContent=m(a.gap);
     $('distance').textContent=m(a.distance);$('outcome').textContent=label(a.outcome||'Pending');
     $('events').replaceChildren(...a.steps.slice(-7).reverse().map(s=>{let li=document.createElement('li');
-      li.textContent=label(s.event)+(s.goal?' · ('+s.goal.slice(0,2).map(x=>x.toFixed(2)).join(', ')+') m':s.step?' · '+s.step+'/7':s.range_m?' · '+m(s.range_m):'');
+      li.textContent=label(s.event)+(s.remaining_s?' · '+s.remaining_s+' s':s.goal?' · ('+s.goal.slice(0,2).map(x=>x.toFixed(2)).join(', ')+') m':s.step?' · '+s.step+'/7':s.range_m?' · '+m(s.range_m):'');
       return li}))
   }
  }catch(e){$('error').textContent='Session unavailable. Last simulated state shown.';document.querySelector('.primary').disabled=true}

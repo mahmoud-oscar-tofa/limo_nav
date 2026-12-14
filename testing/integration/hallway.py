@@ -27,11 +27,12 @@ from inspect_scene import check, EXP
 from nearest_box import rank
 from scene_probe import prompts
 from view_grid import GridPlan
+from search_course import STATIONARY_SECONDS, target_from_instruction
 
 HERE = Path(__file__).resolve().parent
 DEFAULT = 'black box'
 clock = time.monotonic
-QUICK_SECONDS = 10
+MONITOR_SECONDS = 180
 STARTUP_LIMIT = 120
 
 
@@ -119,8 +120,10 @@ def lidar(msg):
 class Board:
     def __init__(self, mode, target, seconds, folder):
         self.lock = threading.RLock()
-        self.quick = mode == 'hallway' and seconds == QUICK_SECONDS
+        self.quick = mode == 'hallway' and seconds == STATIONARY_SECONDS
         self.ready_at = None
+        self.check_at = None
+        self.readiness = None
         self.until = clock() + (STARTUP_LIMIT if self.quick else seconds)
         self.mode, self.folder = mode, folder
         self.channels = {}
@@ -143,8 +146,19 @@ class Board:
             self.ready_at = now
             self.worker = 'Ready'
             if self.quick:
-                self.until = now + QUICK_SECONDS
-                print(f'Model ready. Starting {QUICK_SECONDS}-second stationary test.', flush=True)
+                self.check_at = now + STATIONARY_SECONDS
+                self.until = self.check_at + MONITOR_SECONDS
+                print(f'Model ready. Starting {STATIONARY_SECONDS}-second stationary test.', flush=True)
+
+    def check_if_due(self):
+        with self.lock:
+            if (self.check_at is None or clock() < self.check_at or self.closed.is_set()
+                    or self.readiness is not None):
+                return
+            target = self.target
+            self.readiness = dict(status='checking', target=target, issues=[])
+        print('Stationary phase complete. Checking the separate navigation graph.', flush=True)
+        thread(guarded, self, 'Readiness', navigation_status, target)
 
     def set_target(self, text):
         if self.mode == 'search_demo':
@@ -165,9 +179,12 @@ class Board:
     def report(self):
         with self.lock:
             now = clock()
+            countdown = self.quick and self.readiness is None
+            deadline = self.check_at if countdown else self.until
             return dict(mode=self.mode, host=os.uname().nodename, worker=self.worker,
                         target=self.target, generation=self.generation, errors=dict(self.errors),
-                        seconds=None if self.quick and self.ready_at is None else max(0, math.ceil(self.until-now)),
+                        seconds=None if deadline is None else max(0, math.ceil(deadline-now)),
+                        stationary_check=countdown, readiness=self.readiness,
                         channels={
                             k: dict(v, age=round(now-t, 3)) for k, (t, v) in self.channels.items()})
 
@@ -212,6 +229,30 @@ class Board:
                 self.errors.pop(source, None)
 
 
+def navigation_status(board, target):
+    """One read-only snapshot on the course domain. No mission or motor startup."""
+    try:
+        text = 'find ' + target
+        target_from_instruction(text)
+        result = subprocess.run(['bash', str(HERE/'final_test.sh'), 'check', '--instruction', text],
+                                env=dict(os.environ, LIMO_COURSE_DOMAIN='93'), timeout=20,
+                                capture_output=True, text=True)
+        record = json.loads(result.stdout.strip().splitlines()[-1])
+        issues = record['issues']
+        if (record.get('event') != 'readiness' or not isinstance(issues, list)
+                or record.get('graph_ready') is not (not issues)
+                or result.returncode != (2 if issues else 0)):
+            raise ValueError('inconsistent readiness response')
+        status = 'blocked' if issues else 'unarmed'
+    except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.TimeoutExpired) as exc:
+        status, issues = 'unavailable', ['Readiness check failed. ' + str(exc)[:120]]
+    report = dict(status=status, issues=issues, target=target, checked_at=time.time())
+    with board.lock:
+        board.readiness = report
+    print(json.dumps(report), flush=True)
+    (board.folder/'readiness.json').write_text(json.dumps(report))
+
+
 def source_age(msg):
     age = (time.time_ns()-stamp(msg))/1e9
     if age < -.05:
@@ -223,12 +264,15 @@ def relay(board, sock):
     import course_bridge_host as bridge
     import course_telemetry as telemetry
     recent = {}
-    while not board.closed.is_set():
+    # Drain in-flight packets while the drivers stop, until the exporter closes.
+    while True:
         size, count = bridge.PREFIX.unpack(bridge.receive(sock, 8))
         if not 0 < size <= bridge.MAX_HEADER or count > bridge.MAX_BODY:
             raise ValueError('Oversized sensor packet')
         meta = json.loads(bridge.receive(sock, size))
         data = bridge.receive(sock, count)
+        if board.closed.is_set():
+            continue
         topic = meta['topic']
         try:
             if topic in telemetry.TOPICS:
@@ -364,6 +408,8 @@ def setup(board, stack):
     processes = {'Telemetry': driver(stack, 'course_export.sh', private, board.mode)}
     sock, _ = server.accept()
     stack.enter_context(sock)
+    # Stop the writer before closing its socket. The earlier callback also covers failed accept.
+    stack.callback(stop, processes['Telemetry'], signal.SIGTERM)
     if struct.unpack('3i', sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1] != os.getuid():
         raise ValueError('Unexpected peer')
     if board.mode == 'hallway':
@@ -468,19 +514,19 @@ def main():
     mode.add_argument('--hallway', action='store_const', const='hallway', dest='mode')
     mode.add_argument('--observe', action='store_const', const='observe', dest='mode')
     parser.add_argument('--seconds', type=int,
-                        help='Hallway defaults to 10 seconds after model load. 60–600 counts from launch.')
+                        help='Hallway checks readiness after 10 seconds and monitors for 180 more. 60–600 counts from launch.')
     parser.add_argument('--target', default=DEFAULT)
     parser.add_argument('--port', type=int, default=8767)
     args = parser.parse_args()
     if args.seconds is None:
-        args.seconds = QUICK_SECONDS if args.mode == 'hallway' else 300
-    quick = args.mode == 'hallway' and args.seconds == QUICK_SECONDS
+        args.seconds = STATIONARY_SECONDS if args.mode == 'hallway' else 300
+    quick = args.mode == 'hallway' and args.seconds == STATIONARY_SECONDS
     if not quick and not 60 <= args.seconds <= 600:
         parser.error('Choose 60–600 seconds or use --hallway for the 10-second test')
     if not 1024 <= args.port <= 65535:
         parser.error('Choose a port from 1024 to 65535')
     # The sensor processes include startup time. The viewer closes them at the test deadline.
-    os.environ['LIMO_SENSOR_SECONDS'] = str(STARTUP_LIMIT + QUICK_SECONDS + 5 if quick else args.seconds)
+    os.environ['LIMO_SENSOR_SECONDS'] = str(STARTUP_LIMIT + STATIONARY_SECONDS + MONITOR_SECONDS + 5 if quick else args.seconds)
     if args.mode == 'search_demo' and args.target == DEFAULT:
         args.target = 'go to the black box'
     folder = Path(tempfile.mkdtemp(prefix='limo-hallway-', dir=Path.home()))
@@ -488,7 +534,7 @@ def main():
     cv2.setNumThreads(1)
     print('Local session:', folder, flush=True)
     (folder/'session.json').write_text(json.dumps(dict(vars(args), host=os.uname().nodename,
-        started=time.time(), timer_origin='model_ready' if quick else 'launch',
+        monitor_seconds=MONITOR_SECONDS if quick else None, started=time.time(), timer_origin='model_ready' if quick else 'launch',
         command_publications=0, authorization='stationary only',
         revision=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=HERE, text=True).strip())))
     def interrupt(*unused):
@@ -516,12 +562,13 @@ def main():
                         del processes[name]
                         if quick:
                             board.closed.set()
+                board.check_if_due()
                 board.closed.wait(max(0., min(.25, board.until-clock())))
             if quick and not board.closed.is_set():
                 if board.ready_at is None:
                     board.error('Detector', 'Startup deadline exceeded')
                 else:
-                    print('Stationary test complete. Releasing sensors.', flush=True)
+                    print('Monitoring window complete. Releasing sensors.', flush=True)
                 board.closed.set()
     except KeyboardInterrupt:
         print('Viewer stopped')

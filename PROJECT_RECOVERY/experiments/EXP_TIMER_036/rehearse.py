@@ -38,5 +38,8 @@ def synthetic(board, stack):
 
 if __name__ == '__main__':
     start = h.clock()
-    with patch.object(h, 'setup', synthetic), patch.object(sys, 'argv', ['viewer','--hallway','--port','18783']):
+    # Keep this historical timer-only fixture isolated from the later course query.
+    with patch.object(h, 'setup', synthetic), patch.object(h, 'MONITOR_SECONDS', 0, create=True), \
+            patch.object(h.Board, 'check_if_due', create=True), \
+            patch.object(sys, 'argv', ['viewer','--hallway','--port','18783']):
         h.main()

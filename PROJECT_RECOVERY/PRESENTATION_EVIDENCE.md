@@ -1,5 +1,7 @@
 # LIMO-NAV presentation evidence and speaker notes
 
+**14 December 2026 · [EXP_SEARCH_037](experiments/EXP_SEARCH_037/procedure.md).** Show the ten-second transition and return as simulation only. The physical observation recorded a maximum raw score of 0.2583. The 11 failed readiness conditions preclude a physical demonstration claim.
+
 **14 December 2026 · [EXP_TIMER_036](experiments/EXP_TIMER_036/procedure.md).** The ten-second result measures the post-load observation window with synthetic frames. It does not measure detection accuracy or navigation.
 
 **14 December 2026 · [EXP_READY_035](experiments/EXP_READY_035/procedure.md).** Report physical readiness as blocked. The idle graph failed the readiness check before any drive startup. Neither this inspection nor the synthetic search counts as a physical navigation trial.

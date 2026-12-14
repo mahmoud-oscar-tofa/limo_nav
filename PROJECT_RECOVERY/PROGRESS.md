@@ -1,5 +1,7 @@
 # Session log · 11 Dec 2026 · Asia/Shanghai
 
+**14 December 2026 · [EXP_SEARCH_037](experiments/EXP_SEARCH_037/procedure.md).** The supervised named mission enters search automatically after ten healthy stationary seconds. The dashboard now shows why exploration is blocked. No physical motion occurred.
+
 **14 December 2026 · [EXP_TIMER_036](experiments/EXP_TIMER_036/procedure.md).** The previous operator session released its sensors cleanly. The revised ten-second viewer passed isolated testing with 51 integration tests.
 
 **14 December 2026 · [EXP_READY_035](experiments/EXP_READY_035/procedure.md).** After the operator reviewed the simulated search, the live client found no usable motion graph. The device checks passed. No motor startup or physical mission.

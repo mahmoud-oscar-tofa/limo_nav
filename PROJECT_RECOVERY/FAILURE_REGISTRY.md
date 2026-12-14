@@ -1,5 +1,7 @@
 # Failure registry
 
+**14 December 2026 · [EXP_SEARCH_037](experiments/EXP_SEARCH_037/procedure.md).** 036 closed the monitor at ten seconds and export.py subsequently timed out writing sensor data. The viewer now remains online and drains pending packets during shutdown. The repeat ROS fixture also exposed prior-trial odometry in the stationary check. Corrected and retested.
+
 **14 December 2026 · [EXP_TIMER_036](experiments/EXP_TIMER_036/procedure.md).** The old launch-based minimum of 60 seconds prevented a ten-second post-load test. The new short mode reserves separate startup time. Physical timing remains unverified.
 
 **14 December 2026 · [EXP_READY_035](experiments/EXP_READY_035/procedure.md).** Readiness exited 2 on the idle graph. No usable stop status, exclusive command route, navigation, localization or paired observations. Unknown controller stop behavior remains unresolved.

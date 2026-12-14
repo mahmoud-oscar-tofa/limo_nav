@@ -49,10 +49,12 @@ def main():
     world = node('fixture_scene')
     imu_pose = [0.,0.,0.]
     actions = []
+    goal_times = []
     fault_mode = False
     stop_seen = threading.Event()
     pending_spin=[]
     async def spin(goal):
+        goal_times.append(time.monotonic())
         if fault_mode=='inject':
             done=Future()
             pending_spin.append((goal,done))
@@ -65,6 +67,7 @@ def main():
         goal.succeed()
         return Spin.Result()
     def nav(goal):
+        goal_times.append(time.monotonic())
         p = goal.request.pose.pose
         imu_pose[:] = [p.position.x,p.position.y,2*math.atan2(p.orientation.z,p.orientation.w)]
         actions.append(('navigate',list(imu_pose)))
@@ -147,11 +150,14 @@ def main():
             reasons=mission.issues()
             if not reasons: break
         if reasons: raise RuntimeError(reasons)
+        started = time.monotonic()
         result = mission.execute_approved()
         assert result == 0 and not mission.armed
         spins=[a for k,a in actions if k=='spin']
         navs=[a for k,a in actions if k=='navigate']
         if search:
+            assert goal_times[0] - started >= 10.
+            print(json.dumps(dict(first_goal_after_s=goal_times[0]-started)), flush=True)
             assert len(navs) == 4 and abs(navs[0][0]-1.25) < .02
             assert abs(math.hypot(navs[1][0]-1.25,navs[1][1]-1.35)-.65) < .02
         else:
@@ -178,13 +184,13 @@ def main():
             mission.tick()
             if 'lidar_stop' in mission.issues(): break
         assert 'lidar_stop' in mission.issues()
-        count=len(actions)
+        count=len(goal_times)
         try:
             mission.execute_approved()
         except RuntimeError as err:
             assert 'lidar_stop' in str(err),err
         else: raise AssertionError('unsafe scan admitted')
-        assert len(actions)==count and stop_seen.wait(1)
+        assert len(goal_times)==count and stop_seen.wait(1)
         print(json.dumps(dict(fault='lidar_stop',additional_motion_goals=0,remote_stop_received=True)),flush=True)
     finally:
         executor.shutdown()

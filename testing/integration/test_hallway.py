@@ -130,7 +130,8 @@ class StationaryTimer(unittest.TestCase):
             clock.return_value = 32.
             self.assertIsNone(board.report()['seconds'])
             board.model_ready()
-            self.assertEqual(board.until, 42.)
+            self.assertEqual(board.check_at, 42.)
+            self.assertEqual(board.until, 42. + h.MONITOR_SECONDS)
             self.assertEqual(board.report()['seconds'], 10)
             clock.return_value = 41.9
             board.set_target('cup')
@@ -138,6 +139,13 @@ class StationaryTimer(unittest.TestCase):
             self.assertEqual(board.report()['seconds'], 1)
             clock.return_value = 42.
             self.assertEqual(board.report()['seconds'], 0)
+            with patch.object(h, 'thread') as launch:
+                board.check_if_due()
+                board.check_if_due()
+                launch.assert_called_once_with(h.guarded, board, 'Readiness', h.navigation_status, 'cup')
+            self.assertFalse(board.closed.is_set())
+            self.assertEqual(board.report()['seconds'], h.MONITOR_SECONDS)
+            self.assertEqual(board.report()['readiness']['status'], 'checking')
 
     def test_failed_or_late_model_does_not_restart_timer(self):
         from unittest.mock import patch
@@ -159,3 +167,40 @@ class StationaryTimer(unittest.TestCase):
                 clock.return_value = 50.
                 board.model_ready()
                 self.assertEqual(board.report()['seconds'], 250)
+
+    def test_graph_snapshot_never_launches_mission(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from unittest.mock import patch
+        for code, issues, status in [(2,['missing map'],'blocked'),(0,[],'unarmed'),(1,[],'unavailable')]:
+            with TemporaryDirectory() as folder, patch.object(h.subprocess, 'run') as call:
+                board = h.Board('hallway','black box',10,Path(folder))
+                record = dict(event='readiness', issues=issues, graph_ready=not issues)
+                call.return_value = SimpleNamespace(returncode=code, stdout=json.dumps(record))
+                h.navigation_status(board, 'black box')
+                self.assertEqual(board.report()['readiness']['status'], status)
+                self.assertEqual(call.call_args.args[0][2:], ['check','--instruction','find black box'])
+                self.assertEqual(call.call_count, 1)
+                self.assertFalse(board.closed.is_set())
+
+    def test_shutdown_drains_remaining_packets(self):
+        try:
+            import course_bridge_host as bridge
+            import course_telemetry
+        except ModuleNotFoundError as e:
+            self.skipTest(str(e))
+        board = h.Board('hallway','black box',10,None)
+        board.closed.set()
+        a, b = socket.socketpair()
+        with a, b:
+            b.settimeout(1)
+            packet = bridge.PREFIX.pack(2, 1024)+b'{}'+bytes(1024)
+            def drain():
+                with self.assertRaises(EOFError):
+                    h.relay(board, a)
+            worker = h.thread(drain)
+            b.sendall(packet*1024)
+            b.shutdown(socket.SHUT_WR)
+            worker.join(2)
+            self.assertFalse(worker.is_alive())
+            self.assertFalse(board.channels)

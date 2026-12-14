@@ -1,5 +1,7 @@
 # Decision register
 
+**14 December 2026 · [EXP_SEARCH_037](experiments/EXP_SEARCH_037/procedure.md).** Keep supervision and stop checks active throughout the ten seconds. An empty view starts a search on an approved mission. The stationary viewer only inspects navigation readiness.
+
 **14 December 2026 · [EXP_TIMER_036](experiments/EXP_TIMER_036/procedure.md).** Start the default hallway countdown at the model ready message. Keep the existing longer explicit sessions and driver timeouts bounded.
 
 **14 December 2026 · [EXP_READY_035](experiments/EXP_READY_035/procedure.md).** Select the pinned local Jazzy lab image on limo003520 only for a private build and offline inspection. Retain the drive restrictions and require independent physical verification.

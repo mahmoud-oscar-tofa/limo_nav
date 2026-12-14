@@ -25,7 +25,7 @@ from std_msgs.msg import Bool, String
 from tf2_ros import Buffer, TransformListener
 
 from final_course import MAX_RADIUS, distance, run_course
-from search_course import SEARCH_TOPIC, run_search, target_from_instruction, validate_observation
+from search_course import SEARCH_TOPIC, start_search, target_from_instruction, validate_observation
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'replay'))
 from replay_gate import Limits, sector
 
@@ -287,7 +287,20 @@ class Mission:
         if name=='home_saved': self.home=details['pose']
         if name=='confirming_target': self.target=details['target_xy']
         log(name,**details)
-        if self.state_pub: self.state_pub.publish(String(data=name))
+        if self.state_pub:
+            label = name if name != 'stationary_check' else f"Stationary check · {details['remaining_s']} s"
+            self.state_pub.publish(String(data=label))
+
+    def stationary_tick(self):
+        if not self.armed:
+            raise RuntimeError('stationary phase requires an approved mission')
+        self.tick()
+        twist = self.latest['odom'].twist.twist
+        if abs(twist.linear.x) > .01 or abs(twist.angular.z) > .03 or self.travel - self.stationary_start_travel > .03:
+            raise RuntimeError('unexpected motion during stationary check')
+        if not any(r.node_name == 'twist_mux'
+                   for r in self.node.get_subscriptions_info_by_topic('/safety/remote_estop')):
+            raise RuntimeError('remote stop disconnected during stationary check')
 
     def action(self,client,goal,timeout,watch_target=False):
         self.tick()
@@ -383,7 +396,7 @@ class Mission:
         if not execute: return 0
         self.supervised=True
         if not sys.stdin.isatty(): raise ValueError('supervised terminal required')
-        task = ('Search for '+self.requested+' from home and up to three additional viewpoints, then return.'
+        task = ('After a 10 s stationary check, automatically search for '+self.requested+' from home and up to three additional viewpoints, then return.'
                 if self.requested else 'Signed turns -180/+180, then approach and return.')
         print('Verify the measured independent stop, downstream command-loss stop, exclusive command ownership, clear area and local supervision.', task,
               '0.65 m stand-off, 3 m radius, 8 m total, 180 s. Enter SUPERVISED RUN only for this approved motion trial.',flush=True)
@@ -403,11 +416,12 @@ class Mission:
         if not self.known_goal(*self.pose()[:2]): raise ValueError('home is outside known free map')
         odom=self.latest['odom'].twist.twist
         if abs(odom.linear.x)>.01 or abs(odom.angular.z)>.03: raise ValueError('chassis moving before start')
+        self.stationary_start_travel = self.travel
         self.armed=True
         self.deadline=time.monotonic()+180
         try:
             if self.requested:
-                outcome = run_search(self, self.instruction)
+                outcome = start_search(self, self.instruction)
             else:
                 run_course(self)
                 outcome = 'found'

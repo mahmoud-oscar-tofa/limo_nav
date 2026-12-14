@@ -161,3 +161,25 @@ class PerceptionTests(unittest.TestCase):
         self.assertAlmostEqual(optical_points(rgb,depth,cal,kept)[0][2],1.,places=3)
         with self.assertRaises(ValueError):
             optical_points(rgb,depth*0,cal,kept)
+
+
+class StationaryPhase(unittest.TestCase):
+    def test_no_search_on_fault_during_hold(self):
+        from search_course import start_search
+        sim = Simulator('blue bottle')
+        sim.stationary_tick = Mock(side_effect=[None, RuntimeError('stop')])
+        with self.assertRaisesRegex(RuntimeError, 'stop'):
+            start_search(sim, 'find blue bottle')
+        self.assertEqual(sim.travel, 0)
+        self.assertEqual(sim.phase, 'stationary_check')
+
+    def test_hold_before_search(self):
+        import search_course
+        sim = Simulator('black box')
+        sim.stationary_tick = Mock()
+        with patch.object(search_course.time, 'monotonic', side_effect=[0, .1, 9.99, 10.]), \
+                patch.object(search_course, 'run_search', return_value='found') as run:
+            self.assertEqual(search_course.start_search(sim, 'find black box'), 'found')
+            run.assert_called_once_with(sim, 'find black box')
+        self.assertEqual([e.get('remaining_s') for e in sim.events], [10, 1, None])
+        self.assertEqual(sim.events[-1]['elapsed_s'], 10.)

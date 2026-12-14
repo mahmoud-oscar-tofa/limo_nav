@@ -7,6 +7,7 @@ import numpy as np
 
 from final_course import HOME_ERROR, MAX_RADIUS, STANDOFF, YAW_ERROR, confirm, distance, wrap
 
+STATIONARY_SECONDS = 10
 MAX_TRAVEL = 8.
 MAX_SEARCH_LEGS = 3
 CLEARANCE = .30
@@ -181,6 +182,28 @@ def look(robot, trail):
             raise ValueError('unstable target location')
         return ((a[0]+b[0])/2, (a[1]+b[1])/2)
     return None
+
+
+def start_search(robot, instruction):
+    """Called only after authorization and readiness, or inside a simulation."""
+    target_from_instruction(instruction)
+    origin = robot.pose()
+    started = time.monotonic()
+    shown = None
+    while True:
+        # Keep servicing the stop, vision, localization and guard subscriptions.
+        # A fault ends this request. Never arm on a later recovery.
+        robot.stationary_tick()
+        verify_pose(robot.pose(), origin)
+        elapsed = time.monotonic() - started
+        remaining = math.ceil(STATIONARY_SECONDS - elapsed)
+        if remaining <= 0:
+            break
+        if remaining != shown:
+            robot.state('stationary_check', remaining_s=remaining)
+            shown = remaining
+    robot.state('stationary_complete', elapsed_s=elapsed)
+    return run_search(robot, instruction)
 
 
 def run_search(robot, instruction):

@@ -7,7 +7,7 @@ from types import SimpleNamespace as NS
 import cv2
 import numpy as np
 
-from search_course import FreeSpace, distance, run_search, target_from_instruction, wrap
+from search_course import FreeSpace, distance, start_search, target_from_instruction, wrap
 
 
 def corridor():
@@ -51,6 +51,9 @@ class Simulator:
         self.events.append(dict(event=phase, **details))
         if self.render:
             self.render(self, 1.6 if phase == 'target_reached' else .25)
+
+    def stationary_tick(self):
+        time.sleep(.025)
 
     def spin(self, angle):
         self.interpolate((*self.current[:2], wrap(self.current[2]+angle)))
@@ -165,6 +168,6 @@ def playback(board):
                 board.push('odom', dict(x=x, y=y, yaw=yaw, frame='simulation'))
             board.closed.wait(delay)
         try:
-            run_search(Simulator(request(text), render), text)
+            start_search(Simulator(request(text), render), text)
         except Restart:
             continue

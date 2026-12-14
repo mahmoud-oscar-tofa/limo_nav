@@ -1,6 +1,13 @@
 """Mission control (T9, T10): the state machine that runs a whole "find the <object>" mission.
 
-IDLE -> COMMAND -> SEARCH -> LOCALIZE -> RETURN -> ALERT -> GUIDE -> APPROACH -> ARRIVED, or FAILED.
+"Find the <class>" (/mission/target_class):
+  IDLE -> COMMAND -> DRIVE -> CHECK -> APPROACH -> ARRIVED for one seen before (on the object map,
+  nearest first): drive next to it and check with the camera that it is still there. Not there (or
+  not reachable): the next one seen before. None (left): SEARCH for it, with the detector more
+  sensitive to that class (object_detection target_conf, search_conf here), then
+  SEARCH -> LOCALIZE -> DRIVE -> APPROACH -> ARRIVED. FAILED when the search does not find it.
+  guide_user: true gives the original T9/T10 mission instead: SEARCH -> LOCALIZE -> RETURN -> ALERT
+  -> GUIDE -> APPROACH (back to the user, then guide them to the object).
 
 "Go to this object" (/mission/goto, an object picked on the map in the app; JSON {"x", "y"[, "id",
 "class", "z", "size"]}): IDLE -> COMMAND -> DRIVE -> APPROACH -> ARRIVED. DRIVE goes with Nav2 to
@@ -43,7 +50,8 @@ from std_msgs.msg import Bool, Empty, Float32, String
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from mission_control.approach import approach_poses, front_gap, gap_needed, spread
-from mission_control.logic import cost_at, handover_pose, keep_up_wait, mean_position, nearest_of_class
+from mission_control.logic import (cost_at, handover_pose, keep_up_wait, known_of_class, mean_position,
+                                   nearest_of_class)
 from target_search.progress import Progress
 from target_search.search import CANCELLED, FOUND, TIMEOUT, TargetSearch, load_points
 
@@ -62,7 +70,7 @@ class TooLong(Exception):
     """Raised inside any wait once the mission has run for mission_timeout."""
 
 
-ACTIVE = ('COMMAND', 'SEARCH', 'LOCALIZE', 'RETURN', 'ALERT', 'GUIDE', 'DRIVE', 'APPROACH')
+ACTIVE = ('COMMAND', 'SEARCH', 'LOCALIZE', 'RETURN', 'ALERT', 'GUIDE', 'DRIVE', 'CHECK', 'APPROACH')
 
 
 class MissionControl:
@@ -82,6 +90,11 @@ class MissionControl:
             'arrive_distance': 0.5, 'camera_offset': 0.17, 'approach_timeout': 30.0,
             'use_vln': True, 'vln_wait': 3.0, 'min_gap': 0.25, 'low_gap': 0.45,
             'idle_after': 5.0,
+            'guide_user': False,  # find: back to the user and guide them (T9/T10), not drive to the object
+            'search_conf': 0.25,  # detection score that counts for the target while finding it
+            'check_time': 8.0, 'check_needed': 2,   # CHECK: frames with the target within that time
+            'check_gap': 0.8,     # m from the object where CHECK looks at it (closer, only its legs show)
+            'forget_checked': 600.0,  # s a spot checked in vain is not tried again
             'mission_timeout': 600.0, 'goal_stuck_time': 30.0, 'goal_time': 180.0,
         }
         for name, value in defaults.items():
@@ -108,6 +121,9 @@ class MissionControl:
         self.pause_hit = False                 # ... and it came during a mission state: leave that state
         self.loc_state = None                  # /localization/status state; None: no relocalize node runs
         self.loc_text = ''
+        self.candidates = []                   # find: spots seen before still to go and check
+        self.rejected = []                     # (node time, (x, y)) checked there in vain
+        self.confirmed = False                 # find: the target was seen where the robot goes
 
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.state_pub = n.create_publisher(String, '/mission/state', latched)
@@ -135,7 +151,8 @@ class MissionControl:
         self.tf_listener = TransformListener(self.tf, n)
         self.param_client = n.create_client(SetParameters, '/controller_server/set_parameters')
         self.search = TargetSearch(n, load_points(self.p('search_points')), in_range=self.target_in_range,
-                                   pose=lambda: self.robot_pose(), max_views=int(self.p('max_views')))
+                                   pose=lambda: self.robot_pose(), max_views=int(self.p('max_views')),
+                                   min_confidence=self.p('search_conf'))
 
     # ---------------------------------------------------------------- helpers
 
@@ -429,12 +446,35 @@ class MissionControl:
             self.target_xy = (self.goto['x'], self.goto['y'])
             self.log(f'go to {self.target_class} at ({self.target_xy[0]:.2f}, {self.target_xy[1]:.2f})')
             return 'DRIVE'
-        known = nearest_of_class(self.objects, self.target_class, pose[:2])
-        if known is not None:
-            self.target_xy = known
-            self.log(f'{self.target_class} already on the object map at ({known[0]:.2f}, {known[1]:.2f}): no search')
-            return 'RETURN'
+        self.confirmed = False
+        if self.p('guide_user'):
+            known = nearest_of_class(self.objects, self.target_class, pose[:2])
+            if known is not None:
+                self.target_xy = known
+                self.log(f'{self.target_class} already on the object map at ({known[0]:.2f}, {known[1]:.2f}): no search')
+                return 'RETURN'
+            return 'SEARCH'
+        now = self.now()
+        self.rejected = [(t, xy) for t, xy in self.rejected if now - t < self.p('forget_checked')]
+        self.candidates = known_of_class(self.objects, self.target_class, pose[:2], [xy for _, xy in self.rejected])
+        if self.candidates:
+            self.log(f'{len(self.candidates)} {self.target_class} seen before: checking the nearest first')
+        return self.next_known()
+
+    def next_known(self):
+        """Go and check the nearest object of the class seen before; none left: search for it."""
+        if self.candidates:
+            self.target_xy = self.candidates.pop(0)
+            self.log(f'{self.target_class} seen before at ({self.target_xy[0]:.2f}, {self.target_xy[1]:.2f}): '
+                     'going there to check')
+            return 'DRIVE'
+        self.log(f'no {self.target_class} known: searching for it (detector more sensitive to it)')
         return 'SEARCH'
+
+    def after_found(self):
+        """The search saw and localized the target: drive to it (or, guide_user, fetch the user)."""
+        self.confirmed = True
+        return 'RETURN' if self.p('guide_user') else 'DRIVE'
 
     def look_around(self, pose):
         """While mapping, the map only covers what the front-only LiDAR has seen. Right after start
@@ -471,14 +511,14 @@ class MissionControl:
             if len(seen) >= 5 or (seen and self.now() > self.found_at + 1.0):
                 self.target_xy = mean_position(seen[-10:])
                 self.log(f'{self.target_class} at ({self.target_xy[0]:.2f}, {self.target_xy[1]:.2f}) from {len(seen)} poses')
-                return 'RETURN'
+                return self.after_found()
             self.spin(0.1)
         robot = self.robot_pose()
         known = nearest_of_class(self.objects, self.target_class, robot[:2]) if robot else None
         if known and math.dist(known, robot[:2]) <= self.p('localize_map_range'):
             self.target_xy = known      # no steady target pose, but the object map has one close by
             self.log(f'{self.target_class} at ({known[0]:.2f}, {known[1]:.2f}) from the object map')
-            return 'RETURN'
+            return self.after_found()
         self.localize_tries += 1
         if self.localize_tries >= self.p('localize_attempts'):
             return self.fail(f'{self.target_class} seen but not localized')
@@ -491,17 +531,42 @@ class MissionControl:
         return self.fail('blocked on the way back', go_home=False)
 
     def state_drive(self):
-        """Nav2 to the closest safe pose facing the object."""
-        if self.drive_close():
-            return 'APPROACH'
+        """Nav2 to the closest safe pose facing the object; a find then checks it is there."""
+        finding = self.goto is None
+        checking = finding and not self.confirmed     # stop where the camera sees the whole object
+        if self.drive_close(gap=self.p('check_gap') if checking else None):
+            return 'CHECK' if finding and not self.confirmed else 'APPROACH'
+        if finding and not self.confirmed:
+            self.nav.get_logger().warn(f'cannot get next to the {self.target_class} seen before: the next one')
+            return self.next_known()
         return self.fail(f'no reachable pose next to the {self.target_class}', go_home=False)
+
+    def state_check(self):
+        """Next to an object seen before, facing it: is it still there? The target class (from the
+        lower search_conf) in check_needed detection frames within check_time s."""
+        s = self.search
+        s.target = self.target_class
+        s.confirmer.reset()
+        end = self.now() + self.p('check_time')
+        try:
+            while self.now() < end:
+                if sum(s.confirmer.frames) >= self.p('check_needed'):
+                    self.confirmed = True
+                    self.log(f'{self.target_class} is there')
+                    return 'APPROACH'
+                self.spin(0.1)
+        finally:
+            s.target = None
+        self.log(f'no {self.target_class} at ({self.target_xy[0]:.2f}, {self.target_xy[1]:.2f}) any more')
+        self.rejected.append((self.now(), self.target_xy))
+        return self.next_known()
 
     def target_obj(self):
         obj = dict(self.goto or {})
         obj['x'], obj['y'] = self.target_xy
         return obj
 
-    def drive_close(self, tries=4):
+    def drive_close(self, tries=4, gap=None):
         """goToPose to the closest safe poses facing the target, up to `tries` spread-out ones,
         recomputed from the latest costmap after each failure. True once one is reached."""
         failed = []
@@ -513,7 +578,9 @@ class MissionControl:
                 self.nav.get_logger().warn(f'no global costmap ({e})')
                 return False
             robot = self.robot_pose() or self.start_pose
-            goals = spread(approach_poses(costmap, obj, self.p('min_gap'), self.p('low_gap')), robot[:2], failed, count=1)
+            min_gap, low_gap = (self.p('min_gap'), self.p('low_gap')) if gap is None else (gap, max(gap, self.p('low_gap')))
+            goals = spread(approach_poses(costmap, obj, min_gap, low_gap, max_gap=max(1.2, min_gap + 0.6)),
+                           robot[:2], failed, count=1)
             if not goals:
                 self.nav.get_logger().warn('no safe pose left next to the object')
                 return False

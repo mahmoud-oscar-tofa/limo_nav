@@ -34,7 +34,9 @@ RUN apt-get update && rosdep update --rosdistro jazzy \
 
 RUN source /opt/ros/jazzy/setup.bash && cd /opt/limo/ws \
     && colcon build --event-handlers console_direct- \
-    && rm -rf build log
+    && rm -rf build log \
+    && find /opt/limo/ws/install -path '*/lib/*' -type f \( -name '*.py' -o -name '*.sh' \) -exec chmod +x {} +
+# (scripts committed from Windows lose their executable bit, and ros2 run only finds executables)
 
 # ONNX Runtime for YOLO26 on the CPU. numpy<2: keep Ubuntu's numpy, which ROS's OpenCV is built against
 RUN pip install --no-cache-dir --break-system-packages onnxruntime "numpy<2" \

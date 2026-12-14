@@ -6,6 +6,7 @@ marking it ``@expose(category)``. It then shows up in ``GET /funcs`` and in the 
 import base64
 import json
 import math
+import os
 import threading
 import time
 import zlib
@@ -13,6 +14,7 @@ import zlib
 from . import __version__
 from .backends.base import Backend
 from .registry import Unavailable, expose
+from .targets import target_class
 
 STOP_REPEATS = 3
 # clearance(): Nav2's costmaps, whose footprint_padding makes the robot this much bigger on every side
@@ -290,6 +292,26 @@ class LimoFuncs:
 
 
     @expose("sensors", readonly=True)
+    def maps(self) -> dict:
+        """Saved maps (save_map): maps [{name, saved (unix time), objects (count)}], newest first."""
+        folder = os.path.join(os.environ.get("LIMO_DATA", "/data"), "maps")
+        out = []
+        if os.path.isdir(folder):
+            for f in os.listdir(folder):
+                if not f.endswith(".posegraph"):
+                    continue
+                name = f[: -len(".posegraph")]
+                objects = 0
+                try:
+                    with open(os.path.join(folder, name + ".objects.yaml"), encoding="utf-8") as y:
+                        objects = sum(1 for line in y if line.lstrip().startswith("- "))
+                except OSError:
+                    pass
+                out.append({"name": name, "saved": os.path.getmtime(os.path.join(folder, f)), "objects": objects})
+        out.sort(key=lambda m: -m["saved"])
+        return {"maps": out}
+
+    @expose("sensors", readonly=True)
     def walls(self) -> dict:
         """The map's walls as straight segments (limo_nav2 straightens slam_toolbox's map):
         walls [[x1, y1, x2, y2]] in m in the map frame, for a clean vector map."""
@@ -342,15 +364,21 @@ class LimoFuncs:
         self._backend.send_text("goto", json.dumps(goal))
         return {"sent": goal}
 
+    @expose("mission", readonly=True)
+    def target(self, text: str) -> dict:
+        """The detector class typed words mean ("the black box" -> suitcase), without starting
+        anything; 422 with suggestions for words that name no class."""
+        return {"class": target_class(text)}
+
     @expose("mission")
     def find(self, target: str) -> dict:
-        """Start a "find the <target>" mission (a YOLO26 COCO class such as chair or bottle): search,
-        come back, guide the user there."""
+        """Start a "find the <target>" mission. target is a COCO class (chair, bottle, suitcase) or
+        everyday words for one ("the black box" -> suitcase). The robot first goes to the ones it
+        has seen before (objects()) and checks them with the camera; with none (or none still
+        there) it searches, with the detector more sensitive to that class."""
         if self._estop:
             raise ValueError("the e-stop is on; release it first with estop(on=false)")
-        target = target.strip().lower()
-        if not target:
-            raise ValueError("target is empty")
+        target = target_class(target)      # "find the black box" -> suitcase; unknown words refused
         self._backend.send_text("find", target)
         return {"sent": target}
 

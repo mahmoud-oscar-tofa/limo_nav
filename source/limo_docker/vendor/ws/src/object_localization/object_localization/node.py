@@ -35,9 +35,9 @@ from object_localization.core import (ObjectMap, TargetTrack, back_project, box_
                                       depth_in_m, to_centre)
 
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
-MAPPED_CLASSES = ['bottle', 'cup', 'backpack', 'laptop', 'chair']
+MAPPED_CLASSES = ['bottle', 'cup', 'backpack', 'laptop', 'chair', 'suitcase']
 COLORS = {'bottle': (0.2, 0.6, 1.0), 'cup': (1.0, 0.6, 0.1), 'backpack': (0.6, 0.3, 0.9),
-          'laptop': (0.1, 0.8, 0.5), 'chair': (0.9, 0.2, 0.3)}
+          'laptop': (0.1, 0.8, 0.5), 'chair': (0.9, 0.2, 0.3), 'suitcase': (0.3, 0.3, 0.3)}
 
 
 def transform_point(t, p):

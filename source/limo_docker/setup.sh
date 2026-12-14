@@ -63,7 +63,9 @@ elif [ -z "$(get_env ROS_DOMAIN_ID)" ]; then
   domain=$(ask "no $ROBOT_ENV: ROS_DOMAIN_ID of this robot (Enter = 0)? ")
   set_env ROS_DOMAIN_ID "${domain:-0}"
 fi
-grep -E '^(ROS_DOMAIN_ID|ROBOT_NAME)=' .env || true
+# the name the app and the laptops show: inside the container the hostname is the container id
+[ -n "$(get_env LIMO_NAME)" ] || set_env LIMO_NAME "$(get_env ROBOT_NAME | grep . || hostname)"
+grep -E '^(ROS_DOMAIN_ID|ROBOT_NAME|LIMO_NAME)=' .env || true
 
 # ------------------------------------------------------------------ 3
 say "3/5 is the robot free?"

@@ -1,5 +1,5 @@
 ws/src/limo_safety  source-limo_safety e961c2e
-ws/src/limo_mapping  source-limo_mapping cfa8599
+ws/src/limo_mapping  source-limo_mapping 59fbc32
 ws/src/limo_nav2  source-limo_nav2 de715f2
 ws/src/limo_teleop  source-limo_teleop c742b03
 ws/src/limo_vln_adapter  source-limo_vln_adapter d0263b0
@@ -8,7 +8,7 @@ ws/src/mission_control  source-mission_control 325fb06
 ws/src/object_detection  source-object_detection 3be94d1
 ws/src/object_localization  source-object_localization a16a96d
 ws/src/user_tracking  source-user_tracking 4928c71
-ws/src/speech_command  source-speech_command 3c2c2e1
+ws/src/speech_command  source-speech_command 3ec1675
 ws/src/lightnav_robot  source-lightnav_robot 5d67b76
 ws/src/demo_recording  source-demo_recording 0d1a954
 server  source-connector-server 00f7323

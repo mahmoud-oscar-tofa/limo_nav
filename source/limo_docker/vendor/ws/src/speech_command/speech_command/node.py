@@ -101,12 +101,12 @@ class SpeechCommand(Node):
         t = time.monotonic()
         text = self.transcribe(audio)
         self.get_logger().info(f'heard "{text}" ({len(audio) / RATE:.1f} s, {time.monotonic() - t:.2f} s)')
-        self.handle(text, 'mic')
+        self.act_on(text, 'mic')
 
     def on_text(self, msg):
-        self.handle(msg.data, 'text')
+        self.act_on(msg.data, 'text')
 
-    def handle(self, text, source):
+    def act_on(self, text, source):
         result, cls = parse(text, self.targets)
         self.heard_pub.publish(String(data=json.dumps({'text': text, 'result': result, 'class': cls,
                                                        'source': source})))

@@ -35,7 +35,7 @@ def main():
     node.create_subscription(Odometry,'/odom_fused',fused.append,20)
     node.create_subscription(TFMessage,'/tf',lambda msg:transforms.extend(msg.transforms),20)
     node.create_subscription(Imu,'/imu',imu.append,20)
-    publisher = node.create_publisher(Twist, '/cmd_vel', 1)
+    publisher = node.create_publisher(Twist, '/nav/nav2_cmd_vel' if os.getenv('BENCH_MODE')=='safety' else '/cmd_vel', 1)
     stream = bytearray()
 
     def feedback(key, payload):
@@ -105,9 +105,16 @@ def main():
                 return False
             if (pubs and pubs != ['cmd_vel_guard']) or (subs and subs != ['limo_base']):
                 raise RuntimeError(f'Unexpected final command route: {pubs} -> {subs}')
+            if os.getenv('BENCH_MODE')=='safety':
+                listeners = sorted(i.node_name for i in node.get_subscriptions_info_by_topic('/nav/nav2_cmd_vel'))
+                return bool(pubs and subs and listeners==['intervention_logger','twist_mux'])
             return bool(pubs and subs and publisher.get_subscription_count()==1)
 
         # The local graph can discover endpoints later than the two participants.
+        if os.getenv('BENCH_MODE') == 'safety':
+            from safety_check import exercise
+            exercise(node,publisher,packets,pump,route_ready,children)
+            return
         pump(lambda:route_ready() and packets[-1][1:]==(0x111,bytes(8)))
         if os.getenv('BENCH_MODE') == 'four-metres':
             print('SIMULATION ONLY · virtual serial port · 4 m at 0.10 m/s')

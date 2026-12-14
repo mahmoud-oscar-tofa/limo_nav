@@ -1,5 +1,7 @@
 # Experiment index
 
+**14 December 2026 · [EXP_SAFETY_047](experiments/EXP_SAFETY_047/procedure.md).** Integrated safety nodes in the network-disabled driver bench.
+
 **14 December 2026 · [EXP_UART_046](experiments/EXP_UART_046/procedure.md).** Operator stationary serial capture on LM-003520.
 
 **14 December 2026 · [EXP_FEEDBACK_045](experiments/EXP_FEEDBACK_045/procedure.md).** Stationary UART receiver, guard wiring and fused odometry integration.

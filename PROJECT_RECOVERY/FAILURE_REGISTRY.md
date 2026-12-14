@@ -1,5 +1,7 @@
 # Failure registry
 
+**14 December 2026 · [EXP_SAFETY_047](experiments/EXP_SAFETY_047/procedure.md).** Discovery, a missed brief watchdog stimulus and a monitor shutdown crash required fixture changes.
+
 **14 December 2026 · [EXP_UART_046](experiments/EXP_UART_046/procedure.md).** The physical feedback gap is resolved at rest. Command-loss behavior remains unmeasured.
 
 **14 December 2026 · [EXP_FEEDBACK_045](experiments/EXP_FEEDBACK_045/procedure.md).** Generic launch remaps wheel odometry and the standalone driver omits the transform by default. The shared definition addresses both.

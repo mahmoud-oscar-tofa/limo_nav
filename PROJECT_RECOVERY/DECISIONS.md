@@ -1,5 +1,7 @@
 # Decision register
 
+**14 December 2026 · [EXP_SAFETY_047](experiments/EXP_SAFETY_047/procedure.md).** Verify mux and watchdog ownership and active lifecycle state before isolated input.
+
 **14 December 2026 · [EXP_UART_046](experiments/EXP_UART_046/procedure.md).** Accept the stationary telemetry check independently of movement approval.
 
 **14 December 2026 · [EXP_FEEDBACK_045](experiments/EXP_FEEDBACK_045/procedure.md).** Separate passive observation from the standard driver, which enters commanded mode on connection.

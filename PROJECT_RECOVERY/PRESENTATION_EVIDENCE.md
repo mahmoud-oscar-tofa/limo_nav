@@ -1,5 +1,7 @@
 # LIMO-NAV presentation evidence and speaker notes
 
+**14 December 2026 · [EXP_SAFETY_047](experiments/EXP_SAFETY_047/procedure.md).** Distinguish installed ROS safety processes from physical stopping. Only synthetic stimuli were used.
+
 **14 December 2026 · [EXP_UART_046](experiments/EXP_UART_046/procedure.md).** Present this as real stationary feedback only. No driving distance or physical stopping test was performed.
 
 **14 December 2026 · [EXP_FEEDBACK_045](experiments/EXP_FEEDBACK_045/procedure.md).** The transform chain used synthetic input. Real wheel feedback and braking remain unverified.

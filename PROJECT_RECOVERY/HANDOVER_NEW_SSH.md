@@ -1,5 +1,7 @@
 # Resume LIMO-NAV from a new SSH or Codex session
 
+**14 December 2026 · [EXP_SAFETY_047](experiments/EXP_SAFETY_047/procedure.md).** Use the isolated safety stack test on this Jetson. The physical graph and braking remain unverified.
+
 **14 December 2026 · [EXP_UART_046](experiments/EXP_UART_046/procedure.md).** Passive chassis reception passed on LM-003520. Next verify downstream command-loss stopping and the guarded ROS route.
 
 **14 December 2026 · [EXP_FEEDBACK_045](experiments/EXP_FEEDBACK_045/procedure.md).** Next collect attended stationary UART feedback with the drive isolated. Only the metadata preflight ran on the physical unit.

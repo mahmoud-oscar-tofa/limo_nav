@@ -12,11 +12,17 @@ REF=origin
 [ "${1:-}" = --ref ] && REF=$2
 
 PACKAGES=(limo_safety limo_mapping limo_nav2 limo_teleop limo_vln_adapter target_search mission_control
-          object_detection object_localization)
+          object_detection object_localization user_tracking speech_command lightnav_robot)
 # the connector server, under its old or new branch and folder name (onboard -> connector rename)
 SERVERS=(source-connector-server:source/connector/server source-connector-server:source/onboard/server
          source-onboard-server:source/connector/server source-onboard-server:source/onboard/server)
 TESTING=testing-limo_navigation:testing/limo_navigation
+APP=source-limo_app:source/limo_app
+# the integration track's unit suites (job test_units), kept in their repository layout: some read
+# fixtures from PROJECT_RECOVERY/ by relative path
+SUITES=testing-integration
+SUITE_PATHS=(testing/integration testing/evaluation testing/perception testing/replay
+             code/edge_benchmark code/edge_deploy code/demonstrations PROJECT_RECOVERY)
 
 [ "$REF" = origin ] && { git -C "$REPO" fetch --quiet origin || echo "warning: fetch failed, using the last fetch"; }
 ref() { [ "$REF" = local ] && echo "$1" || echo "$REF/$1"; }
@@ -37,6 +43,28 @@ for s in "${SERVERS[@]}"; do exists "${s%%:*}" "${s#*:}" && { server=$s; break; 
 take "${server%%:*}" "${server#*:}" server
 take "${TESTING%%:*}" "${TESTING#*:}" testing
 rm -rf "$NEW"/server/tests "$NEW"/server/*.http "$NEW"/testing/results "$NEW"/testing/rviz
+if exists "$SUITES" testing/integration; then
+  mkdir -p "$NEW/suites"
+  git -C "$REPO" archive "$(ref "$SUITES")" "${SUITE_PATHS[@]}" | tar -x -C "$NEW/suites"
+  echo "suites  $(ref "$SUITES") $(git -C "$REPO" rev-parse --short "$(ref "$SUITES")")" | tee -a "$NEW/VERSIONS"
+else
+  mkdir -p "$NEW/suites"; echo "warning: no $(ref "$SUITES"): test_units runs our package suites only"
+fi
+
+# The app's web build, served by the connector at /app/. Needs Flutter on this machine; without it the
+# last vendored build is kept. CanvasKit (37 MB) is left out: browsers load it from Google's CDN.
+if command -v flutter > /dev/null; then
+  take "${APP%%:*}" "${APP#*:}" app_src > /dev/null
+  (cd "$NEW/app_src" && flutter pub get > /dev/null && MSYS_NO_PATHCONV=1 flutter build web --release --base-href /app/ > /dev/null)
+  mkdir -p "$NEW/app"
+  cp -r "$NEW/app_src/build/web/." "$NEW/app/"
+  rm -rf "$NEW/app/canvaskit" "$NEW/app_src"
+  echo "app  $(ref "${APP%%:*}") $(git -C "$REPO" rev-parse --short "$(ref "${APP%%:*}")") (web build)" | tee -a "$NEW/VERSIONS"
+elif [ -d "$HERE/vendor/app" ]; then
+  cp -r "$HERE/vendor/app" "$NEW/app"; echo "warning: no flutter here, keeping the vendored app build"
+else
+  mkdir -p "$NEW/app"; echo "warning: no flutter here and no app build: /app/ will not be served"
+fi
 
 rm -rf "$HERE/vendor"
 mv "$NEW" "$HERE/vendor"

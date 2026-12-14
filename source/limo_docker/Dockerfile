@@ -23,7 +23,7 @@ SHELL ["/bin/bash", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        python3-pip python3-colcon-common-extensions \
+        python3-pip python3-colcon-common-extensions python3-pytest \
     && rm -rf /var/lib/apt/lists/*
 
 # Dependencies from the package.xml files first, so a code change does not reinstall them
@@ -42,11 +42,33 @@ RUN pip install --no-cache-dir --break-system-packages onnxruntime "numpy<2" \
 COPY --from=model /models /opt/limo/models
 ENV LIMO_MODELS=/opt/limo/models
 
+# vln_mpc (LightNav-0's MPC) needs CasADi, which has no apt package
+RUN pip install --no-cache-dir --break-system-packages "casadi>=3.7,<4" \
+    || echo "WARNING: casadi not installed, the LightNav-0 approach will not run (Nav2 approach instead)"
+
+# Speech commands: Moonshine Streaming Tiny on the CPU (PyTorch CPU + transformers), its weights
+# downloaded into the image so the robot needs no internet. Optional like YOLO26: without it the
+# app's typed commands still work.
+ARG SPEECH_MODEL=moonshine-ai/moonshine-streaming-tiny
+ENV HF_HOME=/opt/limo/hf
+RUN (pip install --no-cache-dir --break-system-packages torch --index-url https://download.pytorch.org/whl/cpu \
+     && pip install --no-cache-dir --break-system-packages "transformers==5.27.1" \
+     && python3 -c "from transformers import AutoProcessor, MoonshineStreamingForConditionalGeneration as M; \
+AutoProcessor.from_pretrained('${SPEECH_MODEL}'); M.from_pretrained('${SPEECH_MODEL}')") \
+    || echo "WARNING: Moonshine not installed, speech commands will not run (typed commands still do)"
+
 COPY vendor/server /opt/limo/server
 # PEP 668: Ubuntu 24.04's python is "externally managed"; in a container installing next to it is fine
 RUN pip install --no-cache-dir --break-system-packages /opt/limo/server
 
+# The app's web build (sync.sh builds it), served by the connector at /app/
+COPY vendor/app /opt/limo/app
+ENV LIMO_APP_DIR=/opt/limo/app
+
 COPY vendor/testing /opt/limo/testing
+# job test_units: every unit suite (our packages' tests in the workspace + the integration track's)
+COPY vendor/suites /opt/limo/suites
+ENV LIMO_WS=/opt/limo/ws LIMO_SUITES=/opt/limo/suites
 COPY vendor/VERSIONS jobs.yaml goals_example.yaml entrypoint.sh /opt/limo/
 RUN chmod +x /opt/limo/entrypoint.sh
 

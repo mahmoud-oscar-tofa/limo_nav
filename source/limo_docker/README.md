@@ -5,14 +5,35 @@ control), the test scripts, and the connector server that laptops talk to. The r
 this folder, not the whole repository.
 
 ```
-laptop: run_irl.py ──HTTP :8000──►  container "limo" (network: host)
-phone:  http://<robot>:8000/stop      limo_server ── jobs: safety, teleop, mapping, localization, tests, mission
-        ◄── UDP :8001 "limo?" ──      (discovery)       │ ROS 2 (same ROS_DOMAIN_ID)
-                                                        ▼
-                                      container "limo_driver" (limo-lab image): base, LiDAR, IMU
-                                      container "limo_camera": depth camera (Orbbec Dabai DC1)
-                                      container "limo_discovery": Fast DDS discovery server :11811
+phone / laptop ──HTTP :8000 (the only open port)──►  container "limo"
+  app:   http://<robot>:8000/app/                      limo_server: API, app, STOP page, jobs
+  API:   run_tests.py / run_irl.py --url ...             │ jobs: robot (everything for the app), safety,
+  STOP:  http://<robot>:8000/stop                        │ mapping, localization, tests, mission
+                                                         │ ROS 2 on the private network "ros"
+                                                         ▼
+                                  container "limo_driver" (limo-lab image): base, LiDAR, IMU
+                                  container "limo_camera": depth camera (Orbbec Dabai DC1)
+                                  container "limo_discovery": Fast DDS discovery server
+  LightNav-0 (lightnav-serve) on a GPU host on the Wi-Fi ◄── ws ── vln_client (in "limo"), LIGHTNAV_URL
 ```
+
+Only port 8000 is published. ROS 2 / DDS, the discovery server and the drivers talk on the
+compose network `ros`, which is `internal` (nothing in or out of the robot); only `limo` is also on
+`ui` for its port and the LightNav-0 server. So laptop ROS tools (rviz, `ros2 topic`) do not see the
+robot any more, and UDP robot discovery is off: clients use the address (`--url`).
+
+LightNav-0 does not run on the robot: about 10 GB of bf16 weights against the Orin Nano's 8 GB, and
+its server image is built for x86 datacenter GPUs. The robot runs its client side (`vln_client`,
+`vln_mpc`); set `LIGHTNAV_URL=ws://<gpu-host>:8051` in `.env` to use it. Without it the mission
+drives the last metres to an object with Nav2 instead.
+
+## The app
+
+`http://<robot-ip>:8000/app/` (or `.../app/?token=<token>` to skip the login): the map with straight
+walls, the robot and the objects found so far. Tap an object (or long-press a spot) and press **Go**:
+the robot drives next to it, as close as is safe. **Find** starts a search for a class it has not
+seen yet; **STOP** is the e-stop. When the stack is not running, **Start** runs the job `robot` on
+the map you name. The same app builds for Android (`source/limo_app`, `flutter build apk`).
 
 ## On the robot
 
@@ -47,8 +68,8 @@ cd ~/limo/source/limo_docker && bash setup.sh
    - `limo`: the connector server and our stack;
 5. checks that `/odom` and `/scan` reach the server (if not, it prints the driver's log).
 
-The `limo` container talks DDS over UDP only (`FASTDDS_BUILTIN_TRANSPORTS=UDPv4` in compose.yaml):
-it runs as root and the driver as you, and shared memory between the two does not work.
+Every container talks DDS over UDP only (`FASTDDS_BUILTIN_TRANSPORTS=UDPv4` in compose.yaml): they
+run as different users on different network namespaces, and shared memory between them does not work.
 
 Update and restart:
 
@@ -74,8 +95,8 @@ python3 testing/limo_navigation/scripts/run_irl.py     # finds the robots, asks 
 `run_tests.py` is the same client the simulation uses (`run_sim.sh connect` gives the sim the same
 jobs as this container); only the connector differs.
 
-Same Wi-Fi as the robot; Python 3 only, nothing to install. If the robot is not found (some networks
-block broadcasts): `n` in the list scans the local network, or `--url http://<robot-ip>:8000`.
+Same Wi-Fi as the robot; Python 3 only, nothing to install. Robot discovery (UDP broadcast) is off
+since only port 8000 is open: `n` in the list scans the local network, or `--url http://<robot-ip>:8000`.
 
 | Key | Does |
 | --- | --- |
@@ -134,7 +155,8 @@ To change a job without rebuilding: `cp jobs.yaml data/`, edit `data/jobs.yaml`,
 | `LIMO_TOKEN` | — | required; every client needs it |
 | `LIMO_NAME` | hostname | the name laptops see |
 | `ROS_DOMAIN_ID` | 0 | must match the base driver |
-| `LIMO_PORT` | 8000 | HTTP; discovery is UDP 8001 |
+| `LIMO_PORT` | 8000 | the robot's one open port: app, API, STOP page |
+| `LIGHTNAV_URL` | — | `ws://<gpu-host>:8051` (lightnav-serve); empty = Nav2 does the final approach |
 | `CAMERA_POSE` | `0.170 0 0.190 0 0 0` | where the camera sits: `base_footprint -> camera_link`, x y z (m) yaw pitch roll (rad) |
 | `CAMERA_TF` | `auto` | `auto`: that transform only if the robot's description has no `camera_link`; `on`, `off` |
 | `CAMERA_LAUNCH` | `dabai.launch.py` | Orbbec launch file (another Orbbec camera) |

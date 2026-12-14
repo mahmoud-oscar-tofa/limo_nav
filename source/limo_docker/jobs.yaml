@@ -64,13 +64,20 @@ jobs:
     kind: stack
     needs: [safety]
     replaces: [mapping]
-    doc: localize on a saved map (start the robot where the map started, or set x y yaw) + Nav2
+    doc: localize on a saved map + Nav2; relocalize finds the robot on the map by itself (x y yaw are only a first guess)
     params: {map: test_area, x: "0.0", y: "0.0", yaw: "0.0", imu: /imu}
     cmd:
       - >-
         ros2 launch limo_mapping localization.launch.py map:=/data/maps/{map} x:={x} y:={y} yaw:={yaw}
         imu_topic:={imu}
-      - ros2 launch limo_nav2 nav2.launch.py
+      - ros2 launch limo_nav2 nav2.launch.py map_edits:=/data/maps/{map}.edits.json
+
+  test_units:
+    kind: task
+    doc: "every unit test suite: ours (package tests) and the integration track's; nothing moves"
+    params: {suite: all}
+    # suite: all, ours, mahmoud or one suite's name (limo_nav2, integration, ...)
+    cmd: python3 -u /opt/limo/testing/scripts/run_suites.py {suite}
 
   test_safety:
     kind: task
@@ -121,10 +128,16 @@ jobs:
     params: {map: test_area}
     cmd: ros2 launch mission_control limo_mission.launch.py map:=/data/maps/{map}
 
+  robot:
+    kind: stack
+    replaces: [safety, teleop, mapping, localization, mission]
+    doc: "the robot for the app: everything (safety, SLAM localization, Nav2, LightNav-0, user tracking, speech, mission); go to objects from the map"
+    params: {map: test_area, speech: "true"}
+    cmd: ros2 launch mission_control limo_mission.launch.py map:=/data/maps/{map} speech:={speech}
+
   find:
     kind: task
-    needs: [mission]
-    doc: give the running mission a target class to search for and guide to
+    doc: give the running mission (job mission or robot) a target class to search for and guide to
     params: {target: bottle}
     # sent once, so it waits until every listener the graph shows is matched (mission_control, the
     # sim's fake_perception, a bag recorder): with -w 1 it went to whichever matched first

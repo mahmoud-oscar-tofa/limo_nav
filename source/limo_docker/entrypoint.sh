@@ -13,18 +13,18 @@ set +u
 source /opt/ros/jazzy/setup.bash
 source /opt/limo/ws/install/setup.bash
 
-# Fast DDS discovery server (ROS_DISCOVERY_SERVER=127.0.0.1:11811): the compose service "discovery".
-# /proc/net/udp lists the robot's sockets (network: host), also those of other containers.
-if [[ "${ROS_DISCOVERY_SERVER:-}" =~ :([0-9]+)$ ]]; then
-  if grep -qi ":$(printf '%04X' "${BASH_REMATCH[1]}") " /proc/net/udp; then
-    echo "discovery server on port ${BASH_REMATCH[1]}: found"
+# Fast DDS discovery server (ROS_DISCOVERY_SERVER, the compose service "discovery" on the private
+# network "ros"). ROS nodes connect by themselves once it runs.
+if [[ "${ROS_DISCOVERY_SERVER:-}" =~ ^([0-9.]+):([0-9]+)$ ]]; then
+  if timeout 2 bash -c "echo > /dev/udp/${BASH_REMATCH[1]}/${BASH_REMATCH[2]}" 2> /dev/null; then
+    echo "discovery server ${ROS_DISCOVERY_SERVER}"
   else
-    echo "WARNING: no discovery server on port ${BASH_REMATCH[1]} yet (compose service discovery)."
-    echo "ROS nodes here find nothing until it runs; they connect by themselves once it does."
+    echo "WARNING: discovery server ${ROS_DISCOVERY_SERVER} not reachable yet (compose service discovery)"
   fi
 fi
 
 mkdir -p /data/maps /data/results
+# map edits (freed / added cells of the live map) are kept next to each map: /data/maps/<map>.edits.json
 # goals.yaml is yours to edit: copied once. jobs.yaml comes from the image, unless you put your own
 # in /data (then image updates no longer change your jobs; delete it to go back).
 [ -f /data/goals.yaml ] || cp /opt/limo/goals_example.yaml /data/goals.yaml

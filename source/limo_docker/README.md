@@ -35,6 +35,71 @@ the robot drives next to it, as close as is safe. **Find** starts a search for a
 seen yet; **STOP** is the e-stop. When the stack is not running, **Start** runs the job `robot` on
 the map you name. The same app builds for Android (`source/limo_app`, `flutter build apk`).
 
+**Record** (next to Find) records a LightNav-0 training episode. Type an object (`chair`) and press it, and the robot drives to the nearest one. On the way it saves the camera frames and its positions in `data/demos/`; the job is `collect`, and **Stop rec** ends it early. The Tests page runs every other job, with its params and its log.
+
+## Quick start: the app with the real robot
+
+Someone stands at the robot with the e-stop (the gamepad's B button, or the STOP page on a phone) whenever anything can drive.
+
+1. **On the robot** (SSH in; once, and again after every reboot or update):
+
+   ```bash
+   cd ~/limo/source/limo_docker && git pull && bash setup.sh
+   ```
+
+   The first time, clone this folder first (see [On the robot](#on-the-robot)). `setup.sh` ends by checking that `/odom` and `/scan` arrive. If it prints the driver's log instead, the driver did not start.
+
+2. **The token**: every client needs it.
+
+   ```bash
+   grep LIMO_TOKEN ~/limo/source/limo_docker/.env
+   ```
+
+3. **Open the app** on a laptop or phone on the same Wi-Fi as the robot:
+
+   ```
+   http://<robot-ip>:8000/app/?token=<token>
+   ```
+
+   Keep `http://<robot-ip>:8000/stop` open on a second phone as a STOP button.
+
+4. **A new room: make a map first** (in the app: Tests page, or the menu's jobs):
+   1. Run `mapping`, then drive around with the gamepad (hold the deadman), or run `explore` with `mode=fast` to map by itself (about 5 min).
+   2. Run `save_map` with `map=<name>`. This saves the map and every object found on it (`data/maps/<name>.objects.yaml`).
+   3. Halt `mapping`.
+
+5. **Use it**: run `robot` with `map=<name>` (or press **Start** on the main page). It finds where it stands on the map by itself (no start pose needed). Wait until the app shows it on the map, then:
+   - Tap an object on the map and press **Go**: the robot drives next to it.
+   - Type a class and press **Find**: it searches for one it has not seen yet.
+   - Type a class and press **Record**: a training episode (see [The app](#the-app)).
+   - Press **STOP** at any time: the e-stop. Release it before driving again.
+
+6. **Done**: free the robot for the other groups.
+
+   ```bash
+   cd ~/limo/source/limo_docker && docker compose down
+   ```
+
+The episodes in `data/demos/` stay on the robot. Copy them to the team's shared storage (not into git), then build the training set:
+
+```bash
+scp -r <user>@<robot-ip>:~/limo/source/limo_docker/data/demos ./demos
+python3 source/nav_dataset/build_dataset.py --index demos/index.csv --out <dataset-folder>
+```
+
+Instead of the app, the desktop test client runs the same jobs with a live view and charts:
+
+```bash
+python3 testing/limo_navigation/scripts/run_tests.py --url http://<robot-ip>:8000
+```
+
+The app does not open:
+- Check that the laptop is on the robot's Wi-Fi.
+- Check that `docker compose ps` on the robot shows `limo` running.
+- Read `docker compose logs -f limo`.
+
+The robot does not move: the e-stop is on, or `safety` is not running (Tests page).
+
 ## On the robot
 
 Needs Docker and the lab's image `limo-lab:jazzy` (already on the robots, `docker images`). Nothing
@@ -141,7 +206,10 @@ by STOP and by the watchdog.
 | `test_nav`, `test_return` | task | T5 goals from `data/goals.yaml`; T9 out to a random object (or a goal) and back to the start |
 | `test_obstacles` | task | a box that is taken away (the map must follow), a board and a stick lower than the LiDAR (marked by the depth camera, or after a bump) |
 | `mission` | task | the whole system (replaces safety, teleop, SLAM while it runs) |
-| `find` | task | sends a target class to the running mission |
+| `robot` | stack | everything for the app on a saved map (`map`): safety, localization, Nav2, detection with the saved objects, LightNav-0 client, user tracking, speech (`speech=false` to leave it out), mission control |
+| `collect` | task | LightNav-0 training data (the app's **Record**): frames and positions while the robot heads for `target`. `mode=mission`: it drives itself. `mode=manual`: you drive, then halt the job. Saved in `data/demos/` |
+| `test_units` | task | every unit test suite (`suite=all`, or one suite's name); nothing moves |
+| `find` | task | sends a target class to the running mission (job `mission` or `robot`) |
 | `test_keepup` | task | T13 keep-up measurement during a mission |
 
 A typical session: `mapping`, drive around with the gamepad (or `explore`), `save_map`, `localization`, write the

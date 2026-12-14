@@ -92,6 +92,8 @@ class MissionControl:
             'idle_after': 5.0,
             'guide_user': False,  # find: back to the user and guide them (T9/T10), not drive to the object
             'search_conf': 0.25,  # detection score that counts for the target while finding it
+            'search_spin': 0.0,   # rad turned on the spot at each search spot (0: none, stand and look)
+            'look_time': 4.0,     # s standing at a search spot when search_spin is 0
             'check_time': 8.0, 'check_needed': 2,   # CHECK: frames with the target within that time
             'check_gap': 0.8,     # m from the object where CHECK looks at it (closer, only its legs show)
             'forget_checked': 600.0,  # s a spot checked in vain is not tried again
@@ -152,7 +154,8 @@ class MissionControl:
         self.param_client = n.create_client(SetParameters, '/controller_server/set_parameters')
         self.search = TargetSearch(n, load_points(self.p('search_points')), in_range=self.target_in_range,
                                    pose=lambda: self.robot_pose(), max_views=int(self.p('max_views')),
-                                   min_confidence=self.p('search_conf'))
+                                   min_confidence=self.p('search_conf'), spin_angle=self.p('search_spin'),
+                                   look_time=self.p('look_time'))
 
     # ---------------------------------------------------------------- helpers
 
@@ -479,7 +482,8 @@ class MissionControl:
     def look_around(self, pose):
         """While mapping, the map only covers what the front-only LiDAR has seen. Right after start
         that is the area ahead of the LiDAR, not the robot's own spot, and Nav2 cannot plan from
-        outside its map. Turning a full circle maps the surroundings first."""
+        outside its map. Driving 0.3 m straight ahead (seen free by the LiDAR) puts it on the map;
+        no turning on the spot: the LIMO's wheels scrub and it barely turns, and the map smears."""
         try:
             costmap = self.nav.getGlobalCostmap()
         except Exception as e:  # noqa: BLE001 - without a costmap, just try the search
@@ -487,8 +491,8 @@ class MissionControl:
             return
         if cost_at(costmap, pose[0], pose[1]) != 255:
             return
-        self.log('robot is outside the known map: turning a full circle to map around it')
-        self.nav.spin(spin_dist=2 * math.pi, time_allowance=60)
+        self.log('robot is outside the known map: driving 0.3 m ahead onto it')
+        self.nav.driveOnHeading(dist=0.3, speed=0.1, time_allowance=10)
         self.run_task()
 
     def state_search(self):

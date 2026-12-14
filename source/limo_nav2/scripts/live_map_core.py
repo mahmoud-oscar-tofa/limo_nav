@@ -248,6 +248,33 @@ class LiveGrid:
         cells = (self.grid.cell(x, y) for x, y in self.virtual)
         return [c for c in cells if c is not None]
 
+    def export_edits(self):
+        """What the LiDAR changed, in map coordinates (cell centres), to keep across restarts:
+        {'freed': [[x, y], ...], 'added': [[x, y], ...]}."""
+        if self.grid is None:
+            return {'freed': [], 'added': []}
+        g = self.grid
+
+        def points(mask):
+            rr, cc = np.nonzero(mask)
+            return [[round(g.ox + (c + 0.5) * g.res, 3), round(g.oy + (r + 0.5) * g.res, 3)] for r, c in zip(rr, cc)]
+        return {'freed': points(self.freed()), 'added': points(self.added())}
+
+    def import_edits(self, edits):
+        """Start from edits saved earlier: those cells count as seen through / seen occupied the
+        full number of times. A beam that ends on a freed cell again (or passes through an added one)
+        undoes it as usual, so a wrong edit corrects itself. Returns the number of cells applied."""
+        if self.grid is None or not edits:
+            return 0
+        n = 0
+        for key, arr, value in (('freed', self.votes, self.need), ('added', self.hits, self.add_votes)):
+            for x, y in edits.get(key, []):
+                cell = self.grid.cell(x, y)
+                if cell is not None:
+                    arr[cell] = max(arr[cell], value)
+                    n += 1
+        return n
+
     def live(self):
         """The map to plan on (int8 array)."""
         out = self.base.copy()

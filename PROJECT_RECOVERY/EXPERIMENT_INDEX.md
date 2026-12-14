@@ -1,5 +1,7 @@
 # Experiment index
 
+**14 December 2026 · [EXP_STOP_040](experiments/EXP_STOP_040/procedure.md).** Browser stop control and isolated ROS cancellation.
+
 **14 December 2026 · [EXP_READY_039](experiments/EXP_READY_039/procedure.md).** Physical readiness on the idle domain after online mapping changes.
 
 **14 December 2026 · [EXP_MAPPING_038](experiments/EXP_MAPPING_038/procedure.md).** Online mapping, three synthetic environments, 72 placement and heading trials, ROS cancellation on a closed route and launch inspection.

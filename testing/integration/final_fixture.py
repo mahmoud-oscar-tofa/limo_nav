@@ -5,6 +5,8 @@ from search_world import World
 from pathlib import Path
 import sys
 import threading
+import tempfile
+import mission_stop
 import time
 
 from geometry_msgs.msg import TransformStamped, Twist
@@ -57,7 +59,7 @@ def main():
     pending_nav=[]
     async def spin(goal):
         goal_times.append(time.monotonic())
-        if fault_mode=='inject':
+        if fault_mode in ('inject','button'):
             done=Future()
             pending_spin.append((goal,done))
             await done
@@ -127,6 +129,10 @@ def main():
     q.x,q.y,q.z,q.w=-.5,.5,-.5,.5
     fixed.sendTransform(camera)
     def tick():
+        if mission.supervised:
+            (mission.supervisor_dir/'heartbeat').touch()
+            if pending_spin and fault_mode=='button':
+                mission_stop.request()
         now=world.get_clock().now()
         ts=now.to_msg()
         x,y,yaw=imu_pose
@@ -142,7 +148,7 @@ def main():
         ls=LaserScan()
         ls.header.stamp=ts; ls.header.frame_id='laser_link'
         ls.angle_min=-math.pi; ls.angle_max=math.pi; ls.angle_increment=math.pi/180
-        ls.range_min=.03; ls.range_max=8.; ls.ranges=[.1 if fault_mode is True or pending_spin else 2.]*361
+        ls.range_min=.03; ls.range_max=8.; ls.ranges=[.1 if fault_mode is True or (pending_spin and fault_mode=='inject') else 2.]*361
         scanpub.publish(ls)
         if pending_spin and pending_spin[0][0].is_cancel_requested:
             _,done=pending_spin.pop()
@@ -202,6 +208,13 @@ def main():
         blocked = search and layout == 'junction'
         fault_mode = 'map' if blocked else 'inject'
         expected = 'live map closed the active corridor' if blocked else 'lidar_stop'
+        button = search and layout == 'partition'
+        if button:
+            mission.supervisor_dir = Path(tempfile.mkdtemp(prefix=mission_stop.PREFIX))
+            (mission.supervisor_dir/'heartbeat').touch()
+            mission.supervised = True
+            fault_mode = 'button'
+            expected = 'dashboard stop requested'
         pending = pending_nav if blocked else pending_spin
         try:
             mission.execute_approved()
@@ -212,7 +225,11 @@ def main():
         end=time.monotonic()+1
         while pending and time.monotonic()<end: mission.tick()
         assert not pending
-        if blocked:
+        if button:
+            assert mission_stop.status() == 'requested'
+            print(json.dumps(dict(fault=expected,active_spin_cancelled=True,
+                                  remote_stop_received=True)),flush=True)
+        elif blocked:
             print(json.dumps(dict(fault=expected,active_navigation_cancelled=True,
                                   remote_stop_received=True)),flush=True)
         else:

@@ -1,5 +1,7 @@
 # LIMO-NAV presentation evidence and speaker notes
 
+**14 December 2026 · [EXP_STOP_040](experiments/EXP_STOP_040/procedure.md).** Describe this as a software stop request. Physical stopping remains unmeasured.
+
 **14 December 2026 · [EXP_READY_039](experiments/EXP_READY_039/procedure.md).** Report the 13 unmet physical conditions as an idle graph snapshot. The additional two checks concern live mapping. Physical navigation remains untested on this unit.
 
 **14 December 2026 · [EXP_MAPPING_038](experiments/EXP_MAPPING_038/procedure.md).** Show the same instruction in three simulated environments. Highlight the changing map and route. The 48 present and 24 absent trials used perfect labels and ideal poses. They measure planner behavior only.

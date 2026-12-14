@@ -1,5 +1,6 @@
 """Loopback-only perception dashboard. Read-only telemetry, no navigation client."""
 import argparse
+import mission_stop
 import base64
 from contextlib import ExitStack
 import hashlib
@@ -120,6 +121,7 @@ def lidar(msg):
 class Board:
     def __init__(self, mode, target, seconds, folder):
         self.lock = threading.RLock()
+        self.stop_enabled = False
         self.quick = mode == 'hallway' and seconds == STATIONARY_SECONDS
         self.ready_at = None
         self.check_at = None
@@ -190,7 +192,8 @@ class Board:
             now = clock()
             countdown = self.quick and self.readiness is None
             deadline = self.check_at if countdown else self.until
-            return dict(mode=self.mode, host=os.uname().nodename, worker=self.worker,
+            return dict(stop=mission_stop.status() if self.stop_enabled else None,
+                        mode=self.mode, host=os.uname().nodename, worker=self.worker,
                         target=self.target, generation=self.generation, errors=dict(self.errors),
                         seconds=None if deadline is None else max(0, math.ceil(deadline-now)),
                         stationary_check=countdown, readiness=self.readiness,
@@ -503,7 +506,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_POST(self):
-        if not self.allowed() or self.path != '/target' or self.headers.get('X-Limo') != 'viewer':
+        if not self.allowed() or self.headers.get('X-Limo') != 'viewer':
+            return self.send_error(403)
+        if self.path == '/stop' and self.server.board.stop_enabled:
+            try:
+                mission_stop.request()
+                return self.send(b'{"requested":true}')
+            except (OSError, RuntimeError):
+                return self.send(b'{"requested":false}', status=503)
+        if self.path != '/target':
             return self.send_error(403)
         try:
             n = int(self.headers.get('Content-Length', 0))
@@ -526,7 +537,10 @@ def main():
                         help='Hallway checks readiness after 10 seconds and monitors for 180 more. 60–600 counts from launch.')
     parser.add_argument('--target', default=DEFAULT)
     parser.add_argument('--port', type=int, default=8767)
+    parser.add_argument('--mission-stop', action='store_true', help='Allow local supervised mission stop requests in observer mode')
     args = parser.parse_args()
+    if args.mission_stop and args.mode != 'observe':
+        parser.error('--mission-stop requires --observe')
     if args.seconds is None:
         args.seconds = STATIONARY_SECONDS if args.mode == 'hallway' else 300
     quick = args.mode == 'hallway' and args.seconds == STATIONARY_SECONDS
@@ -540,11 +554,12 @@ def main():
         args.target = 'go to the black box'
     folder = Path(tempfile.mkdtemp(prefix='limo-hallway-', dir=Path.home()))
     board = Board(args.mode, args.target, args.seconds, folder)
+    board.stop_enabled = args.mission_stop
     cv2.setNumThreads(1)
     print('Local session:', folder, flush=True)
     (folder/'session.json').write_text(json.dumps(dict(vars(args), host=os.uname().nodename,
         monitor_seconds=MONITOR_SECONDS if quick else None, started=time.time(), timer_origin='model_ready' if quick else 'launch',
-        command_publications=0, authorization='stationary only',
+        command_publications=0, authorization='stop requests only' if args.mission_stop else 'stationary only',
         revision=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=HERE, text=True).strip())))
     def interrupt(*unused):
         raise KeyboardInterrupt

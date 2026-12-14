@@ -39,7 +39,8 @@ case "$mode" in
     check) domain=${LIMO_COURSE_DOMAIN:-93} ;;
     mission)
         domain=${LIMO_COURSE_DOMAIN:-93}
-        [[ $(hostname) == limo003367 && -t 0 ]] || { echo 'Physical mode requires the robot and a supervised terminal.' >&2; exit 2; }
+        [[ $(hostname) == limo003367 ]] || { echo "Physical launch unavailable on $(hostname). This build targets limo003367. Check unit commissioning." >&2; exit 2; }
+        [[ -t 0 ]] || { echo 'Physical launch requires a supervised terminal.' >&2; exit 2; }
         terminal=(-it --mount 'type=bind,src={supervisor_dir},dst=/supervisor,readonly')
         runner=(/usr/bin/python3 -B "$here/final_supervisor.py") ;;
     *) echo 'Usage: final_test.sh [check|clearance|sensors|vision|rehearse|rehearse-search|mission]' >&2; exit 2 ;;

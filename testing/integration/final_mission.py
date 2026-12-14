@@ -4,6 +4,7 @@ from collections import Counter, deque
 import json
 import math
 from pathlib import Path
+from mission_stop import STOP
 import signal
 import sys
 import time
@@ -89,6 +90,7 @@ class Mission:
         self.active = None
         self.armed = False
         self.supervised = False
+        self.supervisor_dir = Path('/supervisor')
         self.views = deque(maxlen=32)
         self.latched = QoSProfile(depth=1,durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.map_opened = self.now()
@@ -219,7 +221,8 @@ class Mission:
                                self.node.count_publishers(self.observation_topic) != 1):
             reasons.append('invalid search observation or nonexclusive source')
         if self.supervised:
-            try: age=time.time()-Path('/supervisor/heartbeat').stat().st_mtime
+            if (self.supervisor_dir/STOP).exists(): reasons.append('dashboard stop requested')
+            try: age=time.time()-(self.supervisor_dir/'heartbeat').stat().st_mtime
             except OSError: age=math.inf
             if not 0<=age<=.6: reasons.append('operator terminal heartbeat lost')
         if not self.monitor_active or time.monotonic()-self.lifecycle_time>2: reasons.append('collision monitor lifecycle is unverified')

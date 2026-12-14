@@ -1,4 +1,5 @@
 """Keep a local terminal-presence lease for a supervised, interactive Docker client."""
+from mission_stop import PREFIX
 import os
 from pathlib import Path
 import select
@@ -14,7 +15,7 @@ def main():
         raise SystemExit('Physical run requires an attached terminal')
     poll = select.poll()
     poll.register(0,select.POLLHUP|select.POLLERR|select.POLLNVAL)
-    with tempfile.TemporaryDirectory(prefix='limo-supervisor-') as folder:
+    with tempfile.TemporaryDirectory(prefix=PREFIX) as folder:
         lease=Path(folder,'heartbeat')
         lease.touch()
         argv=[a.replace('{supervisor_dir}',folder) for a in sys.argv[1:]]

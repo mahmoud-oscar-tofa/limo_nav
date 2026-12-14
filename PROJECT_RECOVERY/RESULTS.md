@@ -1,5 +1,7 @@
 # Verified results · 11 December 2026
 
+**14 December 2026 · [EXP_STOP_040](experiments/EXP_STOP_040/procedure.md).** 62 tests passed. A synthetic turn was cancelled on a dashboard stop request.
+
 **14 December 2026 · [EXP_READY_039](experiments/EXP_READY_039/procedure.md).** The read-only query on domain 93 found no exclusive mapping sources or current live grid. Motion remained blocked.
 
 **14 December 2026 · [EXP_MAPPING_038](experiments/EXP_MAPPING_038/procedure.md).** All 72 simulated searches across three layouts returned home with the expected outcome. Three isolated ROS rehearsals reached 0.65 m. Physical localization, detection and timing remain unverified.

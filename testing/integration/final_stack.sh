@@ -10,7 +10,8 @@ args=(--show-args)
 case "$mode" in
     inspect) ;;
     navigation)
-        [[ -t 0 && $(hostname) == limo003367 ]] || exit 2
+        [[ $(hostname) == limo003367 ]] || { echo "Physical launch unavailable on $(hostname). This build targets limo003367. Check unit commissioning." >&2; exit 2; }
+        [[ -t 0 ]] || { echo 'Physical launch requires a supervised terminal.' >&2; exit 2; }
         echo 'Activates mapping, collision monitoring and Nav2 on the live graph. Requires commissioned guarded chassis, local stop, dedicated supervision and approval for this specific activation.'
         read -r -p 'Enter SUPERVISED NAVIGATION START to continue: ' approval
         [[ "$approval" == 'SUPERVISED NAVIGATION START' ]] || exit 2

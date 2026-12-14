@@ -1,5 +1,7 @@
 # Session log · 11 Dec 2026 · Asia/Shanghai
 
+**14 December 2026 · [EXP_STOP_040](experiments/EXP_STOP_040/procedure.md).** Added a one-way mission stop and tested a browser click and ROS cancellation separately.
+
 **14 December 2026 · [EXP_READY_039](experiments/EXP_READY_039/procedure.md).** Rechecked the named mission on the idle course graph with the search demo open. No chassis startup.
 
 **14 December 2026 · [EXP_MAPPING_038](experiments/EXP_MAPPING_038/procedure.md).** Named search and Nav2 now share the online grid. In isolated ROS, three different routes reached the hidden target and returned. A change to the live grid cancelled an accepted navigation goal.

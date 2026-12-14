@@ -23,24 +23,29 @@ def prompts(values):
     return queries
 
 
-def proposals(queries, predictions):
+def proposals(queries, predictions, threshold=THRESHOLD):
     rows = []
     for label, score, box in predictions:
         if not (0 <= label < len(queries) and 0 <= score <= 1 and all(map(math.isfinite, box))):
             raise ValueError('invalid prediction')
         x, y, u, v = [max(0, min(limit, n)) for n, limit in zip(box, (640, 480, 640, 480))]
-        if score >= THRESHOLD and u-x >= 12 and v-y >= 12:
+        if score >= threshold and u-x >= 12 and v-y >= 12:
             rows.append(dict(query=queries[label], score=score, xyxy=[x, y, u, v]))
     return sorted(rows, key=lambda row: -row['score'])
 
 
-def infer(queries):
+def artifacts():
     from compute import check_isolation
     check_isolation()
     engine = hashlib.sha256(Path('/engine.plan').read_bytes()).hexdigest()
     revision = Path('/cache/models--google--owlvit-base-patch32/refs/main').read_text().strip()
     if engine not in ENGINES or revision != REVISION:
         raise ValueError('unreviewed model artifacts')
+    return engine, revision
+
+
+def infer(queries):
+    engine, revision = artifacts()
     data = sys.stdin.buffer.read(640*480*3 + 1)
     if len(data) != 640*480*3:
         raise ValueError('expected one complete RGB8 image')
@@ -61,7 +66,38 @@ def infer(queries):
                 engine=engine, rgb_sha256=hashlib.sha256(data).hexdigest(), first_query_s=elapsed)
 
 
+def watch(stream):
+    engine, revision = artifacts()
+    from PIL import Image
+    import torch
+    from nanoowl.owl_predictor import OwlPredictor
+    source = sys.stdin.buffer
+    with torch.inference_mode():
+        model = OwlPredictor('google/owlvit-base-patch32', image_encoder_engine='/engine.plan')
+        print(json.dumps(dict(ready=True, engine=engine, revision=revision)), file=stream, flush=True)
+        previous = None
+        while True:
+            header = source.readline(4096)
+            if not header:
+                return
+            queries = prompts(json.loads(header))
+            data = source.read(640*480*3)
+            if len(data) != 640*480*3:
+                raise ValueError('incomplete RGB packet')
+            if previous != queries:
+                features = model.encode_text(queries)
+                previous = queries
+            result = model.predict(image=Image.frombytes('RGB', (640, 480), data), text=queries,
+                                   text_encodings=features, threshold=.05, pad_square=False)
+            rows = proposals(queries, zip(result.labels.tolist(), result.scores.tolist(), result.boxes.tolist()), .05)
+            print(json.dumps(dict(rows=rows, digest=hashlib.sha256(data).hexdigest()), allow_nan=False),
+                  file=stream, flush=True)
+
+
 if __name__ == '__main__':
     with os.fdopen(os.dup(1), 'w') as stream:
         os.dup2(2, 1)
-        print(json.dumps(infer(prompts(sys.argv[1:])), allow_nan=False), file=stream)
+        if sys.argv[1:] == ['--watch']:
+            watch(stream)
+        else:
+            print(json.dumps(infer(prompts(sys.argv[1:])), allow_nan=False), file=stream)

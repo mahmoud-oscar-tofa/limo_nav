@@ -1,8 +1,16 @@
-#!/usr/bin/env bash
+# Jazzy loopback relay. Domain 94 is reserved for the stationary viewer.
 # The Jazzy subscriber shares only domain 93 over loopback with the two sensor drivers.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
-[[ $# == 1 ]] || { echo 'Usage: course_export.sh <private relay directory>' >&2; exit 2; }
+domain=93
+mode=bridge
+case ${2:-} in
+    hallway) domain=94; mode=hallway ;;
+    observe) mode=observe ;;
+    '') ;;
+    *) exit 2 ;;
+esac
+[[ $# == 1 || $# == 2 ]] || { echo 'Usage: course_export.sh <private relay directory>' >&2; exit 2; }
 relay=$(realpath -e -- "$1")
 [[ -d "$relay" && $(stat -c '%u:%a' "$relay") == "$(id -u):700" ]] || { echo 'Expected private operator-owned relay directory.' >&2; exit 2; }
 seconds=${LIMO_SENSOR_SECONDS:-120}
@@ -28,7 +36,7 @@ image=sha256:75078d6ed68c0018eae1059954509fb9ee7721e0c8497e16b244a1c5d7f69401
 docker create --name "$container" --init --rm --pull never --runtime runc --network host --ipc private \
     --read-only --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
     --cpus 2 --pids-limit 128 --memory 500m --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m \
-    --env ROS_DOMAIN_ID=93 --env ROS_LOCALHOST_ONLY=1 --env RMW_IMPLEMENTATION=rmw_cyclonedds_cpp \
+    --env ROS_DOMAIN_ID=$domain --env LIMO_EXPORT_MODE=$mode --env ROS_LOCALHOST_ONLY=1 --env RMW_IMPLEMENTATION=rmw_cyclonedds_cpp \
     --env HOME=/tmp --env ROS_LOG_DIR=/tmp/roslog --env PYTHONDONTWRITEBYTECODE=1 \
     --mount "type=bind,src=$relay,dst=/io,readonly" \
     --mount "type=bind,src=$here/course_export.py,dst=/export.py,readonly" \

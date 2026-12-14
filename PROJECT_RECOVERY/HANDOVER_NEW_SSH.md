@@ -1,5 +1,7 @@
 # Resume LIMO-NAV from a new SSH or Codex session
 
+**14 December · [hallway monitor](experiments/EXP_HALLWAY_032/procedure.md).** Use the new stationary launcher on limo003520. Mahmoud runs the camera and LiDAR himself. The next check is an empty hallway, visible box and removal comparison. The monitor has device-free validation only.
+
 **14 December 2026 · limo003520.** [EXP_SCENE_031](experiments/EXP_SCENE_031/procedure.md) verified a single camera capture and offline NanoOWL queries on a different Jetson. Follow its setup and fixture instructions for this unit. Previous LeLaN paths and engine identity differ. Next check a named object against distractors and absence, then verify this unit’s depth and LiDAR. No motion approval carries over.
 
 **End of 11 December 2026 on `limo003367`.** Resume from `mahmoud-oscar-tofa/limo_nav`, branch **`Mahmoud_Dev`**. The project is in **phase 2 of 3**. The physical Jetson runs the language policy, camera, registered depth, LiDAR and detector. The black-box search, approach and return have passed in a private ROS rehearsal. The latest physical mission check exited before the mission client started. The project has **zero recorded physical round trips, zero held-out physical approach trials and zero of the requested 30–60 real expert demonstrations**. The figures below refer to different experiments with different denominators. [Official requirements](PROJECT_SPEC.md) · [Requirements ledger](REQUIREMENTS_TRACEABILITY.md) · [Final course](experiments/EXP_FINAL_029/procedure.md)

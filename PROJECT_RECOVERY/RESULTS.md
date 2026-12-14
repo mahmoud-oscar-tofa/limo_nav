@@ -78,3 +78,7 @@ The [five-stage final integration plan](FINAL_INTEGRATION.md) includes one comma
 ## 14 December 2026 · [EXP_SCENE_031](experiments/EXP_SCENE_031/procedure.md)
 
 One physical frame on limo003520 returned 10 raw proposals across 8 prompts. Best chair score 0.413. No independent labels, distances or travel.
+
+## 14 December 2026 · [hallway monitor](experiments/EXP_HALLWAY_032/procedure.md)
+
+Uniform RGB8 inputs, resident GPU worker, zero proposals. Three host round trips took 723, 74 and 103 ms. No physical scene or motion.

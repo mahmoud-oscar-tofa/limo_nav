@@ -20,3 +20,7 @@
 | 11 Evaluation | IN_PROGRESS | [Seeded prospective trial planner](../testing/evaluation/APPROACH.md), matched-trial scoring and explicit planned/attempted coverage | Three deployment configurations, repeated matched supervised trials, all nine metrics and complete raw records. |
 
 Critical path: recover the author weights in parallel with a reviewed sensor/guard configuration. Stationary RGB and LiDAR checks are complete. Verify independent obstacle-stop behavior and actual routing before supervised movement or teleoperation. Only after controls and expert labels are validated, collect the corpus, fine-tune, benchmark the same held-out inputs and run matched physical trials. Optional voice, full SLAM and exploration do not block these milestones.
+
+## 14 December 2026 · [hallway monitor](experiments/EXP_HALLWAY_032/procedure.md)
+
+Next record operator-observed present, distractor and removal cases in a separate stationary experiment on limo003520. Chassis commissioning remains open.

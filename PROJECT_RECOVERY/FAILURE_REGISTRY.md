@@ -45,3 +45,7 @@
 ## 14 December 2026 · [EXP_SCENE_031](experiments/EXP_SCENE_031/procedure.md)
 
 Porting issue on limo003520. Earlier LeLaN paths are unavailable and the local TensorRT engine differs. NanoOWL ran with a portability warning. Its 685 ms first query is too slow for the prior freshness limit. Do not feed snapshot proposals to motion.
+
+## 14 December 2026 · [hallway monitor](experiments/EXP_HALLWAY_032/procedure.md)
+
+Early relay shutdown interrupted ROS subscription creation after the idle marker. Deferred that marker until subscriptions exist and verified immediate shutdown without devices.

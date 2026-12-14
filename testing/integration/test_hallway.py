@@ -1,0 +1,113 @@
+"""Synthetic ROS messages, in-memory sockets, no DDS or drivers."""
+import json
+import math
+import socket
+import struct
+import unittest
+from types import SimpleNamespace
+import numpy as np
+import hallway as h
+
+
+class Display(unittest.TestCase):
+    def setUp(self):
+        self.board = h.Board('demo', 'black box', 300, None)
+
+    def test_change_clears_old_detection(self):
+        self.board.push('vision', dict(stamp=1), age=2)
+        self.assertGreaterEqual(self.board.report()['channels']['vision']['age'], 2)
+        self.board.set_target('blue bottle')
+        self.assertNotIn('vision', self.board.report()['channels'])
+        self.assertEqual(self.board.labels, ['blue bottle'])
+        for bad in ['', 'x'*49, 'box\nchair', 34]:
+            with self.assertRaises(ValueError):
+                self.board.set_target(bad)
+
+    def test_overlap_conflict_and_range(self):
+        labels = h.queries('black box')
+        rows = [dict(xyxy=[280, 100, 360, 220], query=q, score=s)
+                for q, s in zip(labels, [.12, .09, .18, .07])]
+        depth = np.full((480, 640), 2.)
+        found, = h.candidates(rows, labels, depth, (520, 520, 320, 240))
+        self.assertTrue(found['conflict'])
+        self.assertAlmostEqual(found['range'], 2., delta=.08)
+        self.assertEqual(found['bearing'], 0)
+        depth[:] = 0
+        self.assertNotIn('range', h.candidates(rows, labels, depth, (520, 520, 320, 240))[0])
+
+    def test_scanner_coordinates(self):
+        scan = SimpleNamespace(header=SimpleNamespace(frame_id='laser_link'),
+                               ranges=[1., 2., math.nan, math.inf, 0.], range_min=.05,
+                               range_max=12., angle_min=-math.pi/2, angle_increment=math.pi/2)
+        self.assertEqual(h.lidar(scan), dict(points=[[1., 0.], [0., 2.]], front=2.))
+        scan.ranges = [math.nan]
+        self.assertIsNone(h.lidar(scan)['front'])
+
+    def test_frame_pairing(self):
+        def sample(t):
+            return SimpleNamespace(width=640, height=480, header=SimpleNamespace(
+                frame_id='optical', stamp=SimpleNamespace(sec=1, nanosec=t)))
+        info, depth, color = sample(0), sample(0), sample(0)
+        info.k = [500, 0, 320, 0, 500, 240, 0, 0, 1]
+        color.encoding, color.step, color.data = 'rgb8', 1920, bytes(640*480*3)
+        depth.encoding, depth.step, depth.data = '16UC1', 1280, b'\xe8\x03'*(640*480)
+        depth.is_bigendian = 0
+        self.assertAlmostEqual(h.rgbd(color, depth, info)[1][5, 5], 1)
+        info.header.stamp.nanosec = 51000000
+        with self.assertRaises(ValueError):
+            h.rgbd(color, depth, info)
+
+    def test_sensor_socket(self):
+        try:
+            from sensor_msgs.msg import CameraInfo, Image, LaserScan
+            from nav_msgs.msg import OccupancyGrid, Odometry, Path
+            from geometry_msgs.msg import PoseStamped
+            import course_telemetry
+            from course_export import packet
+        except ModuleNotFoundError as e:
+            self.skipTest(str(e))
+        a, b = socket.socketpair()
+        with a, b:
+            def read():
+                try:
+                    h.relay(self.board, a)
+                except EOFError:
+                    pass
+            worker = h.thread(read)
+            b.settimeout(5)
+            info = CameraInfo()
+            info.k = [500., 0., 320., 0., 500., 240., 0., 0., 1.]
+            depth, color = Image(), Image()
+            depth.encoding, depth.step = '16UC1', 1280
+            color.encoding, color.step = 'rgb8', 1920
+            for topic, msg in [(h.INFO, info), (h.DEPTH, depth), (h.RGB, color)]:
+                msg.header.frame_id = 'optical'
+                msg.header.stamp.sec = int(h.time.time())
+                msg.width, msg.height = 640, 480
+                if isinstance(msg, Image):
+                    msg.data.frombytes(bytes(msg.step*480))
+                header, data = packet(topic, msg)
+                b.sendall(header)
+                b.sendall(data)
+            grid, plan, odom = OccupancyGrid(), Path(), Odometry()
+            grid.info.width = grid.info.height = 10
+            grid.info.resolution = .1
+            grid.info.origin.orientation.w = 1.
+            grid.data.frombytes(bytes(100))
+            grid.header.frame_id = plan.header.frame_id = 'map'
+            plan.poses.append(PoseStamped())
+            odom.header.frame_id = 'odom'
+            for topic, msg in [('/map',grid), ('/plan',plan), ('/odom',odom)]:
+                meta, data = course_telemetry.encode(topic, msg)
+                raw = json.dumps(meta).encode()
+                b.sendall(struct.pack('!II',len(raw),len(data))+raw)
+                b.sendall(data)
+            b.shutdown(socket.SHUT_WR)
+            worker.join(2)
+            result = self.board.report()
+            self.assertFalse(result['errors'])
+            self.assertTrue(result['channels']['preview']['jpg'])
+            self.assertEqual(result['channels']['map']['plan'], 'blue line')
+            self.assertEqual(result['channels']['odom']['frame'], 'odom')
+            self.board.navigation('/plan', None)
+            self.assertEqual(self.board.report()['channels']['map']['plan'], 'waiting for path')

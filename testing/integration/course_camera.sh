@@ -22,11 +22,16 @@ case "$mode" in
     inspect)
         args+=(--network none --env ROS_DOMAIN_ID=97)
         launch+=(--show-args) ;;
-    run)
-        [[ $(hostname) == limo003367 && $(id -u) != 0 && ${ROS_DOMAIN_ID:-16} == 16 ]] || {
-            echo 'This camera profile is for limo003367 on domain 16.' >&2; exit 2;
-        }
-        args+=(--network host --env ROS_DOMAIN_ID=93 --env ROS_LOCALHOST_ONLY=1 --env FASTDDS_BUILTIN_TRANSPORTS=UDPv4)
+    run|hallway)
+        [[ $(id -u) != 0 ]]
+        domain=93
+        if [[ "$mode" == hallway ]]; then
+            [[ $(hostname) == limo003520 ]]
+            domain=94
+        else
+            [[ $(hostname) == limo003367 && ${ROS_DOMAIN_ID:-16} == 16 ]]
+        fi
+        args+=(--network host --env ROS_DOMAIN_ID=$domain --env ROS_LOCALHOST_ONLY=1 --env FASTDDS_BUILTIN_TRANSPORTS=UDPv4)
         devices=()
         for spec in '1-3.2 0557' '1-3.4 0657'; do
             read -r port product <<< "$spec"
@@ -48,7 +53,7 @@ case "$mode" in
         fi
         args+=(--group-add "$(stat -c %g /dev/video0)")
         for device in "${devices[@]}"; do args+=(--device="$device:$device:rw"); done ;;
-    *) echo 'Usage: course_camera.sh [inspect|run]' >&2; exit 2 ;;
+    *) echo 'Usage: course_camera.sh [inspect|run|hallway]' >&2; exit 2 ;;
 esac
 # A private random name lets the EXIT trap handle a cancellation during create/start.
 state_dir=$(mktemp -d)
@@ -61,7 +66,7 @@ cleanup() {
         docker stop --time 5 "$container" >/dev/null || rc=1
         docker rm -f "$container" >/dev/null || rc=1
     fi
-    if [[ "$started" == true && "$mode" == run ]]; then
+    if [[ "$started" == true && "$mode" != inspect ]]; then
         (cd "$here" && /usr/bin/python3 -B -c 'from nearest_box import restore_preview; restore_preview()') || rc=1
         [[ -c /dev/video0 && -c /dev/video1 ]] || { echo 'Dabai V4L2 release check failed' >&2; rc=1; }
     fi

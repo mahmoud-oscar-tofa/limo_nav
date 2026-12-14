@@ -2,6 +2,7 @@
 import array
 from collections import deque
 import json
+import os
 import select
 import socket
 import struct
@@ -148,7 +149,16 @@ def main():
         rclpy.init()
         node = rclpy.create_node('limo_course_sensor_export')
         incoming = bytearray()
-        pub = node.create_publisher(String, OBSERVATIONS, 1)
+        mode = os.getenv('LIMO_EXPORT_MODE', 'bridge')
+        if mode == 'bridge':
+            pub = node.create_publisher(String, OBSERVATIONS, 1)
+        elif mode == 'hallway':
+            # Verify the separate stationary domain is idle before opening hardware.
+            until = time.monotonic() + 2.
+            while time.monotonic() < until:
+                rclpy.spin_once(node, timeout_sec=.1)
+                if any(node.count_publishers(t) for t in (*topics, '/cmd_vel', '/odom')):
+                    raise RuntimeError('stationary domain is already in use')
 
         def read_observations():
             if select.select([sock], [], [], 0.)[0]:
@@ -187,8 +197,12 @@ def main():
                 node.create_subscription(cls, topic, lambda m, t=topic, f=callback: f(t, m),
                                          qos if topic == '/scan' else camera_qos)
             course_telemetry.subscribe(node, telemetry)
-            node.create_timer(.02, read_observations)
+            if mode == 'bridge':
+                node.create_timer(.02, read_observations)
             node.create_timer(10., report_counts)
+            if mode == 'hallway':
+                header = b'{"topic":"idle"}'
+                sock.sendall(struct.pack('!II', len(header), 0) + header)
             rclpy.spin(node)
         except (KeyboardInterrupt, ExternalShutdownException):
             pass

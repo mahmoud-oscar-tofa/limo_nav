@@ -1,5 +1,7 @@
 # LIMO-NAV presentation evidence and speaker notes
 
+**14 December · [hallway monitor](experiments/EXP_HALLWAY_032/procedure.md).** Report the UI, synthetic message tests and resident GPU check as engineering evidence. No physical hallway detection, map or navigation outcome was recorded in 032.
+
 **14 December update.** [EXP_SCENE_031](experiments/EXP_SCENE_031/procedure.md) demonstrates text-prompted detection on a second stationary Jetson. Ten overlapping proposals from one frame include a central chair candidate scoring 0.413. No confirmed object count, hidden-target search or approach result.
 
 **Evidence through 11 December 2026 · Mahmoud Asadi Heris · Edge AI optimization and evaluation (Person B).** The strongest demonstration uses the real Jetson, camera and LiDAR together. Eight sampled frames produced eight timely LeLaN decisions in one stationary stream. The software withheld all eight predicted turns. The official end goal is a supervised approach to a requested visible object. Physical target selection, approach success, collision rate and intervention rate remain unmeasured. [Official scope](PROJECT_SPEC.md) · [Commissioning report](phase_reports/stationary_commissioning.md) · [Live evidence](experiments/EXP_STREAM_021/live-20261211T123010Z-82q3cr1p/verified.json)

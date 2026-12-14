@@ -5,7 +5,7 @@ root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
 exp="$root/PROJECT_RECOVERY/experiments"
 mode=${1:-inspect}
 seconds=${LIMO_SENSOR_SECONDS:-120}
-[[ $# -le 1 && ( "$mode" == run || "$mode" == inspect ) ]] || { echo 'Usage: course_scan.sh [run|inspect]' >&2; exit 2; }
+[[ $# -le 1 && ( "$mode" == run || "$mode" == hallway || "$mode" == inspect || "$mode" == hallway-check ) ]] || { echo 'Usage: course_scan.sh [run|inspect|hallway|hallway-check]' >&2; exit 2; }
 [[ "$seconds" =~ ^[1-9][0-9]{0,2}$ ]] && ((seconds >= 20 && seconds <= 600)) || { echo 'LIMO_SENSOR_SECONDS must be an integer from 20 to 600.' >&2; exit 2; }
 profile=$(mktemp)
 container_id=''
@@ -33,8 +33,18 @@ PY
 
 net=(--network none --env ROS_DOMAIN_ID=97)
 device=()
-if [[ "$mode" == run ]]; then
-    [[ $(hostname) == limo003367 && $(id -u) != 0 && ${ROS_DOMAIN_ID:-16} == 16 ]] || { echo 'Expected non-root operator on limo003367, domain 16.' >&2; exit 2; }
+domain=93
+if [[ "$mode" == hallway || "$mode" == hallway-check ]]; then
+    domain=94
+    [[ "$mode" == hallway-check ]] && mode=inspect
+fi
+if [[ "$mode" != inspect ]]; then
+    [[ $(id -u) != 0 ]]
+    if [[ $domain == 94 ]]; then
+        [[ $(hostname) == limo003520 ]]
+    else
+        [[ $(hostname) == limo003367 && ${ROS_DOMAIN_ID:-16} == 16 ]]
+    fi
     tty=$(python3 -B - "$exp/EXP_SCAN_007/host_precheck.py" <<'PY'
 import runpy, sys
 from pathlib import Path
@@ -51,11 +61,14 @@ if owners.returncode != 1 or owners.stdout.strip() or owners.stderr.strip() or h
 print(targets[0])
 PY
 )
-    net=(--network host --env ROS_DOMAIN_ID=93 --env ROS_LOCALHOST_ONLY=1 --env FASTDDS_BUILTIN_TRANSPORTS=UDPv4)
+    net=(--network host --env ROS_DOMAIN_ID=$domain --env ROS_LOCALHOST_ONLY=1 --env FASTDDS_BUILTIN_TRANSPORTS=UDPv4)
     device=(--device="$tty:/dev/ydlidar:rw" --group-add "$(stat -Lc %g "$tty")")
 fi
 
 image=sha256:ba683c62c16e853ba6bd3fce0d8a1d0bbda43ef8a0ee53dab5e98bc6bef1a4fa
+if [[ $domain == 94 ]]; then
+    image=sha256:02e330184201eb334bfb20b6838e957ff10736dbf30a24d4d21c9b5dc4e19ceb
+fi
 container_id=$(docker create --init --rm --pull never --runtime runc "${net[@]}" "${device[@]}" \
     --ipc private --read-only --cap-drop ALL --security-opt no-new-privileges \
     --user "$(id -u):$(id -g)" --pids-limit 128 --cpus 2 --memory 700m \

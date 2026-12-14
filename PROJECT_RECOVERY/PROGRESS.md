@@ -73,3 +73,7 @@ The [black-box round trip and real dashboard](experiments/EXP_BOX_RETURN_026/pro
 ## 14 December 2026 · [EXP_SCENE_031](experiments/EXP_SCENE_031/procedure.md)
 
 18:05 Asia/Shanghai · Phase 2 · Verified one isolated camera observation and eight NanoOWL queries on limo003520. Two synthetic runs and 28 integration tests passed. Next verify labeled presence and absence.
+
+## 14 December 2026 · [hallway monitor](experiments/EXP_HALLWAY_032/procedure.md)
+
+18:24 local · Added display-only sensor and telemetry modes. Synthetic integration and browser checks passed. Mahmoud will run the physical test.

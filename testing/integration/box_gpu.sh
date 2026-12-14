@@ -6,6 +6,7 @@ assets=${NANOOWL_ASSETS:-/home/student/nanoowl-engines}
 duration=65
 worker=box_detector.py
 case ${1:-} in
+    --watch) worker=scene_probe.py; duration=650 ;;
     --scene) worker=scene_probe.py; shift ;;
     --resident) duration=900 ;;
     '') ;;

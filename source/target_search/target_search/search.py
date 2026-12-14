@@ -1,6 +1,7 @@
 """Search pre-mapped points for a target object (T7).
 
-Visits each search point with Nav2, turns a full circle there and watches /detections meanwhile.
+Visits each search point with Nav2, turns a full circle there (spin_angle; 0: stands still for
+look_time s instead, no turning on the spot) and watches /detections meanwhile.
 Returns FOUND as soon as the target is confirmed (also while driving), NOT_FOUND after the last
 point, TIMEOUT once the deadline has passed. A point Nav2 cannot reach is skipped, so one blocked
 doorway does not end the search; so is a point the robot stops getting closer to (stuck, see
@@ -19,6 +20,7 @@ pose); without it the search ends after the fixed points as before.
 """
 import math
 
+import rclpy
 import yaml
 from geometry_msgs.msg import PoseStamped
 from nav2_simple_commander.robot_navigator import TaskResult
@@ -40,16 +42,20 @@ def load_points(path):
 class TargetSearch:
     def __init__(self, navigator, points, detections_topic='/detections', window=10, needed=5,
                  min_confidence=0.5, spin_angle=2 * math.pi, spin_time=40.0, point_time=120.0,
-                 in_range=None, pose=None, max_views=6):
+                 in_range=None, pose=None, max_views=6, look_time=4.0):
         """navigator: nav2_simple_commander BasicNavigator (also used to receive detections).
         points: (frame, [(x, y), ...]) from load_points. in_range: () -> bool, whether the target
         can be localized now (e.g. a recent /mission/target_pose). Without it a target seen far
-        beyond the depth range would stop the search where it can never be localized."""
+        beyond the depth range would stop the search where it can never be localized.
+        spin_angle 0: no turning on the spot at a point; the robot stands still for look_time s
+        facing the way it came in (the detector runs about once a second) and finds other
+        angles by driving to more views."""
         self.nav = navigator
         self.frame, self.points = points
         self.confirmer = TargetConfirmer(window, needed, min_confidence)
         self.min_confidence = min_confidence
         self.spin_angle, self.spin_time, self.point_time = spin_angle, spin_time, point_time
+        self.look_time = look_time
         self.target = None
         self.cancel_requested = False
         self.deadline = None
@@ -132,8 +138,23 @@ class TargetSearch:
 
     def _look_around(self, x, y):
         self.visited.append((x, y))
+        if not self.spin_angle:
+            return self._look_still()
         self.nav.spin(spin_dist=self.spin_angle, time_allowance=int(self.spin_time))
         return self._wait()
+
+    def _look_still(self):
+        """Stand still for look_time s, the camera on whatever is ahead."""
+        end = self._now() + self.look_time
+        while self._now() < end:
+            rclpy.spin_once(self.nav, timeout_sec=0.1)
+            if self.found():
+                return FOUND
+            if self.cancel_requested:
+                return CANCELLED
+            if self.deadline is not None and self._now() > self.deadline:
+                return TIMEOUT
+        return FOUND if self.found() else NOT_FOUND
 
     def _own_views(self, index):
         """Search on from spots chosen on the costmap; index counts on after the fixed points."""

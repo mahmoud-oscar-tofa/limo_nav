@@ -1,5 +1,7 @@
 # Session log · 11 Dec 2026 · Asia/Shanghai
 
+**14 December 2026 · [EXP_UART_046](experiments/EXP_UART_046/procedure.md).** Mahmoud recorded five seconds of physical UART feedback with no drive request.
+
 **14 December 2026 · [EXP_FEEDBACK_045](experiments/EXP_FEEDBACK_045/procedure.md).** Added a receive-only chassis reader and tested the odometry transform chain using virtual feedback.
 
 **14 December 2026 · [EXP_DISTANCE_044](experiments/EXP_DISTANCE_044/procedure.md).** Added a four-metre virtual odometry trial and checked final zero feedback.

@@ -1,5 +1,7 @@
 # Decision register
 
+**14 December 2026 · [EXP_UART_046](experiments/EXP_UART_046/procedure.md).** Accept the stationary telemetry check independently of movement approval.
+
 **14 December 2026 · [EXP_FEEDBACK_045](experiments/EXP_FEEDBACK_045/procedure.md).** Separate passive observation from the standard driver, which enters commanded mode on connection.
 
 **14 December 2026 · [EXP_DISTANCE_044](experiments/EXP_DISTANCE_044/procedure.md).** Keep the 4 m exercise isolated from the physical 3 m mission limit.

@@ -1,5 +1,7 @@
 # Verified results · 11 December 2026
 
+**14 December 2026 · [EXP_UART_046](experiments/EXP_UART_046/procedure.md).** 2,615 decoded packets with stationary wheels, 49.95 Hz motion and 99.899 Hz inertial streams.
+
 **14 December 2026 · [EXP_FEEDBACK_045](experiments/EXP_FEEDBACK_045/procedure.md).** 70 tests passed. The virtual base and gyro published odom_fused to odom to base_link.
 
 **14 December 2026 · [EXP_DISTANCE_044](experiments/EXP_DISTANCE_044/procedure.md).** Virtual travel reached 4.002 m in 40.06 s at the existing speed cap.

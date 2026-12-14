@@ -1,5 +1,7 @@
 # LIMO-NAV presentation evidence and speaker notes
 
+**14 December 2026 · [EXP_DISTANCE_044](experiments/EXP_DISTANCE_044/procedure.md).** The driver integrated synthetic velocity. This is not a measurement of wheel accuracy.
+
 **14 December 2026 · [EXP_PLACEMENT_043](experiments/EXP_PLACEMENT_043/procedure.md).** All threshold matches came from the carrying case prompt. Report this as one stationary scene with inferred timing.
 
 **14 December 2026 · [EXP_CHASSIS_042](experiments/EXP_CHASSIS_042/procedure.md).** Zero packet timing measures the software response while the guard is alive. Chassis braking remains unmeasured.

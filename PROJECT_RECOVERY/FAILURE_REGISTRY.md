@@ -1,5 +1,7 @@
 # Failure registry
 
+**14 December 2026 · [EXP_DISTANCE_044](experiments/EXP_DISTANCE_044/procedure.md).** Live readiness still returned 2 with 13 unmet conditions.
+
 **14 December 2026 · [EXP_PLACEMENT_043](experiments/EXP_PLACEMENT_043/procedure.md).** Ctrl+Z suspended cleanup after Ctrl+C. Export timed out. Continuing the interrupted viewer released sensors.
 
 **14 December 2026 · [EXP_CHASSIS_042](experiments/EXP_CHASSIS_042/procedure.md).** An unknown ROS endpoint name during discovery caused intermittent fixture failures. Wait for exact identities before testing.

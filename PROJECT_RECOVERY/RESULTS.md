@@ -1,5 +1,7 @@
 # Verified results · 11 December 2026
 
+**14 December 2026 · [EXP_DISTANCE_044](experiments/EXP_DISTANCE_044/procedure.md).** Virtual travel reached 4.002 m in 40.06 s at the existing speed cap.
+
 **14 December 2026 · [EXP_PLACEMENT_043](experiments/EXP_PLACEMENT_043/procedure.md).** 179/179 steady matches with median 1.42 m range. No matches in the early or late windows.
 
 **14 December 2026 · [EXP_CHASSIS_042](experiments/EXP_CHASSIS_042/procedure.md).** Four isolated guard and odometry tests passed. The live graph remains unavailable.

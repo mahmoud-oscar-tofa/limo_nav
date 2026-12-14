@@ -47,7 +47,16 @@ def main():
                 feedback(0x321,bytes(8))
                 feedback(0x322,bytes(8))
                 feedback(0x323,bytes(8))
-                feedback(0x221,struct.pack('>hhhh',speed,0,0,0))
+                # In the distance trial, ideal wheel feedback follows the latest driver packet.
+                velocity = speed
+                if speed is None:
+                    stamp,key,data = packets[-1]
+                    if key != 0x111 or time.monotonic()-stamp > .25:
+                        raise RuntimeError('Missing fresh simulated velocity packet')
+                    velocity,turn,side,steer = struct.unpack('>hhhh',data)
+                    if not 0 <= velocity <= 100 or turn or side or steer:
+                        raise RuntimeError('Invalid straight-line command')
+                feedback(0x221,struct.pack('>hhhh',velocity,0,0,0))
                 next_frame = time.monotonic()+.04
             rclpy.spin_once(node, timeout_sec=.005)
             try:
@@ -83,6 +92,43 @@ def main():
 
         # The local graph can discover endpoints later than the two participants.
         pump(lambda:route_ready() and packets[-1][1:]==(0x111,bytes(8)))
+        if os.getenv('BENCH_MODE') == 'four-metres':
+            print('SIMULATION ONLY · virtual serial port · 4 m at 0.10 m/s')
+            command = Twist()
+            command.linear.x = .10
+            start = time.monotonic()
+            next_send = start
+            milestone = 1
+            def reached():
+                nonlocal next_send, milestone
+                now = time.monotonic()
+                x = odom[-1].pose.pose.position.x
+                if not math.isfinite(x) or x < 0:
+                    raise RuntimeError('Invalid distance')
+                if x >= milestone:
+                    print(f'Simulated travel {x:.3f} m after {now-start:.2f} s')
+                    milestone += 1
+                if x >= 4:
+                    return True
+                if now >= next_send:
+                    if not route_ready() or now-next_send > .25:
+                        raise RuntimeError('Interrupted simulated command stream')
+                    publisher.publish(command)
+                    next_send = now+.05
+                return False
+            try:
+                pump(reached,speed=None,limit=44)
+            finally:
+                publisher.publish(Twist())
+            pump(lambda:packets[-1][1:]==(0x111,bytes(8)) and
+                 odom[-1].twist.twist.linear.x==0.,speed=None,limit=1)
+            final = odom[-1].pose.pose.position.x
+            duration = time.monotonic()-start
+            if not (4 <= final <= 4.03 and 39 <= duration <= 44.5 and route_ready()):
+                raise RuntimeError('Simulated distance, duration or route outside limits')
+            print(json.dumps(dict(test='four-metres',simulated_m=final,elapsed_s=duration,
+                                  odom_samples=len(odom),zero_feedback=True,hardware_verified=False)))
+            return
         start = time.monotonic()
         command = Twist()
         command.linear.x = .18

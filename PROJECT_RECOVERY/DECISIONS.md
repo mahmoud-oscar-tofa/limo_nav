@@ -1,5 +1,7 @@
 # Decision register
 
+**14 December 2026 · [EXP_DISTANCE_044](experiments/EXP_DISTANCE_044/procedure.md).** Keep the 4 m exercise isolated from the physical 3 m mission limit.
+
 **14 December 2026 · [EXP_PLACEMENT_043](experiments/EXP_PLACEMENT_043/procedure.md).** Keep the prompt breakdown and exclude transitions when summarizing the steady observation.
 
 **14 December 2026 · [EXP_CHASSIS_042](experiments/EXP_CHASSIS_042/procedure.md).** Test driver feedback and command expiry using synthetic serial traffic before supervised activation.

@@ -5,6 +5,7 @@ from launch.actions import GroupAction, IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import SetRemap
 from pathlib import Path
+import yaml
 
 
 def include(package, filename, **arguments):
@@ -15,6 +16,15 @@ def include(package, filename, **arguments):
 def generate_launch_description():
     if not Path('/course/nav2.yaml').is_file():
         raise FileNotFoundError('Mount the prepared private course overlay at /course')
+    settings = yaml.safe_load(Path('/course/nav2.yaml').read_text())
+    costmap = settings['global_costmap']['global_costmap']['ros__parameters']
+    mapper = Path(get_package_share_directory('limo_mapping'))/'config/mapping.yaml'
+    slam = yaml.safe_load(mapper.read_text())['slam_toolbox']['ros__parameters']
+    if (slam['mode'] != 'mapping' or slam.get('map_file_name')
+            or costmap['static_layer']['map_topic'] != '/map_live'
+            or costmap['track_unknown_space'] is not True
+            or settings['planner_server']['ros__parameters']['GridBased']['allow_unknown'] is not False):
+        raise ValueError('Prepare a new online mapping overlay with unknown travel disabled')
     return LaunchDescription([
         include('limo_safety','safety.launch.py'),
         include('limo_mapping','mapping.launch.py'),

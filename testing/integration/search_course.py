@@ -7,6 +7,14 @@ import numpy as np
 
 from final_course import HOME_ERROR, MAX_RADIUS, STANDOFF, YAW_ERROR, confirm, distance, wrap
 
+LIVE_MAP = '/map_live'
+MAP_MAX_AGE_NS = 6_000_000_000  # Three nominal two-second SLAM map periods.
+
+
+def current_grid(stamp_ns, opened_ns, now_ns):
+    return opened_ns < stamp_ns <= now_ns and now_ns-stamp_ns <= MAP_MAX_AGE_NS
+
+
 STATIONARY_SECONDS = 10
 MAX_TRAVEL = 8.
 MAX_SEARCH_LEGS = 3
@@ -56,6 +64,7 @@ class FreeSpace:
         self.w, self.h = info.width, info.height
         q, p = info.origin.orientation, info.origin.position
         if (grid.header.frame_id != 'map' or not .01 <= self.res <= .2
+                or self.w <= 0 or self.h <= 0
                 or not 0 < self.w*self.h == len(grid.data) <= 4194304
                 or not np.isfinite([p.x, p.y, q.x, q.y, q.z, q.w]).all()
                 or abs(q.x)+abs(q.y) > .001 or abs(q.w*q.w+q.z*q.z-1) > .001):

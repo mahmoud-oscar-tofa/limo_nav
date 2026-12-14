@@ -55,8 +55,15 @@ def decode(meta, body):
     return msg
 
 
-def subscribe(node, transmit):
+def subscribe(node, transmit, map_source='/map'):
     """Match the map source's durability and announce withdrawals for previous samples."""
+    # Preserve the dashboard wire format while selecting the ROS grid used for planning.
+    if map_source not in ('/map', '/map_live'):
+        raise ValueError('unsupported grid source')
+
+    def source(topic):
+        return map_source if topic == '/map' else topic
+
     sent = set()
     subscriptions = {}
     map_qos = None
@@ -75,11 +82,11 @@ def subscribe(node, transmit):
         if durable:
             qos.durability = QoSDurabilityPolicy.TRANSIENT_LOCAL
         subscriptions[topic] = node.create_subscription(
-            TOPICS[topic], topic, lambda msg: sample(topic, msg), qos)
+            TOPICS[topic], source(topic), lambda msg: sample(topic, msg), qos)
 
     def discover():
         nonlocal map_qos
-        infos = node.get_publishers_info_by_topic('/map')
+        infos = node.get_publishers_info_by_topic(map_source)
         durable = bool(infos) and all(e.qos_profile.durability == QoSDurabilityPolicy.TRANSIENT_LOCAL for e in infos)
         if map_qos != durable:
             if '/map' in subscriptions:
@@ -87,7 +94,7 @@ def subscribe(node, transmit):
             attach('/map', durable)
             map_qos = durable
         for topic in list(sent):
-            if node.count_publishers(topic) == 0:
+            if node.count_publishers(source(topic)) == 0:
                 transmit(dict(topic=topic, withdrawn=True), b'')
                 sent.discard(topic)
 

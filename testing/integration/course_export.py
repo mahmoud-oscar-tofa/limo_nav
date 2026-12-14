@@ -199,7 +199,8 @@ def main():
                 callback = send if topic == '/scan' else sampler.receive
                 node.create_subscription(cls, topic, lambda m, t=topic, f=callback: f(t, m),
                                          qos if topic == '/scan' else camera_qos)
-            course_telemetry.subscribe(node, telemetry)
+            grid_topic = '/map_live' if mode in ('search', 'observe') else '/map'
+            course_telemetry.subscribe(node, telemetry, map_source=grid_topic)
             if mode in ('bridge', 'search'):
                 node.create_timer(.02, read_observations)
             node.create_timer(10., report_counts)

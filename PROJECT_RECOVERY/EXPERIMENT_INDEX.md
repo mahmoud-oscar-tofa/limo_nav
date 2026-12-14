@@ -1,5 +1,7 @@
 # Experiment index
 
+**14 December 2026 · [EXP_MAPPING_038](experiments/EXP_MAPPING_038/procedure.md).** Online mapping, three synthetic environments, 72 placement and heading trials, ROS cancellation on a closed route and launch inspection.
+
 **14 December 2026 · [EXP_SEARCH_037](experiments/EXP_SEARCH_037/procedure.md).** Operator hallway log, graph status, ten-second hold before search, delayed shutdown and isolated ROS action timing.
 
 **14 December 2026 · [EXP_TIMER_036](experiments/EXP_TIMER_036/procedure.md).** Stationary timer change, operator session shutdown and an isolated GPU rehearsal using synthetic frames.

@@ -15,6 +15,22 @@ import course_telemetry as relay
 
 
 class DashboardTelemetryTest(unittest.TestCase):
+    def test_live_grid_discovery_and_withdrawal(self):
+        node, transmit = Mock(), Mock()
+        node.get_publishers_info_by_topic.return_value = []
+        relay.subscribe(node, transmit, map_source='/map_live')
+        node.get_publishers_info_by_topic.assert_called_with('/map_live')
+        cb, = [c.args[2] for c in node.create_subscription.call_args_list if c.args[1] == '/map_live']
+        msg = relay.OccupancyGrid()
+        msg.info.width = msg.info.height = 1
+        msg.data = array.array('b', [0])
+        cb(msg)
+        self.assertEqual(transmit.call_args.args[0]['topic'], '/map')
+        node.count_publishers.return_value = 0
+        node.create_timer.call_args.args[1]()
+        node.count_publishers.assert_called_with('/map_live')
+        transmit.assert_called_with(dict(topic='/map',withdrawn=True), b'')
+
     def test_round_trip(self):
         for topic, cls in relay.TOPICS.items():
             with self.subTest(topic=topic):

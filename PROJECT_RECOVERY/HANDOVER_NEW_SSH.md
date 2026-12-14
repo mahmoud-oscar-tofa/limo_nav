@@ -1,5 +1,7 @@
 # Resume LIMO-NAV from a new SSH or Codex session
 
+**14 December 2026 · [EXP_MAPPING_038](experiments/EXP_MAPPING_038/procedure.md).** Use the new search demo and regenerate private Nav2 parameters before offline inspection. Start a fresh mapping session after relocation when authorized. Never reuse a previous room’s running mapper. Physical startup remains blocked on limo003520.
+
 **14 December 2026 · [EXP_SEARCH_037](experiments/EXP_SEARCH_037/procedure.md).** The ten seconds now precede automatic search in the supervised named mission. The hallway viewer remains read-only, checks the separate course graph and stays live for 180 more seconds. The 11 blockers persist on limo003520. Next verify unit-specific stop and localization with the lab.
 
 **14 December 2026 · [EXP_TIMER_036](experiments/EXP_TIMER_036/procedure.md).** Use `bash testing/integration/hallway.sh --hallway` for ten seconds after model readiness. Omit the old 300-second override. The live motion prerequisites in 035 still apply.

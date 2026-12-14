@@ -163,11 +163,20 @@ class Board:
     def set_target(self, text):
         if self.mode == 'search_demo':
             from search_demo import request
+            from search_world import LAYOUTS, PLACEMENTS
+            layout, placement = 'corner', 'hidden'
+            if isinstance(text, dict):
+                layout, placement, text = text.get('layout'), text.get('placement'), text.get('instruction')
+                if layout not in LAYOUTS or placement not in PLACEMENTS:
+                    raise ValueError('Choose a room and a placement')
             if not isinstance(text, str) or len(text) > 64:
                 raise ValueError('Use a shorter instruction')
             request(text)
         labels = queries(text) if self.mode != 'search_demo' else []
         with self.lock:
+            if self.mode == 'search_demo':
+                self.layout, self.placement = layout, placement
+                self.channels.clear()
             self.target, self.labels = ' '.join(text.split()), labels
             self.generation += 1
             self.channels.pop('vision', None)

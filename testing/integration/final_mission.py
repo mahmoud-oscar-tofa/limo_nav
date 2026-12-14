@@ -25,7 +25,8 @@ from std_msgs.msg import Bool, String
 from tf2_ros import Buffer, TransformListener
 
 from final_course import MAX_RADIUS, distance, run_course
-from search_course import SEARCH_TOPIC, start_search, target_from_instruction, validate_observation
+from search_course import (LIVE_MAP, SEARCH_TOPIC, FreeSpace, current_grid, start_search,
+                           target_from_instruction, validate_observation)
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'replay'))
 from replay_gate import Limits, sector
 
@@ -90,7 +91,11 @@ class Mission:
         self.supervised = False
         self.views = deque(maxlen=32)
         self.latched = QoSProfile(depth=1,durability=DurabilityPolicy.TRANSIENT_LOCAL)
-        self.node.create_subscription(OccupancyGrid,'/map',lambda m:setattr(self,'map',m),self.latched)
+        self.map_opened = self.now()
+        self.map_sources_ok = False
+        self.nav_destination = None
+        self.node.create_subscription(OccupancyGrid, LIVE_MAP if self.requested else '/map',
+                                      self.on_map, self.latched)
         self.node.create_subscription(LaserScan,'/scan',lambda m:self.latest.update(scan=m),qos_profile_sensor_data)
         self.node.create_subscription(Odometry,'/odom',self.odom,qos_profile_sensor_data)
         self.observation_topic = SEARCH_TOPIC if self.requested else '/mission/box_observations'
@@ -101,6 +106,16 @@ class Mission:
         self.node.create_subscription(Bool,'/safety/estop',self.local_stop,1)
         for t in ('remote_estop','pause'):
             self.node.create_subscription(Bool,'/safety/'+t,lambda m,key=t:self.stop_status(key,m.data),self.latched)
+
+    def on_map(self, msg):
+        if self.requested:
+            # Exclude latched grids from before this client and out-of-order deliveries.
+            if stamp(msg) <= (stamp(self.map) if self.map is not None else self.map_opened):
+                return
+            if self.nav_destination is not None and self.armed:
+                if not FreeSpace(msg).clear(self.pose(), self.nav_destination):
+                    raise RuntimeError('live map closed the active corridor')
+        self.map = msg
 
     def other_velocity(self, msg):
         if any(abs(v) > .001 for v in (msg.linear.x,msg.linear.y,msg.angular.z)):
@@ -167,6 +182,10 @@ class Mission:
         if time.monotonic()-self.route_time >= .5:
             self.route_time = time.monotonic()
             self.route_ok = True
+            if self.requested:
+                self.map_sources_ok = all(
+                    [pub.node_name for pub in self.node.get_publishers_info_by_topic(topic)] == [name]
+                    for topic,name in (('/map','slam_toolbox'), (LIVE_MAP,'live_map')))
             for topic,(pubs,subs) in ROUTE.items():
                 actual = self.node.get_publishers_info_by_topic(topic)
                 receivers = self.node.get_subscriptions_info_by_topic(topic)
@@ -210,6 +229,11 @@ class Mission:
         if not self.nav_action.server_is_ready() or not self.spin_action.server_is_ready(): reasons.append('Nav2 navigate/spin actions unavailable')
         if self.map is None or self.map.header.frame_id!='map' or not self.map.info.resolution>0 or not self.map.data.count(0):
             reasons.append('room occupancy map unavailable')
+        if self.requested:
+            if not self.map_sources_ok:
+                reasons.append('exclusive online SLAM and live map sources unavailable')
+            if self.map is None or not current_grid(stamp(self.map), self.map_opened, self.now()):
+                reasons.append('waiting for an updated /map_live grid from this session')
         scan=self.latest.get('scan')
         if scan is None or not self.fresh(stamp(scan)) or scan.header.frame_id!=LIMITS.expected_scan_frame:
             reasons.append('missing, misframed or stale LiDAR')
@@ -364,7 +388,20 @@ class Mission:
         p.pose.orientation.z,p.pose.orientation.w=math.sin(pose[2]/2),math.cos(pose[2]/2)
         if watch_target is None:
             watch_target = pose != self.home
-        self.action(self.nav_action, goal, 65, watch_target=watch_target)
+        if self.requested:
+            self.nav_destination = pose
+        try:
+            self.action(self.nav_action, goal, 65, watch_target=watch_target)
+            if self.requested:
+                # A changed viewpoint must be incorporated before selecting another leg.
+                arrived = self.now()
+                limit = time.monotonic()+6.
+                while stamp(self.map) <= arrived:
+                    self.tick()
+                    if time.monotonic() > limit:
+                        raise TimeoutError('no live map update after arrival')
+        finally:
+            self.nav_destination = None
 
     def fail_stop(self):
         if self.stop_pub:

@@ -204,3 +204,17 @@ class StationaryTimer(unittest.TestCase):
             worker.join(2)
             self.assertFalse(worker.is_alive())
             self.assertFalse(board.channels)
+
+
+class SceneRequests(unittest.TestCase):
+    def test_environment_is_simulation_only(self):
+        scene = dict(instruction='find a cup',layout='junction',placement='hidden')
+        board = h.Board('search_demo','find blue bottle',300,None)
+        board.push('simulation', {'phase':'ready'})
+        board.set_target(scene)
+        self.assertEqual((board.target,board.layout,board.placement),('find a cup','junction','hidden'))
+        self.assertNotIn('simulation', board.channels)
+        with self.assertRaises(ValueError):
+            board.set_target(dict(scene,layout='unknown'))
+        with self.assertRaises(ValueError):
+            h.Board('hallway','black box',10,None).set_target(scene)

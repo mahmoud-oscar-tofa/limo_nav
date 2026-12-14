@@ -1,5 +1,7 @@
 # LIMO-NAV presentation evidence and speaker notes
 
+**14 December 2026 · [EXP_MAPPING_038](experiments/EXP_MAPPING_038/procedure.md).** Show the same instruction in three simulated environments. Highlight the changing map and route. The 48 present and 24 absent trials used perfect labels and ideal poses. They measure planner behavior only.
+
 **14 December 2026 · [EXP_SEARCH_037](experiments/EXP_SEARCH_037/procedure.md).** Show the ten-second transition and return as simulation only. The physical observation recorded a maximum raw score of 0.2583. The 11 failed readiness conditions preclude a physical demonstration claim.
 
 **14 December 2026 · [EXP_TIMER_036](experiments/EXP_TIMER_036/procedure.md).** The ten-second result measures the post-load observation window with synthetic frames. It does not measure detection accuracy or navigation.

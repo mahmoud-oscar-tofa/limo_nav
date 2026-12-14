@@ -8,13 +8,13 @@ header{height:74px;border-bottom:1px solid #dfe6ee;font-size:21px;font-weight:75
 b{color:#185bd0}small,.hint,footer{font-size:13px;color:#516882}header span{flex:1}
 em{background:#fff2d6;color:#894108;font:600 13px system-ui;padding:6px 12px;border-radius:8px}
 h1{font-size:28px;letter-spacing:-.7px;margin:22px 0 12px}
-input,button{padding:10px 14px;font:inherit;border:1px solid #cad7e7;background:white;color:inherit;border-radius:8px}
+input,button,select{padding:10px 14px;font:inherit;border:1px solid #cad7e7;background:white;color:inherit;border-radius:8px}
 button{cursor:pointer;font-size:14px;font-weight:600}button:hover{background:#eff6ff}button:disabled{opacity:.5}
 input{flex:1;min-width:190px}.primary{background:#185bd0;color:white;border:1px solid #185bd0}.primary:hover{background:#0d47ac}
 .hint{margin:12px 0 18px}.hint button{padding:5px 10px;font-size:13px}
-main{display:grid;grid-template-columns:1.55fr 1fr;gap:18px}
+main{display:grid;grid-template-columns:1.15fr 1fr;gap:18px}
 article{border:1px solid #dce5ef;border-radius:16px;padding:17px;box-shadow:0 3px 14px #203b5a06}
-img{width:100%;aspect-ratio:4/3;display:block;border-radius:10px;margin-bottom:12px}
+img{width:100%;aspect-ratio:1;display:block;border-radius:10px;margin-bottom:12px}
 h2{font-size:20px;margin:6px 0 14px;text-transform:capitalize}
 dl{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:8px 0 18px}
 dt{font-size:13px;color:#516882}dd{font-size:18px;font-weight:650;margin:2px 0;font-variant-numeric:tabular-nums}
@@ -24,20 +24,24 @@ footer{padding:15px 0}#error{color:#962e09} @media(max-width:780px){main{grid-te
 <header><span>LIMO <b>NAV</b></span><em>SIMULATION · NO HARDWARE</em><small id="clock"></small></header>
 <h1>Find, approach and return</h1>
 <form id="request"><label for="command">Instruction</label><input id="command" maxlength="64" required value="go to the black box"><button class="primary" disabled>Run simulation</button></form>
-<div class="row hint">Try a scene <button data-q="go to the black box">Around a corner</button><button data-q="find the blue bottle">In view</button><button data-q="look for a backpack">Missing object</button></div>
+<div class="row hint"><label for="layout">Environment</label>
+<select id="layout"><option value="corner">L-shaped hallway</option><option value="junction">T-junction</option><option value="partition">Divided room</option></select>
+<label for="placement">Object</label>
+<select id="placement"><option value="hidden">Out of sight</option><option value="visible">In view</option><option value="absent">Missing</option></select>
+</div>
 <p id="error" role="alert"></p>
 <main><article><img id="scene" alt="Simulated floor plan with the robot, its field of view and travel path">
-<small>Blue arrow · robot &nbsp; / &nbsp; Light blue · visible area &nbsp; / &nbsp; Green · route and home<br>The overhead view reveals the target to you. The robot must see it from the hallway.</small></article>
+<small>Blue arrow · robot &nbsp; / &nbsp; Light blue · camera view &nbsp; / &nbsp; Green · route and home<br>Gray · unexplored &nbsp; / &nbsp; White · measured free space &nbsp; / &nbsp; Navy · obstacles</small></article>
 <article><small id="task">Mission</small><h2 id="phase">Waiting</h2>
-<dl><div><dt>Target in view</dt><dd id="visible">—</dd></div><div><dt>Current range</dt><dd id="gap">—</dd></div><div><dt>Distance traveled</dt><dd id="distance">—</dd></div><div><dt>Search result</dt><dd id="outcome">—</dd></div></dl>
+<dl><div><dt>Mapped free space</dt><dd id="area">—</dd></div><div><dt>New viewpoints</dt><dd id="views">—</dd></div><div><dt>Target in view</dt><dd id="visible">—</dd></div><div><dt>Current range</dt><dd id="gap">—</dd></div><div><dt>Distance traveled</dt><dd id="distance">—</dd></div><div><dt>Search result</dt><dd id="outcome">—</dd></div></dl>
 <small>Recent events · newest first</small><ol id="events"></ol></article></main>
-<footer>Accelerated simulation using ideal poses and synthetic observations. Only the black box and blue bottle have placements in these examples. Other object names exercise an unsuccessful search.</footer>
+<footer>Each run starts with an unknown map. Simulated LiDAR reveals the room as the robot moves. The selected placement controls the scene. The planner receives only scan data and visible detections. Poses are ideal and travel is accelerated.</footer>
 <script>
 const $=s=>document.getElementById(s),label=s=>s.replace(/_/g,' '),m=v=>Number.isFinite(v)?v.toFixed(2)+' m':'—';
 let first=true;
-document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{$('command').value=b.dataset.q});
+
 $('request').onsubmit=async e=>{e.preventDefault();try{
- const r=await fetch('/target',{method:'POST',headers:{'X-Limo':'viewer'},body:JSON.stringify($('command').value)});
+ const r=await fetch('/target',{method:'POST',headers:{'X-Limo':'viewer'},body:JSON.stringify({instruction:$('command').value,layout:$('layout').value,placement:$('placement').value})});
  $('error').textContent=r.ok?'':(await r.json()).error
 }catch(err){$('error').textContent=err.message}};
 async function tick(){
@@ -52,6 +56,7 @@ async function tick(){
     $('scene').src='data:image/jpeg;base64,'+a.jpg;$('task').textContent=d.target;
     const recent=a.steps[a.steps.length-1];
     $('phase').textContent=label(a.phase)+(recent&&recent.remaining_s?' · '+recent.remaining_s+' s':'');$('visible').textContent=a.visible?'Yes':'No';$('gap').textContent=m(a.gap);
+    $('area').textContent=a.area.toFixed(2)+' m²';$('views').textContent=a.views||0;
     $('distance').textContent=m(a.distance);$('outcome').textContent=label(a.outcome||'Pending');
     $('events').replaceChildren(...a.steps.slice(-7).reverse().map(s=>{let li=document.createElement('li');
       li.textContent=label(s.event)+(s.remaining_s?' · '+s.remaining_s+' s':s.goal?' · ('+s.goal.slice(0,2).map(x=>x.toFixed(2)).join(', ')+') m':s.step?' · '+s.step+'/7':s.range_m?' · '+m(s.range_m):'');

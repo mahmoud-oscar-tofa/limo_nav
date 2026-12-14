@@ -1,5 +1,7 @@
 # Session log · 11 Dec 2026 · Asia/Shanghai
 
+**14 December 2026 · [EXP_MAPPING_038](experiments/EXP_MAPPING_038/procedure.md).** Named search and Nav2 now share the online grid. In isolated ROS, three different routes reached the hidden target and returned. A change to the live grid cancelled an accepted navigation goal.
+
 **14 December 2026 · [EXP_SEARCH_037](experiments/EXP_SEARCH_037/procedure.md).** The supervised named mission enters search automatically after ten healthy stationary seconds. The dashboard now shows why exploration is blocked. No physical motion occurred.
 
 **14 December 2026 · [EXP_TIMER_036](experiments/EXP_TIMER_036/procedure.md).** The previous operator session released its sensors cleanly. The revised ten-second viewer passed isolated testing with 51 integration tests.

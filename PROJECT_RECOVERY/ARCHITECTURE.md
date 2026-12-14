@@ -1,5 +1,7 @@
 # Interfaces and integration state
 
+**14 December 2026 · [EXP_MAPPING_038](experiments/EXP_MAPPING_038/procedure.md).** In named search, slam_toolbox feeds /map to live_map. Nav2, the mission and the course viewer consume /map_live. The viewer preserves /map as its internal wire key. The simulator isolates hidden geometry from the planner.
+
 **14 December 2026 · [EXP_SEARCH_034](experiments/EXP_SEARCH_034/procedure.md).** The optional instruction selects a separate /mission/search_observations channel for matched label, score and optical point arrays. The ROS action client and hardware-free dashboard share the same search planner. The dashboard cannot drive the robot.
 
 | Stage | Contract and current boundary |

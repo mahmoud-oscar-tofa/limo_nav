@@ -11,8 +11,11 @@ runner=()
 entry=final_mission.py
 extra=()
 if [[ $mode == rehearse-search ]]; then
-    [[ $# == 2 && -n "$2" ]] || { echo 'Supply one quoted search instruction.' >&2; exit 2; }
-    extra=("$2")
+    [[ ($# == 2 || $# == 3) && -n "$2" ]] || { echo 'Supply one quoted instruction and an optional layout.' >&2; exit 2; }
+    case ${3:-corner} in
+        corner|junction|partition) extra=("$2" "${3:-corner}") ;;
+        *) echo 'Use corner, junction or partition.' >&2; exit 2 ;;
+    esac
 elif [[ $mode == check || $mode == mission ]]; then
     if [[ $# -gt 1 ]]; then
         [[ $# == 3 && $2 == --instruction && -n "$3" ]] || exit 2

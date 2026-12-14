@@ -12,7 +12,7 @@ import course_export
 from final_vision import optical_points
 from search_course import SEARCH_TOPIC, validate_observation
 from search_course import FreeSpace, next_view, run_search, target_from_instruction
-from search_demo import Simulator, corridor
+from search_demo import Simulator
 from search_perception import regions
 
 
@@ -39,13 +39,13 @@ class MissionTests(unittest.TestCase):
         self.assertTrue(np.allclose(sim.pose(), (0, 0, 0)))
 
     def test_visible_at_home(self):
-        sim = Simulator('blue bottle')
+        sim = Simulator('blue bottle', placement='visible')
         self.assertEqual(run_search(sim, 'find blue bottle'), 'found')
         self.assertAlmostEqual(sim.travel, 2.3)
         self.assertFalse(any(e['event'] in ['scanning', 'exploring'] for e in sim.events))
 
     def test_absence_returns(self):
-        sim = Simulator('backpack')
+        sim = Simulator('backpack', placement='absent')
         self.assertEqual(run_search(sim, 'find backpack'), 'not_found')
         self.assertLessEqual(sim.travel, 8)
         self.assertGreater(sim.travel, 0)
@@ -61,21 +61,21 @@ class MissionTests(unittest.TestCase):
             self.assertEqual(sim.travel, 0)
 
     def test_ambiguity_after_confirmation(self):
-        sim = Simulator('blue bottle')
+        sim = Simulator('blue bottle', placement='visible')
         sim.observe = Mock(side_effect=[[[sim.point]]*2, [[sim.point, (1., 0.)]]*2])
         with self.assertRaisesRegex(ValueError, 'ambiguous'):
             run_search(sim, 'find blue bottle')
         self.assertEqual(sim.travel, 0)
 
     def test_lost_during_approach_no_return(self):
-        sim = Simulator('blue bottle')
+        sim = Simulator('blue bottle', placement='visible')
         sim.visible = lambda: sim.travel < .5
         with self.assertRaisesRegex(RuntimeError, 'lost'):
             run_search(sim, 'find blue bottle')
         self.assertEqual(sim.phase, 'approaching')
 
     def test_blocked_return(self):
-        sim = Simulator('blue bottle')
+        sim = Simulator('blue bottle', placement='visible')
         def change(phase, **details):
             sim.phase = phase
             if phase == 'target_reached':
@@ -86,7 +86,7 @@ class MissionTests(unittest.TestCase):
         self.assertAlmostEqual(sim.travel, 1.15)
 
     def test_no_success_when_nav_drifts(self):
-        sim = Simulator('blue bottle')
+        sim = Simulator('blue bottle', placement='visible')
         original = sim.navigate
         def drift(goal, watch_target):
             original(goal, watch_target)
@@ -102,7 +102,7 @@ class MissionTests(unittest.TestCase):
         sim.observe = lambda: [[(3.83, 0.)]]*2
         self.assertEqual(run_search(sim, 'find a cup'), 'outside_course')
         self.assertEqual(sim.travel, 0)
-        sim = Simulator('blue bottle')
+        sim = Simulator('blue bottle', placement='visible')
         sim.travel = 6.
         self.assertEqual(run_search(sim, 'find blue bottle'), 'insufficient_return_budget')
         self.assertEqual(sim.travel, 6.)
@@ -111,7 +111,7 @@ class MissionTests(unittest.TestCase):
         self.assertIsNone(next_view(sim, [sim.pose()]))
 
     def test_unknown_cells_and_rotated_origin(self):
-        grid = corridor()
+        grid = Simulator('cup').map
         q = grid.info.origin.orientation
         q.w = q.z = math.sqrt(.5)
         grid.info.origin.position.x = 3.
@@ -166,7 +166,7 @@ class PerceptionTests(unittest.TestCase):
 class StationaryPhase(unittest.TestCase):
     def test_no_search_on_fault_during_hold(self):
         from search_course import start_search
-        sim = Simulator('blue bottle')
+        sim = Simulator('blue bottle', placement='visible')
         sim.stationary_tick = Mock(side_effect=[None, RuntimeError('stop')])
         with self.assertRaisesRegex(RuntimeError, 'stop'):
             start_search(sim, 'find blue bottle')

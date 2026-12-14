@@ -1,6 +1,7 @@
 """Private ROS transport fixture. Synthetic sensors and instant action responses; no motor I/O."""
 import json
 import math
+from search_world import World
 from pathlib import Path
 import sys
 import threading
@@ -53,6 +54,7 @@ def main():
     fault_mode = False
     stop_seen = threading.Event()
     pending_spin=[]
+    pending_nav=[]
     async def spin(goal):
         goal_times.append(time.monotonic())
         if fault_mode=='inject':
@@ -66,37 +68,57 @@ def main():
         actions.append(('spin',angle))
         goal.succeed()
         return Spin.Result()
-    def nav(goal):
+    async def nav(goal):
         goal_times.append(time.monotonic())
         p = goal.request.pose.pose
+        if fault_mode=='map':
+            done=Future()
+            pending_nav.append((goal,done))
+            await done
+            goal.canceled()
+            return NavigateToPose.Result()
         imu_pose[:] = [p.position.x,p.position.y,2*math.atan2(p.orientation.z,p.orientation.w)]
         actions.append(('navigate',list(imu_pose)))
         goal.succeed()
         return NavigateToPose.Result()
     servers = [ActionServer(nodes['behavior_server'],Spin,'/spin',spin,callback_group=ReentrantCallbackGroup(),
                           cancel_callback=lambda _:CancelResponse.ACCEPT),
-               ActionServer(node('bt_navigator'),NavigateToPose,'/navigate_to_pose',nav)]
+               ActionServer(node('bt_navigator'),NavigateToPose,'/navigate_to_pose',nav,
+                             callback_group=ReentrantCallbackGroup(),cancel_callback=lambda _:CancelResponse.ACCEPT)]
     stop = world.create_publisher(Bool,'/safety/estop',mission.latched)
     nodes['twist_mux'].create_subscription(Bool,'/safety/remote_estop',
                                            lambda m:stop_seen.set() if m.data else None,mission.latched)
     scanpub = world.create_publisher(LaserScan,'/scan',1)
     odompub = world.create_publisher(Odometry,'/odom',1)
     boxes = world.create_publisher(String,mission.observation_topic,1)
-    occupancy = world.create_publisher(OccupancyGrid,'/map',mission.latched)
+    occupancy = node('slam_toolbox').create_publisher(OccupancyGrid,'/map',mission.latched)
+    live = node('live_map').create_publisher(OccupancyGrid,'/map_live',mission.latched)
     grid=OccupancyGrid()
     grid.header.frame_id='map'
     grid.info.width=grid.info.height=120
     grid.info.resolution=.05
     grid.info.origin.position.x=grid.info.origin.position.y=-3.
     grid.info.origin.orientation.w=1.
-    grid.data=[0]*14400
-    if search:
-        # A corridor opens on the left around a divider at x=0.85.
-        for j in range(120):
-            for i in range(120):
-                if i < 49 or j < 49 or (i < 77 and j >= 70):
-                    grid.data[j*120+i] = 100
-    occupancy.publish(grid)
+    layout = sys.argv[3] if len(sys.argv)>3 else 'corner'
+    scene = World(layout, 'hidden') if search else None
+    samples = []
+    def survey():
+        if scene:
+            scene.scan(tuple(imu_pose))
+            grid.data = scene.map.data.tolist()
+            samples.append(len(grid.data)-grid.data.count(-1))
+        else:
+            grid.data = [0]*14400
+        grid.header.stamp = world.get_clock().now().to_msg()
+        occupancy.publish(grid)
+        if pending_nav:
+            # Only the fused map changes. LiDAR and the raw map still report a clear route.
+            p = pending_nav[0][0].request.pose.pose.position
+            col,row = scene.known.index((p.x,p.y))
+            grid.data[row*grid.info.width+col] = 100
+        live.publish(grid)
+    survey()
+    world.create_timer(.20, survey)
     dynamic=TransformBroadcaster(world)
     fixed=StaticTransformBroadcaster(world)
     camera=TransformStamped()
@@ -125,10 +147,13 @@ def main():
         if pending_spin and pending_spin[0][0].is_cancel_requested:
             _,done=pending_spin.pop()
             done.set_result(True)
+        if pending_nav and pending_nav[0][0].is_cancel_requested:
+            _,done=pending_nav.pop()
+            done.set_result(True)
         points=[]
-        objects = [(1.25, 1.35)] if search else [(2.,0.),(0.,-1.7)]
+        objects = [scene.point] if search else [(2.,0.),(0.,-1.7)]
         for bx,by in objects:
-            if search and x < .85:  # Hidden behind the inside corner at home.
+            if search and not scene.visible((x,y,yaw)):
                 continue
             dx,dy=bx-x,by-y
             forward=dx*math.cos(yaw)+dy*math.sin(yaw)
@@ -156,28 +181,43 @@ def main():
         spins=[a for k,a in actions if k=='spin']
         navs=[a for k,a in actions if k=='navigate']
         if search:
+            assert samples[-1] > samples[0]
+            print(json.dumps(dict(initial_known_cells=samples[0], final_known_cells=samples[-1])), flush=True)
             assert goal_times[0] - started >= 10.
             print(json.dumps(dict(first_goal_after_s=goal_times[0]-started)), flush=True)
-            assert len(navs) == 4 and abs(navs[0][0]-1.25) < .02
-            assert abs(math.hypot(navs[1][0]-1.25,navs[1][1]-1.35)-.65) < .02
+            assert len(navs) >= 4
+            arrival = next(i for i,pose in enumerate(navs)
+                           if abs(math.dist(pose[:2], scene.point)-.65) < .02)
+            assert arrival > 0 and len(navs) == (arrival+1)*2
+            assert all(math.dist(a[:2], b[:2]) < .02 for a,b in
+                       zip(reversed(navs[:arrival]), navs[arrival+1:-1]))
+            print(json.dumps(dict(layout=layout, target=mission.requested)), flush=True)
         else:
             assert all(abs(a-b)<1e-5 for a,b in zip(spins,[-math.pi/4]*4+[math.pi/4]*4))
             assert len(spins)==9 and len(navs)==2 and math.hypot(navs[0][0],navs[0][1]+1.05)<.02
         assert math.hypot(*navs[-1][:2])<.001
         print(json.dumps(dict(fixture='private ROS actions, ideal pose updates',rotations_rad=spins,
                               navigation_goals=navs,physical_wheel_commands=0)),flush=True)
-        fault_mode='inject'
+        # Exercise one independent mid-action fault in each isolated run.
+        blocked = search and layout == 'junction'
+        fault_mode = 'map' if blocked else 'inject'
+        expected = 'live map closed the active corridor' if blocked else 'lidar_stop'
+        pending = pending_nav if blocked else pending_spin
         try:
             mission.execute_approved()
         except RuntimeError as err:
-            assert 'lidar_stop' in str(err),err
-        else: raise AssertionError('active turn continued through a stop')
+            assert expected in str(err),err
+        else: raise AssertionError('active action continued through a stop')
         assert stop_seen.wait(1)
         end=time.monotonic()+1
-        while pending_spin and time.monotonic()<end: mission.tick()
-        assert not pending_spin
-        print(json.dumps(dict(fault='near obstacle during accepted spin',active_spin_cancelled=True,
-                              remote_stop_received=True)),flush=True)
+        while pending and time.monotonic()<end: mission.tick()
+        assert not pending
+        if blocked:
+            print(json.dumps(dict(fault=expected,active_navigation_cancelled=True,
+                                  remote_stop_received=True)),flush=True)
+        else:
+            print(json.dumps(dict(fault='near obstacle during accepted spin',active_spin_cancelled=True,
+                                  remote_stop_received=True)),flush=True)
         fault_mode=True
         end=time.monotonic()+1
         while time.monotonic()<end:

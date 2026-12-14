@@ -1,5 +1,7 @@
 # Milestones and acceptance
 
+**14 December 2026 · [EXP_MAPPING_038](experiments/EXP_MAPPING_038/procedure.md).** Next validate map publication intervals, transforms and sighting accuracy in different rooms while stationary. Check real motion timing and return reserve only after commissioning and supervised approval.
+
 **14 December 2026 · [EXP_SEARCH_034](experiments/EXP_SEARCH_034/procedure.md).** Bounded search behind an occluder is rehearsed. Next evaluate false positives and absence on stationary labeled scenes, verify timed RGB-D and map alignment, and commission the independent stop before supervised physical trials.
 
 **14 December 2026.** [EXP_SCENE_031](experiments/EXP_SCENE_031/procedure.md) extends stationary perception to named objects. Validate duplicates, absent targets, distractors and depth before considering viewpoint search. Keep the visible-object evaluation separate.

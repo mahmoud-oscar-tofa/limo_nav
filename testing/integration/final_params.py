@@ -9,6 +9,11 @@ limits=json.loads((root/'PROJECT_RECOVERY/config/safety.example.json').read_text
 dest=Path(sys.argv[1])
 nav=yaml.safe_load((dest/'src/limo_nav2/config/nav2_params.yaml').read_text())
 speed,turn=limits['speed_cap_m_s'],limits['turn_cap_rad_s']
+# Search can inspect the boundary of known space but must not route through unknown cells.
+costmap = nav['global_costmap']['global_costmap']['ros__parameters']
+costmap['track_unknown_space'] = True
+costmap['static_layer']['map_topic'] = '/map_live'
+nav['planner_server']['ros__parameters']['GridBased']['allow_unknown'] = False
 controller=nav['controller_server']['ros__parameters']
 controller['FollowPath'].update(desired_linear_vel=speed,rotate_to_heading_angular_vel=turn,
                                regulated_linear_scaling_min_speed=speed)

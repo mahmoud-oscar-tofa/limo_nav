@@ -1,5 +1,7 @@
 # LIMO-NAV recovery
 
+**14 December 2026 · [EXP_MAPPING_038](experiments/EXP_MAPPING_038/procedure.md).** Try the online mapping demo in three layouts. The physical search requires a fresh mapping session in each new environment.
+
 **14 December 2026 · [EXP_SEARCH_034](experiments/EXP_SEARCH_034/procedure.md).** Start with the simulated search dashboard. The operator’s extended mission saves home, seeks a named object, approaches and returns.
 
 **14 December · Operator-run [hallway monitor](experiments/EXP_HALLWAY_032/procedure.md).** Start here for stationary object queries, sensor plots, the synthetic preview and read-only navigation telemetry.

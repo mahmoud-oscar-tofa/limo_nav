@@ -82,7 +82,7 @@ function spatial(c,rows){
  note('mapNote','');
  if(tab===2){
    if(m&&room){const z=Math.min(w/room.width,h/room.height);g.imageSmoothingEnabled=false;g.drawImage(room,(w-room.width*z)/2,(h-room.height*z)/2,room.width*z,room.height*z)}
-   else note('mapNote','Waiting for /map from SLAM or a map server');
+   else note('mapNote',state.mode==='observe'?'Waiting for /map_live from online mapping':'Room mapping requires an active navigation session');
    txt('legend',m?'Grid age '+age(m.age)+' · '+m.resolution+' m/cell · '+m.plan+(c.plan?' · Path age '+age(c.plan.age):''):'Occupancy grid and matched Nav2 path');return
  }
  const x=w/2,y=h/2,z=(Math.min(w,h)/2-25)/r;

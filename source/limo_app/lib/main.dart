@@ -260,6 +260,22 @@ class _HomeScreenState extends State<HomeScreen> {
     _find.clear();
   }
 
+  /// Record an approach for LightNav-0 training (job collect): the robot drives to the typed object
+  /// and saves camera frames and positions on the way.
+  void _record() {
+    final t = _find.text.trim().toLowerCase();
+    if (t.isEmpty) {
+      _toast('Type the object to record an approach to (e.g. chair)');
+      return;
+    }
+    _act('run', {'name': 'collect', 'params': 'target=${t.replaceAll(RegExp(r'\s+'), '_')}'},
+        'Recording an approach to the $t');
+    _find.clear();
+  }
+
+  bool get _canRecord => _feed.jobs.any((j) => j.name == 'collect');
+  bool get _recording => _feed.running('collect');
+
   bool get _busy => _status.mission != null && !const {'IDLE', 'ARRIVED', 'FAILED'}.contains(_status.mission);
 
   @override
@@ -402,7 +418,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 controller: _find,
                 decoration: const InputDecoration(
                   isDense: true,
-                  hintText: 'Find… (chair, "find the bottle")',
+                  hintText: 'Find or record… (chair, "find the bottle")',
                   border: OutlineInputBorder(),
                 ),
                 onSubmitted: (_) => _findTyped(),
@@ -410,6 +426,20 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             const SizedBox(width: 8),
             OutlinedButton(onPressed: _status.estop || _busy ? null : _findTyped, child: const Text('Find')),
+            if (_canRecord) ...[
+              const SizedBox(width: 8),
+              _recording
+                  ? OutlinedButton.icon(
+                      onPressed: () => _act('halt', {'name': 'collect'}, 'Recording stopped'),
+                      icon: const Icon(Icons.stop, color: Colors.red),
+                      label: const Text('Stop rec'),
+                    )
+                  : OutlinedButton.icon(
+                      onPressed: _status.estop || _busy ? null : _record,
+                      icon: const Icon(Icons.fiber_manual_record, color: Colors.red),
+                      label: const Text('Record'),
+                    ),
+            ],
           ]),
           if (result != null || _status.heard != null)
             Padding(

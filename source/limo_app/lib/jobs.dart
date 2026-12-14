@@ -22,6 +22,7 @@ class Job {
   final List<String> needs;
 
   bool get isTest => name.startsWith('test_');
+  bool get isData => name.startsWith('collect');
 }
 
 /// The verdict a finished job printed: its last "PASS..." / "FAIL..." line (run_suites.py, the
@@ -190,12 +191,15 @@ class _TestsScreenState extends State<TestsScreen> {
 
   Widget _jobList() {
     final tests = feed.jobs.where((j) => j.isTest).toList();
-    final stacks = feed.jobs.where((j) => !j.isTest && j.kind == 'stack').toList();
-    final tasks = feed.jobs.where((j) => !j.isTest && j.kind != 'stack').toList();
+    final data = feed.jobs.where((j) => j.isData).toList();
+    final stacks = feed.jobs.where((j) => !j.isTest && !j.isData && j.kind == 'stack').toList();
+    final tasks = feed.jobs.where((j) => !j.isTest && !j.isData && j.kind != 'stack').toList();
     return ListView(padding: const EdgeInsets.all(8), children: [
       if (feed.jobs.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('Loading jobs…')),
       if (tests.isNotEmpty) _header('Tests', 'start what a test needs first (its "needs" line)'),
       for (final j in tests) _jobCard(j),
+      if (data.isNotEmpty) _header('Data collection', 'frames + positions for LightNav-0 training'),
+      for (final j in data) _jobCard(j),
       if (stacks.isNotEmpty) _header('Stacks', 'keep running until halted'),
       for (final j in stacks) _jobCard(j),
       if (tasks.isNotEmpty) _header('Other tasks', null),

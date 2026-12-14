@@ -68,3 +68,11 @@ def nearest_of_class(objects, cls, robot):
     """(x, y) of the nearest object of class cls in [(class, x, y)], or None."""
     found = [(x, y) for c, x, y in objects if c == cls]
     return min(found, key=lambda p: math.dist(p, robot)) if found else None
+
+
+def known_of_class(objects, cls, robot, rejected=(), apart=0.5):
+    """(x, y) of every object of class cls in [(class, x, y)], nearest to robot first, leaving out
+    those within apart m of a rejected spot (checked there in vain)."""
+    found = [(x, y) for c, x, y in objects if c == cls
+             and all(math.dist((x, y), r) > apart for r in rejected)]
+    return sorted(found, key=lambda p: math.dist(p, robot))

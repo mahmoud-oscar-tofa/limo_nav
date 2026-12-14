@@ -25,3 +25,9 @@ mission_control:
     min_gap: 0.25              # m, front edge to object: the collision monitor stops at 0.20 m
     low_gap: 0.45              # m, objects below the LiDAR (only the depth camera sees them)
     idle_after: 5.0            # s in ARRIVED / FAILED before accepting a new command
+    guide_user: false          # find: false = drive to the object; true = back to the user, then guide them (T9/T10)
+    search_conf: 0.25          # detection score that counts for the target while finding it (more sensitive)
+    check_time: 8.0            # s facing an object seen before, waiting for the camera to see it again
+    check_gap: 0.8             # m from the object where it looks (closer, the camera only sees its legs)
+    check_needed: 2            # detection frames with the target within check_time: it is still there
+    forget_checked: 600.0      # s a spot checked in vain is skipped by later finds

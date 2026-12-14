@@ -50,3 +50,11 @@ def test_nearest_of_class():
     objs = [('chair', 5.0, 0.0), ('bottle', 9.0, 9.0), ('chair', 1.0, 1.0)]
     assert nearest_of_class(objs, 'chair', (0.0, 0.0)) == (1.0, 1.0)
     assert nearest_of_class(objs, 'cup', (0.0, 0.0)) is None
+
+
+def test_known_objects_nearest_first_without_the_ones_checked_in_vain():
+    from mission_control.logic import known_of_class
+    objects = [('chair', 5.0, 0.0), ('cup', 1.0, 0.0), ('chair', 1.0, 0.0), ('chair', 3.0, 0.0)]
+    assert known_of_class(objects, 'chair', (0.0, 0.0)) == [(1.0, 0.0), (3.0, 0.0), (5.0, 0.0)]
+    assert known_of_class(objects, 'chair', (0.0, 0.0), rejected=[(1.2, 0.1)]) == [(3.0, 0.0), (5.0, 0.0)]
+    assert known_of_class(objects, 'sofa', (0.0, 0.0)) == []

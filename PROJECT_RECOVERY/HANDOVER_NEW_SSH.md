@@ -1,5 +1,7 @@
 # Resume LIMO-NAV from a new SSH or Codex session
 
+**14 December 2026 · [EXP_TIMER_036](experiments/EXP_TIMER_036/procedure.md).** Use `bash testing/integration/hallway.sh --hallway` for ten seconds after model readiness. Omit the old 300-second override. The live motion prerequisites in 035 still apply.
+
 **14 December 2026 · [EXP_READY_035](experiments/EXP_READY_035/procedure.md).** On limo003520, the sensor metadata preflight passed. The idle domain 93 readiness check exited 2 with 11 unmet conditions. Use the private build and inspection steps in 035. Keep tests stationary pending unit-specific commissioning.
 
 **14 December 2026 · [EXP_SEARCH_034](experiments/EXP_SEARCH_034/procedure.md).** Current classroom goal supersedes the home-only sweep described below. Run the synthetic dashboard from the updated branch. Next validate named targets with stationary removal and replacement, then verify timing and mapped poses. The live search bridge and chassis remain uncommissioned on limo003520. No motion approval carries over.

@@ -1,5 +1,7 @@
 # Failure registry
 
+**14 December 2026 · [EXP_TIMER_036](experiments/EXP_TIMER_036/procedure.md).** The old launch-based minimum of 60 seconds prevented a ten-second post-load test. The new short mode reserves separate startup time. Physical timing remains unverified.
+
 **14 December 2026 · [EXP_READY_035](experiments/EXP_READY_035/procedure.md).** Readiness exited 2 on the idle graph. No usable stop status, exclusive command route, navigation, localization or paired observations. Unknown controller stop behavior remains unresolved.
 
 **14 December 2026 · [EXP_SEARCH_034](experiments/EXP_SEARCH_034/procedure.md).** The first blank GPU request took 664 ms against a 250 ms freshness limit. The next took 111 ms. Retain the freshness gate and measure sustained acquisition-to-result times before commissioning. Physical readiness remains open.

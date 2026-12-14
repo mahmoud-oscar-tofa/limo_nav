@@ -120,3 +120,42 @@ class Display(unittest.TestCase):
             self.assertEqual(result['channels']['odom']['frame'], 'odom')
             self.board.navigation('/plan', None)
             self.assertEqual(self.board.report()['channels']['map']['plan'], 'waiting for path')
+
+
+class StationaryTimer(unittest.TestCase):
+    def test_ten_seconds_from_ready(self):
+        from unittest.mock import patch
+        with patch.object(h, 'clock', return_value=0.) as clock:
+            board = h.Board('hallway', 'black box', 10, None)
+            clock.return_value = 32.
+            self.assertIsNone(board.report()['seconds'])
+            board.model_ready()
+            self.assertEqual(board.until, 42.)
+            self.assertEqual(board.report()['seconds'], 10)
+            clock.return_value = 41.9
+            board.set_target('cup')
+            board.model_ready()
+            self.assertEqual(board.report()['seconds'], 1)
+            clock.return_value = 42.
+            self.assertEqual(board.report()['seconds'], 0)
+
+    def test_failed_or_late_model_does_not_restart_timer(self):
+        from unittest.mock import patch
+        with patch.object(h, 'clock', return_value=0.) as clock:
+            board = h.Board('hallway', 'black box', 10, None)
+            clock.return_value = h.STARTUP_LIMIT
+            with self.assertRaises(TimeoutError):
+                board.model_ready()
+            self.assertIsNone(board.ready_at)
+            h.guarded(board, 'Detector', lambda board: board.model_ready())
+            self.assertTrue(board.closed.is_set())
+            self.assertEqual(board.worker, 'Offline')
+
+    def test_long_sessions_keep_launch_deadline(self):
+        from unittest.mock import patch
+        for mode in ('hallway', 'observe'):
+            with patch.object(h, 'clock', return_value=0.) as clock:
+                board = h.Board(mode, 'black box', 300, None)
+                clock.return_value = 50.
+                board.model_ready()
+                self.assertEqual(board.report()['seconds'], 250)

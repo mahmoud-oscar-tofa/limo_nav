@@ -1,5 +1,7 @@
 # Experiment index
 
+**14 December 2026 · [EXP_TIMER_036](experiments/EXP_TIMER_036/procedure.md).** Stationary timer change, operator session shutdown and an isolated GPU rehearsal using synthetic frames.
+
 **14 December 2026 · [EXP_READY_035](experiments/EXP_READY_035/procedure.md).** Host sensor availability, read-only named search readiness on domain 93 and device-free stack preparation on limo003520.
 
 **14 December 2026 · [EXP_SEARCH_034](experiments/EXP_SEARCH_034/procedure.md).** Synthetic named-object search, browser rehearsal, private ROS actions and offline GPU adapter check on limo003520.

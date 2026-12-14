@@ -1,5 +1,7 @@
 # Session log · 11 Dec 2026 · Asia/Shanghai
 
+**14 December 2026 · [EXP_TIMER_036](experiments/EXP_TIMER_036/procedure.md).** The previous operator session released its sensors cleanly. The revised ten-second viewer passed isolated testing with 51 integration tests.
+
 **14 December 2026 · [EXP_READY_035](experiments/EXP_READY_035/procedure.md).** After the operator reviewed the simulated search, the live client found no usable motion graph. The device checks passed. No motor startup or physical mission.
 
 **14 December 2026 · [EXP_SEARCH_034](experiments/EXP_SEARCH_034/procedure.md).** Mahmoud requested an extended course. Codex implemented bounded search and the visual rehearsal for Person B. Both isolated ROS fixtures and 48 integration tests passed. No chassis commands.

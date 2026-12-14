@@ -1,5 +1,7 @@
 # Verified results · 11 December 2026
 
+**14 December 2026 · [EXP_TIMER_036](experiments/EXP_TIMER_036/procedure.md).** In one synthetic RGB run the Jetson model became ready after 18.409 s. Viewer teardown started 10.0004 s later.
+
 **14 December 2026 · [EXP_READY_035](experiments/EXP_READY_035/procedure.md).** The metadata check passed on limo003520. The named search graph check failed on 11 conditions with no motion commands sent. The operator’s simulation ended with no reported errors.
 
 **14 December 2026 · [EXP_SEARCH_034](experiments/EXP_SEARCH_034/procedure.md).** The synthetic hidden box required a new viewpoint. The 3.90 m simulated round trip reached 0.65 m stand-off and returned to home. Isolated ROS accepted-spin cancellation passed. No physical trial.

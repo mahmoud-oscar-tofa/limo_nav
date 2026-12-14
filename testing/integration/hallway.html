@@ -144,7 +144,7 @@ async function tick(){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),3500);
   const res=await fetch('/state',{signal:controller.signal});clearTimeout(timer);if(!res.ok)throw Error();
   const data=await res.json();online=true;
-  txt('host',data.host);txt('clock',Math.floor(data.seconds/60)+':'+String(data.seconds%60).padStart(2,'0'));
+  txt('host',data.host);txt('clock',data.seconds===null?'Loading model…':Math.floor(data.seconds/60)+':'+String(data.seconds%60).padStart(2,'0'));
   badge('mode',data.mode==='demo'?'SYNTHETIC DEMO':data.mode==='hallway'?'STATIONARY · READ ONLY':'ROS · READ ONLY',data.mode==='demo'?'warn':'good');
   if(!frozen){
     const c=data.channels,v=c.vision||c.preview,o=c.odom;

@@ -31,6 +31,8 @@ from view_grid import GridPlan
 HERE = Path(__file__).resolve().parent
 DEFAULT = 'black box'
 clock = time.monotonic
+QUICK_SECONDS = 10
+STARTUP_LIMIT = 120
 
 
 def queries(text):
@@ -117,7 +119,9 @@ def lidar(msg):
 class Board:
     def __init__(self, mode, target, seconds, folder):
         self.lock = threading.RLock()
-        self.until = clock()+seconds
+        self.quick = mode == 'hallway' and seconds == QUICK_SECONDS
+        self.ready_at = None
+        self.until = clock() + (STARTUP_LIMIT if self.quick else seconds)
         self.mode, self.folder = mode, folder
         self.channels = {}
         self.grid = GridPlan()
@@ -128,6 +132,19 @@ class Board:
         self.worker = 'Loading model'
         self.set_target(target)
         self.closed = threading.Event()
+
+    def model_ready(self):
+        with self.lock:
+            now = clock()
+            if self.closed.is_set() or now >= self.until:
+                raise TimeoutError('Model ready after session deadline')
+            if self.ready_at is not None:
+                return
+            self.ready_at = now
+            self.worker = 'Ready'
+            if self.quick:
+                self.until = now + QUICK_SECONDS
+                print(f'Model ready. Starting {QUICK_SECONDS}-second stationary test.', flush=True)
 
     def set_target(self, text):
         if self.mode == 'search_demo':
@@ -150,7 +167,8 @@ class Board:
             now = clock()
             return dict(mode=self.mode, host=os.uname().nodename, worker=self.worker,
                         target=self.target, generation=self.generation, errors=dict(self.errors),
-                        seconds=max(0, int(self.until-now)), channels={
+                        seconds=None if self.quick and self.ready_at is None else max(0, math.ceil(self.until-now)),
+                        channels={
                             k: dict(v, age=round(now-t, 3)) for k, (t, v) in self.channels.items()})
 
     def navigation(self, topic, msg):
@@ -253,11 +271,11 @@ def detect(board, process):
     identity = receive(85)
     if not identity.get('ready'):
         raise ValueError('Model handshake failed')
-    board.worker = 'Ready'
+    board.model_ready()
     last = None
     with (board.folder/'detections.jsonl').open('x') as out:
         print(json.dumps(identity), file=out, flush=True)
-        while not board.closed.wait(.015):
+        while not board.closed.wait(.015) and clock() < board.until:
             current = board.frame
             if current is None or current[1] == last or clock()-current[0] > .5:
                 continue
@@ -269,6 +287,8 @@ def detect(board, process):
             process.stdin.write(json.dumps(labels).encode()+b'\n'+raw)
             process.stdin.flush()
             result = receive(8)
+            if board.closed.is_set() or clock() >= board.until:
+                break
             ms = round(1000*(clock()-begin))
             if hashlib.sha256(raw).hexdigest() != result['digest']:
                 raise ValueError('Frame checksum mismatch')
@@ -293,6 +313,8 @@ def guarded(board, name, operation, *args):
                 with board.lock:
                     board.worker = 'Offline'
                     board.channels.pop('vision', None)
+                    if board.quick:
+                        board.closed.set()
 
 
 def preflight(host):
@@ -445,13 +467,20 @@ def main():
     mode.add_argument('--demo', action='store_const', const='demo', dest='mode')
     mode.add_argument('--hallway', action='store_const', const='hallway', dest='mode')
     mode.add_argument('--observe', action='store_const', const='observe', dest='mode')
-    parser.add_argument('--seconds', default=300, type=int)
+    parser.add_argument('--seconds', type=int,
+                        help='Hallway defaults to 10 seconds after model load. 60–600 counts from launch.')
     parser.add_argument('--target', default=DEFAULT)
     parser.add_argument('--port', type=int, default=8767)
     args = parser.parse_args()
-    if not 60 <= args.seconds <= 600 or not 1024 <= args.port <= 65535:
-        parser.error('Choose 60–600 seconds and a port from 1024 to 65535')
-    os.environ['LIMO_SENSOR_SECONDS'] = str(args.seconds)
+    if args.seconds is None:
+        args.seconds = QUICK_SECONDS if args.mode == 'hallway' else 300
+    quick = args.mode == 'hallway' and args.seconds == QUICK_SECONDS
+    if not quick and not 60 <= args.seconds <= 600:
+        parser.error('Choose 60–600 seconds or use --hallway for the 10-second test')
+    if not 1024 <= args.port <= 65535:
+        parser.error('Choose a port from 1024 to 65535')
+    # The sensor processes include startup time. The viewer closes them at the test deadline.
+    os.environ['LIMO_SENSOR_SECONDS'] = str(STARTUP_LIMIT + QUICK_SECONDS + 5 if quick else args.seconds)
     if args.mode == 'search_demo' and args.target == DEFAULT:
         args.target = 'go to the black box'
     folder = Path(tempfile.mkdtemp(prefix='limo-hallway-', dir=Path.home()))
@@ -459,7 +488,8 @@ def main():
     cv2.setNumThreads(1)
     print('Local session:', folder, flush=True)
     (folder/'session.json').write_text(json.dumps(dict(vars(args), host=os.uname().nodename,
-        started=time.time(), command_publications=0, authorization='stationary only',
+        started=time.time(), timer_origin='model_ready' if quick else 'launch',
+        command_publications=0, authorization='stationary only',
         revision=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=HERE, text=True).strip())))
     def interrupt(*unused):
         raise KeyboardInterrupt
@@ -479,12 +509,20 @@ def main():
                 thread(demo, board)
             else:
                 processes = setup(board, stack)
-            while clock() < board.until:
+            while not board.closed.is_set() and clock() < board.until:
                 for name, proc in list(processes.items()):
                     if proc.poll() is not None:
                         board.error(name, 'Process ended. Check the terminal')
                         del processes[name]
-                time.sleep(.25)
+                        if quick:
+                            board.closed.set()
+                board.closed.wait(max(0., min(.25, board.until-clock())))
+            if quick and not board.closed.is_set():
+                if board.ready_at is None:
+                    board.error('Detector', 'Startup deadline exceeded')
+                else:
+                    print('Stationary test complete. Releasing sensors.', flush=True)
+                board.closed.set()
     except KeyboardInterrupt:
         print('Viewer stopped')
     finally:

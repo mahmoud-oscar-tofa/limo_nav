@@ -22,6 +22,11 @@ for item in 'twist_mux 4.4.0 20e8f21b24ae6f49dc5a8d4d40b537c102f767dc' 'twist_mu
     [[ $(git -C "$stack/src/$pkg" rev-parse HEAD) == "$rev" ]]
 done
 image=sha256:ba683c62c16e853ba6bd3fce0d8a1d0bbda43ef8a0ee53dab5e98bc6bef1a4fa
+# The second unit has a different lab image. Build only in the isolated container below.
+if [[ $(hostname) == limo003520 ]]; then
+    image=sha256:02e330184201eb334bfb20b6838e957ff10736dbf30a24d4d21c9b5dc4e19ceb
+fi
+echo "Build image $image"
 docker run --rm --init --pull never --runtime runc --network none --ipc private --read-only --cap-drop ALL \
     --security-opt no-new-privileges --user "$(id -u):$(id -g)" --pids-limit 180 --memory 2g --cpus 2 \
     --tmpfs /tmp:rw,nosuid,nodev,size=160m --env HOME=/tmp --env CMAKE_BUILD_PARALLEL_LEVEL=1 \

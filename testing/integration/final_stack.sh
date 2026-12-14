@@ -29,6 +29,10 @@ docker run --rm --pull never --runtime runc --network none --read-only --cap-dro
       cd /opt/ros/jazzy
       tar -cf - lib/librmw_cyclonedds_cpp.so lib/aarch64-linux-gnu/{libddsc.so*,libiceoryx*.so} \
         share/ament_index/resource_index/*/rmw_cyclonedds_cpp' | tar -xf - -C "$cyclone"
+image=sha256:ba683c62c16e853ba6bd3fce0d8a1d0bbda43ef8a0ee53dab5e98bc6bef1a4fa
+if [[ $mode == inspect && $(hostname) == limo003520 ]]; then
+    image=sha256:02e330184201eb334bfb20b6838e957ff10736dbf30a24d4d21c9b5dc4e19ceb
+fi
 docker run --rm --init --pull never --runtime runc "${net[@]}" --ipc private --read-only --cap-drop ALL \
     --security-opt no-new-privileges --user "$(id -u):$(id -g)" --pids-limit 380 --cpus 3 --memory 2g \
     --tmpfs /tmp:rw,noexec,nosuid,nodev,size=160m --env HOME=/tmp --env ROS_LOG_DIR=/tmp/roslog \
@@ -36,7 +40,7 @@ docker run --rm --init --pull never --runtime runc "${net[@]}" --ipc private --r
     --mount "type=bind,src=$stack,dst=/course,readonly" \
     --mount "type=bind,src=$cyclone,dst=/cyclone,readonly" \
     --mount "type=bind,src=$here/final_navigation.launch.py,dst=/final_navigation.launch.py,readonly" \
-    --entrypoint /bin/bash sha256:ba683c62c16e853ba6bd3fce0d8a1d0bbda43ef8a0ee53dab5e98bc6bef1a4fa \
+    --entrypoint /bin/bash "$image" \
     -ec 'source /opt/ros/jazzy/setup.bash; source /opt/limo_ws/install/local_setup.bash
          source /course/install/local_setup.bash
          export AMENT_PREFIX_PATH=/cyclone:$AMENT_PREFIX_PATH

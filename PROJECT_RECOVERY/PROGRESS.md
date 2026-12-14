@@ -1,5 +1,7 @@
 # Session log · 11 Dec 2026 · Asia/Shanghai
 
+**14 December 2026 · [EXP_READY_035](experiments/EXP_READY_035/procedure.md).** After the operator reviewed the simulated search, the live client found no usable motion graph. The device checks passed. No motor startup or physical mission.
+
 **14 December 2026 · [EXP_SEARCH_034](experiments/EXP_SEARCH_034/procedure.md).** Mahmoud requested an extended course. Codex implemented bounded search and the visual rehearsal for Person B. Both isolated ROS fixtures and 48 integration tests passed. No chassis commands.
 
 **End-of-day milestone.** Phase 2 is active. The latest operator run supplied fresh linked sensor observations but stopped at mission readiness. Five detector replays and a 42-scan sector sample now locate separate perception and turn-clearance blockers. [Resume here](HANDOVER_NEW_SSH.md) · [Complete experiment records](EXPERIMENT_INDEX.md) · [End-of-day verification](test_logs/20261211-handoff-verification.md)

@@ -1,5 +1,7 @@
 # LIMO-NAV presentation evidence and speaker notes
 
+**14 December 2026 · [EXP_READY_035](experiments/EXP_READY_035/procedure.md).** Report physical readiness as blocked. The idle graph failed the readiness check before any drive startup. Neither this inspection nor the synthetic search counts as a physical navigation trial.
+
 **14 December 2026 · [EXP_SEARCH_034](experiments/EXP_SEARCH_034/procedure.md).** Show the simulated corner search, 0.65 m arrival and reverse route. Label it synthetic with ideal poses. Keep the 3.83 m stationary camera observation separate. Physical search and learned-policy success remain unmeasured.
 
 **14 December 2026 · [operator hallway observation](experiments/EXP_HALLWAY_033/procedure.md).** One screenshot shows a box candidate at 3.83 m with a 0.368 score and a 275 ms frame age. Range is uncalibrated. The 448 samples describe one stationary view.

@@ -6,6 +6,11 @@ point, TIMEOUT once the deadline has passed. A point Nav2 cannot reach is skippe
 doorway does not end the search; so is a point the robot stops getting closer to (stuck, see
 progress.py) or that takes longer than point_time.
 
+After the last fixed point (or with none: a new map has no search points yet) it goes on to up to
+max_views spots of its own, each the free spot nearby that shows the most space not seen yet
+(viewpoints.py, adopted from the integration track's search). That needs pose (the robot's map
+pose); without it the search ends after the fixed points as before.
+
     nav = BasicNavigator()
     search = TargetSearch(nav, load_points('search_points_test_area.yaml'))
     result, index = search.run('bottle')                 # FOUND / NOT_FOUND / CANCELLED
@@ -21,6 +26,7 @@ from vision_msgs.msg import Detection2DArray
 
 from target_search.confirm import TargetConfirmer, frame_has
 from target_search.progress import Progress
+from target_search.viewpoints import Grid, next_view
 
 FOUND, NOT_FOUND, CANCELLED, TIMEOUT, STUCK = 'FOUND', 'NOT_FOUND', 'CANCELLED', 'TIMEOUT', 'STUCK'
 
@@ -34,7 +40,7 @@ def load_points(path):
 class TargetSearch:
     def __init__(self, navigator, points, detections_topic='/detections', window=10, needed=5,
                  min_confidence=0.5, spin_angle=2 * math.pi, spin_time=40.0, point_time=120.0,
-                 in_range=None):
+                 in_range=None, pose=None, max_views=6):
         """navigator: nav2_simple_commander BasicNavigator (also used to receive detections).
         points: (frame, [(x, y), ...]) from load_points. in_range: () -> bool, whether the target
         can be localized now (e.g. a recent /mission/target_pose). Without it a target seen far
@@ -48,6 +54,9 @@ class TargetSearch:
         self.cancel_requested = False
         self.deadline = None
         self.in_range = in_range or (lambda: True)
+        self.pose = pose            # () -> (x, y, yaw) in the map, or None
+        self.max_views = max_views if pose is not None else 0
+        self.visited = []           # spots looked around from (fixed points and own views)
         navigator.create_subscription(Detection2DArray, detections_topic, self._on_detections, 10)
 
     def _on_detections(self, msg):
@@ -102,6 +111,8 @@ class TargetSearch:
         self.target = target_class
         self.confirmer.reset()
         self.cancel_requested = False
+        if start == 0:
+            self.visited = []       # a new search; a resumed one keeps what it has seen
         log = self.nav.get_logger()
         for i in range(start, len(self.points)):
             x, y = self.points[i]
@@ -114,8 +125,46 @@ class TargetSearch:
                 return result, i
             if result != TaskResult.SUCCEEDED:
                 log.warn(f'search point {i + 1} not reached ({result}), turning here instead')
-            self.nav.spin(spin_dist=self.spin_angle, time_allowance=int(self.spin_time))
-            result = self._wait()
+            result = self._look_around(x, y)
             if result in (FOUND, CANCELLED, TIMEOUT):
                 return result, i
-        return NOT_FOUND, len(self.points) - 1
+        return self._own_views(max(start, len(self.points)))
+
+    def _look_around(self, x, y):
+        self.visited.append((x, y))
+        self.nav.spin(spin_dist=self.spin_angle, time_allowance=int(self.spin_time))
+        return self._wait()
+
+    def _own_views(self, index):
+        """Search on from spots chosen on the costmap; index counts on after the fixed points."""
+        log = self.nav.get_logger()
+        while index < len(self.points) + self.max_views:
+            robot = self.pose()
+            try:
+                grid = Grid.from_costmap(self.nav.getGlobalCostmap())
+            except Exception as e:  # noqa: BLE001 - no costmap: nothing to choose from
+                log.warn(f'no global costmap for the next view ({e})')
+                break
+            if robot is None:
+                break
+            if not self.visited:
+                self.visited.append(robot[:2])
+            view = next_view(grid, robot, self.visited)
+            if view is None:
+                log.info('no spot nearby shows anything new: searched everything reachable')
+                break
+            x, y, yaw = view
+            log.info(f'own search view {index - len(self.points) + 1}/{self.max_views}: ({x:.2f}, {y:.2f})')
+            self.nav.goToPose(self._pose(x, y, yaw))
+            result = self._wait(drive=True)
+            if result in (FOUND, CANCELLED, TIMEOUT):
+                return result, index
+            if result != TaskResult.SUCCEEDED:
+                log.warn(f'view not reached ({result}), turning here instead')
+                here = self.pose()
+                x, y = here[:2] if here else (x, y)
+            result = self._look_around(x, y)
+            if result in (FOUND, CANCELLED, TIMEOUT):
+                return result, index
+            index += 1
+        return NOT_FOUND, index

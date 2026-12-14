@@ -12,4 +12,6 @@ them here; a missing file is logged and skipped, so the mission also runs withou
 | `repeat.wav` | speech_command, empty transcript | "Could you say that again?" |
 | `unknown.wav` | speech_command, unknown object | "I don't know that object." |
 
-Record: `arecord -f S16_LE -r 16000 -c 1 -d 3 found.wav`
+The files here are text-to-speech placeholders (Windows `System.Speech`, 16 kHz mono 16-bit), so
+the robot talks from day one. To use the team's voice instead, record over them:
+`arecord -f S16_LE -r 16000 -c 1 -d 3 found.wav`

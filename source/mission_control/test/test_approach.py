@@ -1,0 +1,28 @@
+import math
+
+from mission_control.approach import approach_poses, front_gap, gap_needed, spread
+from test_logic import grid
+
+
+def test_closest_safe_pose_faces_the_object():
+    cm = grid(walls=[(x / 10, 1.0) for x in range(-30, 30)])     # a wall 1 m north of the object
+    obj = {'x': 0.0, 'y': 0.0, 'size': 0.4, 'z': 0.4}
+    poses = approach_poses(cm, obj)
+    gap, x, y, yaw = poses[0]
+    assert gap == 0.25
+    assert math.isclose(front_gap((x, y, yaw), obj), 0.25, abs_tol=1e-6)
+    assert all(abs(py - 1.05) > 0.1 for _, _, py, _ in poses)   # none on the wall cells
+
+
+def test_low_objects_keep_more_distance():
+    assert gap_needed({'x': 0, 'y': 0, 'z': 0.03}) == 0.45
+    assert gap_needed({'x': 0, 'y': 0, 'z': 0.3}) == 0.25
+    assert gap_needed({'x': 0, 'y': 0}) == 0.25
+
+
+def test_spread_skips_poses_next_to_failed_ones():
+    poses = [(0.25, 1.0, 0.0, 0.0), (0.25, 0.95, 0.1, 0.0), (0.25, -1.0, 0.0, 0.0), (0.3, 0.0, 1.0, 0.0)]
+    got = spread(poses, (2.0, 0.0), count=4)
+    assert [p[1:3] for p in got] == [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0)]
+    again = spread(poses, (2.0, 0.0), tried=[poses[0]], count=1)
+    assert again[0][1:3] == (-1.0, 0.0)

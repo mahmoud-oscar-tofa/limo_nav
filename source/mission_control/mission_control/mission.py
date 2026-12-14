@@ -2,6 +2,14 @@
 
 IDLE -> COMMAND -> SEARCH -> LOCALIZE -> RETURN -> ALERT -> GUIDE -> APPROACH -> ARRIVED, or FAILED.
 
+"Go to this object" (/mission/goto, an object picked on the map in the app; JSON {"x", "y"[, "id",
+"class", "z", "size"]}): IDLE -> COMMAND -> DRIVE -> APPROACH -> ARRIVED. DRIVE goes with Nav2 to
+the closest safe pose facing the object (approach.py), trying up to 4 spread-out poses.
+
+APPROACH (both missions): LightNav-0 drives the last metres (vln/instruction + mpc/enable). If it
+does not answer within vln_wait s, or ends without getting the robot closer, Nav2 drives to the
+closest safe pose instead: the mission still ends next to the object.
+
 Runs as one loop on a nav2_simple_commander BasicNavigator node. Every wait spins that node, so the
 subscriptions (target class, target pose, user distance, VLN response) stay up to date. Each state
 is a method that returns the next state.
@@ -34,6 +42,7 @@ from rclpy.time import Time
 from std_msgs.msg import Bool, Empty, Float32, String
 from tf2_ros import Buffer, TransformException, TransformListener
 
+from mission_control.approach import approach_poses, front_gap, gap_needed, spread
 from mission_control.logic import cost_at, handover_pose, keep_up_wait, mean_position, nearest_of_class
 from target_search.progress import Progress
 from target_search.search import CANCELLED, FOUND, TIMEOUT, TargetSearch, load_points
@@ -53,7 +62,7 @@ class TooLong(Exception):
     """Raised inside any wait once the mission has run for mission_timeout."""
 
 
-ACTIVE = ('COMMAND', 'SEARCH', 'LOCALIZE', 'RETURN', 'ALERT', 'GUIDE', 'APPROACH')
+ACTIVE = ('COMMAND', 'SEARCH', 'LOCALIZE', 'RETURN', 'ALERT', 'GUIDE', 'DRIVE', 'APPROACH')
 
 
 class MissionControl:
@@ -62,6 +71,7 @@ class MissionControl:
         n = self.nav
         defaults = {
             'search_points': self._share('target_search', 'config/search_points_test_area.yaml'),
+            'max_views': 6,       # own search spots after the fixed points (target_search/viewpoints.py)
             'sound_dir': self._share('mission_control', 'sounds'),
             'map_frame': 'map', 'base_frame': 'base_link',
             'normal_speed': 0.5, 'guide_speed': 0.35,
@@ -70,6 +80,7 @@ class MissionControl:
             'keep_up_stop': 1.5, 'keep_up_resume': 1.0, 'realert_period': 10.0, 'user_timeout': 1.0,
             'turn_and_check': False, 'check_every': 3.0,
             'arrive_distance': 0.5, 'camera_offset': 0.17, 'approach_timeout': 30.0,
+            'use_vln': True, 'vln_wait': 3.0, 'min_gap': 0.25, 'low_gap': 0.45,
             'idle_after': 5.0,
             'mission_timeout': 600.0, 'goal_stuck_time': 30.0, 'goal_time': 180.0,
         }
@@ -80,6 +91,10 @@ class MissionControl:
         self.state = 'IDLE'
         self.target_class = None
         self.new_target = None
+        self.new_goto = None                   # an object picked on the map: {x, y[, id, class, z, size]}
+        self.goto = None                       # ... of the running mission; None: a find mission
+        self.target_xy = None
+        self.vln_heard = None                  # node time of the last vln/response
         self.cancel = False
         self.start_pose = None
         self.target_poses = deque(maxlen=200)  # (receive time, (x, y)) in the map frame
@@ -91,6 +106,8 @@ class MissionControl:
         self.objects = []                      # (class, x, y) of the object map, /objects
         self.paused = False                    # /safety/pause is on
         self.pause_hit = False                 # ... and it came during a mission state: leave that state
+        self.loc_state = None                  # /localization/status state; None: no relocalize node runs
+        self.loc_text = ''
 
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.state_pub = n.create_publisher(String, '/mission/state', latched)
@@ -99,11 +116,14 @@ class MissionControl:
         self.instr_pub = n.create_publisher(String, 'vln/instruction', 10)
         self.enable_pub = n.create_publisher(Bool, 'mpc/enable', 10)
         n.create_subscription(String, '/mission/target_class', self._on_target_class, 10)
+        n.create_subscription(String, '/mission/goto', self._on_goto, 10)
         n.create_subscription(PoseStamped, '/mission/target_pose', self._on_target_pose, 10)
         n.create_subscription(Float32, '/user/distance', self._on_user, 10)
         n.create_subscription(String, 'vln/response', self._on_vln_response, 10)
         n.create_subscription(Empty, '/mission/cancel', self._on_cancel, 10)
         n.create_subscription(Bool, '/safety/pause', self._on_pause, QoSProfile(
+            depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE))
+        n.create_subscription(String, '/localization/status', self._on_localization, QoSProfile(
             depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE))
         try:
             from vision_msgs.msg import Detection3DArray
@@ -114,7 +134,8 @@ class MissionControl:
         self.tf = Buffer()
         self.tf_listener = TransformListener(self.tf, n)
         self.param_client = n.create_client(SetParameters, '/controller_server/set_parameters')
-        self.search = TargetSearch(n, load_points(self.p('search_points')), in_range=self.target_in_range)
+        self.search = TargetSearch(n, load_points(self.p('search_points')), in_range=self.target_in_range,
+                                   pose=lambda: self.robot_pose(), max_views=int(self.p('max_views')))
 
     # ---------------------------------------------------------------- helpers
 
@@ -138,7 +159,10 @@ class MissionControl:
 
     def _end(self, result):
         """Remember how the mission ended (ARRIVED, FAILED or CANCELLED) on /mission/result."""
-        self.result = json.dumps({'target': self.target_class, 'result': result})
+        out = {'target': self.target_class, 'result': result}
+        if self.goto is not None:
+            out['object'] = self.goto.get('id')
+        self.result = json.dumps(out)
         self.result_pub.publish(String(data=self.result))
 
     def _on_target_class(self, msg):
@@ -149,6 +173,18 @@ class MissionControl:
             self.new_target = cls
         else:
             self.nav.get_logger().warn(f'ignoring target "{cls}": mission busy ({self.state})')
+
+    def _on_goto(self, msg):
+        try:
+            goto = json.loads(msg.data)
+            goto['x'], goto['y'] = float(goto['x']), float(goto['y'])
+        except (ValueError, KeyError, TypeError) as e:
+            self.nav.get_logger().warn(f'ignoring goto {msg.data!r}: {e}')
+            return
+        if self.state == 'IDLE':
+            self.new_goto = goto
+        else:
+            self.nav.get_logger().warn(f'ignoring goto: mission busy ({self.state})')
 
     def _on_target_pose(self, msg):
         if msg.header.frame_id in ('', self.p('map_frame')):
@@ -169,6 +205,7 @@ class MissionControl:
         self.user = (msg.data, self.now())
 
     def _on_vln_response(self, msg):
+        self.vln_heard = self.now()
         try:
             self.vln_stop = bool(json.loads(msg.data).get('stop', False))
         except (ValueError, AttributeError):
@@ -184,6 +221,37 @@ class MissionControl:
             self.pause_hit = True
             self.search.cancel()
         self.paused = msg.data
+
+    def _on_localization(self, msg):
+        try:
+            status = json.loads(msg.data)
+        except ValueError:
+            return
+        was_ok = self.localized()
+        self.loc_state, self.loc_text = status.get('state'), status.get('text', '')
+        if was_ok and not self.localized() and self.state in ACTIVE:
+            self.nav.get_logger().warn(f'localization {self.loc_state} ({self.loc_text}): holding until it is sure again')
+            self.pause_hit = True             # never drive on a pose that does not fit the map
+            self.search.cancel()
+
+    def localized(self):
+        """The pose fits the map (or nothing checks it: no relocalize node)."""
+        return self.loc_state in (None, 'localized')
+
+    def held(self):
+        return self.paused or not self.localized()
+
+    def wait_localized(self, timeout=60.0):
+        """At the start of a mission: wait until relocalize has found the robot on the map."""
+        if self.localized():
+            return True
+        self.log(f'waiting for the localization ({self.loc_state}: {self.loc_text})')
+        end = time.monotonic() + timeout
+        while not self.localized() and time.monotonic() < end:
+            rclpy.spin_once(self.nav, timeout_sec=0.1)
+            if self.cancel:
+                raise Cancelled()
+        return self.localized()
 
     def spin(self, seconds=0.05):
         """Process callbacks for a moment; raise Cancelled on /mission/cancel, Paused on a pause,
@@ -310,6 +378,8 @@ class MissionControl:
                     nxt = self.on_pause()
                 except Cancelled:
                     nxt = self.on_cancel()
+                except TooLong:
+                    nxt = self.fail(f'gave up after {self.p("mission_timeout"):.0f} s')
             except Cancelled:
                 nxt = self.on_cancel()
             except TooLong:
@@ -325,13 +395,20 @@ class MissionControl:
     def state_idle(self):
         self.cancel = False
         self.pause_hit = False
-        while self.new_target is None:
+        while self.new_target is None and self.new_goto is None:
             rclpy.spin_once(self.nav, timeout_sec=0.1)
-        self.target_class, self.new_target = self.new_target, None
+        if self.new_goto is not None:
+            self.goto, self.new_goto = self.new_goto, None
+            self.target_class = self.goto.get('class') or 'object'
+        else:
+            self.goto = None
+            self.target_class, self.new_target = self.new_target, None
         return 'COMMAND'
 
     def state_command(self):
         self.target_poses.clear()       # poses of an earlier target do not count
+        if not self.wait_localized():
+            return self.fail(f'not localized: {self.loc_text}', go_home=False)
         pose = None
         for _ in range(10):
             pose = self.robot_pose()
@@ -348,6 +425,10 @@ class MissionControl:
         self.set_speed(self.p('normal_speed'))
         self.log(f'target "{self.target_class}", start pose ({pose[0]:.2f}, {pose[1]:.2f}, {pose[2]:.2f})')
         self.look_around(pose)
+        if self.goto is not None:
+            self.target_xy = (self.goto['x'], self.goto['y'])
+            self.log(f'go to {self.target_class} at ({self.target_xy[0]:.2f}, {self.target_xy[1]:.2f})')
+            return 'DRIVE'
         known = nearest_of_class(self.objects, self.target_class, pose[:2])
         if known is not None:
             self.target_xy = known
@@ -408,6 +489,40 @@ class MissionControl:
         if self.go_to(*self.start_pose):
             return 'ALERT'
         return self.fail('blocked on the way back', go_home=False)
+
+    def state_drive(self):
+        """Nav2 to the closest safe pose facing the object."""
+        if self.drive_close():
+            return 'APPROACH'
+        return self.fail(f'no reachable pose next to the {self.target_class}', go_home=False)
+
+    def target_obj(self):
+        obj = dict(self.goto or {})
+        obj['x'], obj['y'] = self.target_xy
+        return obj
+
+    def drive_close(self, tries=4):
+        """goToPose to the closest safe poses facing the target, up to `tries` spread-out ones,
+        recomputed from the latest costmap after each failure. True once one is reached."""
+        failed = []
+        obj = self.target_obj()
+        while len(failed) < tries:
+            try:
+                costmap = self.nav.getGlobalCostmap()
+            except Exception as e:  # noqa: BLE001
+                self.nav.get_logger().warn(f'no global costmap ({e})')
+                return False
+            robot = self.robot_pose() or self.start_pose
+            goals = spread(approach_poses(costmap, obj, self.p('min_gap'), self.p('low_gap')), robot[:2], failed, count=1)
+            if not goals:
+                self.nav.get_logger().warn('no safe pose left next to the object')
+                return False
+            gap, x, y, yaw = goals[0]
+            self.log(f'approach pose ({x:.2f}, {y:.2f}), {gap:.2f} m from the {self.target_class}')
+            if self.go_to(x, y, yaw, tries=1):
+                return True
+            failed.append(goals[0])
+        return False
 
     def state_alert(self):
         self.play('found.wav')
@@ -490,23 +605,61 @@ class MissionControl:
         self.log(f'user close again ({self.user_distance():.2f} m), resuming')
 
     def state_approach(self):
+        # LightNav-0 is told "Go to the <class> in front": a spot picked on the map has no class
+        named = self.target_class not in (None, '', 'object')
+        if not named:
+            self.log('a spot on the map, not an object: Nav2 approach')
+        if self.p('use_vln') and named and self.vln_approach():
+            return 'ARRIVED'
+        if self.close_enough():
+            self.log('already as close as is safe')
+            return 'ARRIVED'
+        self.log('Nav2 approach')
+        if self.drive_close():
+            return 'ARRIVED'
+        return self.fail(f'could not get close to the {self.target_class}', go_home=False)
+
+    def vln_approach(self):
+        """LightNav-0 drives the last metres. True when it ended next to the object; False when it
+        does not answer within vln_wait s or ends farther than it started (Nav2 then takes over)."""
         self.vln_stop = False
+        start = self.now()
+        self.vln_heard = None
+        robot = self.robot_pose()
+        gap0 = front_gap(robot, self.target_obj()) if robot and self.target_xy else None
         self.instr_pub.publish(String(data=INSTRUCTION.format(self.target_class)))
         self.enable_pub.publish(Bool(data=True))
-        deadline = self.now() + self.p('approach_timeout')
+        deadline = start + self.p('approach_timeout')
         reason = 'timeout'
-        while self.now() < deadline:
-            if self.vln_stop:
-                reason = 'stop flag'
-                break
-            d = self.object_distance()
-            if d is not None and d <= self.p('arrive_distance'):
-                reason = f'object {d:.2f} m away'
-                break
-            self.spin(0.1)
-        self.stop_vln()
-        self.log(f'approach finished: {reason}')
-        return 'ARRIVED'
+        try:
+            while self.now() < deadline:
+                if self.vln_heard is None and self.now() - start > self.p('vln_wait'):
+                    self.nav.get_logger().warn(f'LightNav-0 did not answer in {self.p("vln_wait"):.0f} s')
+                    return False
+                if self.vln_stop:
+                    reason = 'stop flag'
+                    break
+                d = self.object_distance()
+                if d is not None and d <= self.p('arrive_distance'):
+                    reason = f'object {d:.2f} m away'
+                    break
+                self.spin(0.1)
+        finally:
+            self.stop_vln()
+        self.log(f'LightNav-0 approach finished: {reason}')
+        robot = self.robot_pose()
+        if gap0 is not None and robot is not None and front_gap(robot, self.target_obj()) > gap0 + 0.1:
+            self.nav.get_logger().warn('LightNav-0 ended farther from the object than it started')
+            return False
+        return True
+
+    def close_enough(self):
+        """The robot's front is within the object's safe gap (+ 0.15 m) of it."""
+        robot = self.robot_pose()
+        if robot is None or self.target_xy is None:
+            return False
+        obj = self.target_obj()
+        return front_gap(robot, obj) <= gap_needed(obj, self.p('min_gap'), self.p('low_gap')) + 0.15
 
     def object_distance(self):
         """Distance from the camera to the latest target pose (≤ 1 s old), or None."""
@@ -560,10 +713,12 @@ class MissionControl:
         self.stop_vln()
         self.log('paused')
         self.pause_hit = False
-        while self.paused:
+        while self.held():
             rclpy.spin_once(self.nav, timeout_sec=0.1)
             if self.cancel:
                 raise Cancelled()
+            if self.deadline is not None and self.now() > self.deadline:
+                raise TooLong()
         self.pause_hit = False
         self.log('resumed')
 

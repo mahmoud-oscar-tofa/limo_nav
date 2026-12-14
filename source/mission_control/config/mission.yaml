@@ -20,4 +20,8 @@ mission_control:
     arrive_distance: 0.5       # m from the camera to the object
     camera_offset: 0.17        # m, camera ahead of base_link
     approach_timeout: 30.0     # s
+    use_vln: true              # LightNav-0 final approach; false or silent -> Nav2 approach
+    vln_wait: 3.0              # s without vln/response -> LightNav-0 is not running, Nav2 approach
+    min_gap: 0.25              # m, front edge to object: the collision monitor stops at 0.20 m
+    low_gap: 0.45              # m, objects below the LiDAR (only the depth camera sees them)
     idle_after: 5.0            # s in ARRIVED / FAILED before accepting a new command

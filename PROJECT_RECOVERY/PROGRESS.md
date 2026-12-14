@@ -77,3 +77,5 @@ The [black-box round trip and real dashboard](experiments/EXP_BOX_RETURN_026/pro
 ## 14 December 2026 · [hallway monitor](experiments/EXP_HALLWAY_032/procedure.md)
 
 18:24 local · Added display-only sensor and telemetry modes. Synthetic integration and browser checks passed. Mahmoud will run the physical test.
+
+**14 December 2026 · [operator hallway observation](experiments/EXP_HALLWAY_033/procedure.md).** 18:35 China time · Analyzed the operator run in isolation and fixed per-frame range logging for future sessions. 34 integration tests passed.

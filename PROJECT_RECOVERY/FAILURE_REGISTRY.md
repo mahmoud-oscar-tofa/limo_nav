@@ -49,3 +49,5 @@ Porting issue on limo003520. Earlier LeLaN paths are unavailable and the local T
 ## 14 December 2026 · [hallway monitor](experiments/EXP_HALLWAY_032/procedure.md)
 
 Early relay shutdown interrupted ROS subscription creation after the idle marker. Deferred that marker until subscriptions exist and verified immediate shutdown without devices.
+
+**14 December 2026 · [operator hallway observation](experiments/EXP_HALLWAY_033/procedure.md).** Raw detections replaced depth-enriched rows in the 032 JSON log. Store both separately and test serialization. Prior ranges require operator screenshots or exports.

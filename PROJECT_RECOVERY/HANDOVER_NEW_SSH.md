@@ -1,5 +1,7 @@
 # Resume LIMO-NAV from a new SSH or Codex session
 
+**14 December 2026 · [operator hallway observation](experiments/EXP_HALLWAY_033/procedure.md).** Mahmoud ran the monitor on limo003520. Use the revised logger on the next launch and compare removal and replacement with the camera fixed. Avoid changing the occupied checkout during a run.
+
 **14 December · [hallway monitor](experiments/EXP_HALLWAY_032/procedure.md).** Use the new stationary launcher on limo003520. Mahmoud runs the camera and LiDAR himself. The next check is an empty hallway, visible box and removal comparison. The monitor has device-free validation only.
 
 **14 December 2026 · limo003520.** [EXP_SCENE_031](experiments/EXP_SCENE_031/procedure.md) verified a single camera capture and offline NanoOWL queries on a different Jetson. Follow its setup and fixture instructions for this unit. Previous LeLaN paths and engine identity differ. Next check a named object against distractors and absence, then verify this unit’s depth and LiDAR. No motion approval carries over.

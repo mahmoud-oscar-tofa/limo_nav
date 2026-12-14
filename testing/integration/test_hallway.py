@@ -35,6 +35,15 @@ class Display(unittest.TestCase):
         depth[:] = 0
         self.assertNotIn('range', h.candidates(rows, labels, depth, (520, 520, 320, 240))[0])
 
+    def test_log_preserves_raw_rows_and_measured_candidates(self):
+        raw = dict(rows=[dict(query='box', score=.31, xyxy=[10, 4, 90, 51])], digest='abc')
+        record = dict(stamp='123', ms=79, rows=[dict(range=3.83, bearing=-3.)], jpg='private')
+        saved = json.loads(json.dumps(h.detection_log(record, raw, 1, ['box'], 140)))
+        self.assertEqual(saved['rows'], raw['rows'])
+        self.assertEqual(saved['candidates'], record['rows'])
+        self.assertEqual(saved['frame_age_at_result_ms'], 140)
+        self.assertNotIn('jpg', saved)
+
     def test_scanner_coordinates(self):
         scan = SimpleNamespace(header=SimpleNamespace(frame_id='laser_link'),
                                ranges=[1., 2., math.nan, math.inf, 0.], range_min=.05,

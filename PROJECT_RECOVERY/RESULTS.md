@@ -82,3 +82,5 @@ One physical frame on limo003520 returned 10 raw proposals across 8 prompts. Bes
 ## 14 December 2026 · [hallway monitor](experiments/EXP_HALLWAY_032/procedure.md)
 
 Uniform RGB8 inputs, resident GPU worker, zero proposals. Three host round trips took 723, 74 and 103 ms. No physical scene or motion.
+
+**14 December 2026 · [operator hallway observation](experiments/EXP_HALLWAY_033/procedure.md).** 291/448 samples passed 0.31 in the box region. The worker median and p95 were 79 and 82 ms. A displayed sample exceeded the 250 ms age budget.

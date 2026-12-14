@@ -32,3 +32,5 @@ Mahmoud clarified that the black box was an example. Keep the existing rehearsal
 ## 14 December 2026 · [hallway monitor](experiments/EXP_HALLWAY_032/procedure.md)
 
 Separate camera-relative candidates from LiDAR and same-frame map overlays. The monitor has no return channel to the mission. Keep the navigation filter independent of the display score slider.
+
+**14 December 2026 · [operator hallway observation](experiments/EXP_HALLWAY_033/procedure.md).** Preserve raw rows and add measured candidates and result age separately. Display filter comparisons do not change navigation criteria.

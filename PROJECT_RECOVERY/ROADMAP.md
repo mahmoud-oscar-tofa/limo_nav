@@ -24,3 +24,5 @@ Critical path: recover the author weights in parallel with a reviewed sensor/gua
 ## 14 December 2026 · [hallway monitor](experiments/EXP_HALLWAY_032/procedure.md)
 
 Next record operator-observed present, distractor and removal cases in a separate stationary experiment on limo003520. Chassis commissioning remains open.
+
+**14 December 2026 · [operator hallway observation](experiments/EXP_HALLWAY_033/procedure.md).** The first operator view showed a visible box and live LiDAR. Next check labeled absence, replacement, range and freshness before drawing broader conclusions.

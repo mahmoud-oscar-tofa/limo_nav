@@ -230,6 +230,13 @@ def relay(board, sock):
             board.error(topic, error)
 
 
+def detection_log(record, result, generation, labels, frame_age_ms):
+    # Keep the original raw rows contract for 032 readers. The UI rows carry depth.
+    return dict(stamp=record['stamp'], generation=generation, prompts=labels,
+                ms=record['ms'], frame_age_at_result_ms=frame_age_ms,
+                rows=result['rows'], digest=result['digest'], candidates=record['rows'])
+
+
 def detect(board, process):
     def receive(timeout):
         if not select.select([process.stdout], [], [], timeout)[0]:
@@ -262,7 +269,8 @@ def detect(board, process):
                 raise ValueError('Frame checksum mismatch')
             rows = candidates(result['rows'], labels, depth, k)
             record = dict(stamp=str(last), rows=rows, ms=ms)
-            print(json.dumps(dict(record, generation=generation, prompts=labels, **result)), file=out, flush=True)
+            logged = detection_log(record, result, generation, labels, round(1000*(clock()-start)))
+            print(json.dumps(logged, allow_nan=False), file=out, flush=True)
             record['jpg'] = picture(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
             with board.lock:
                 if generation == board.generation:

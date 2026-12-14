@@ -1,7 +1,7 @@
 """Navigation services for the commissioned classroom base; the supervisor owns hardware bring-up."""
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import GroupAction, IncludeLaunchDescription
+from launch.actions import ExecuteProcess, GroupAction, IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import SetRemap
 from pathlib import Path
@@ -25,13 +25,23 @@ def generate_launch_description():
             or costmap['track_unknown_space'] is not True
             or settings['planner_server']['ros__parameters']['GridBased']['allow_unknown'] is not False):
         raise ValueError('Prepare a new online mapping overlay with unknown travel disabled')
+    # Each Jazzy behavior creates its own velocity publisher. The course BT
+    # requires only Wait and Spin. Do not expose backup or drive-on-heading.
+    settings['behavior_server']['ros__parameters']['behavior_plugins'] = ['spin', 'wait']
+    # At 0.30 rad/s even an unobstructed half turn takes over ten seconds.
+    settings['controller_server']['ros__parameters']['progress_checker']['movement_time_allowance'] = 18.0
+    import tempfile
+    with tempfile.NamedTemporaryFile(mode='w', suffix='.yaml', delete=False) as config:
+        yaml.safe_dump(settings, config)
     return LaunchDescription([
+        ExecuteProcess(cmd=['/usr/bin/python3','-B',str(Path(__file__).with_name('speed_gate.py'))],
+                       output='screen'),
         include('limo_safety','safety.launch.py'),
         include('limo_mapping','mapping.launch.py'),
         # Only the Nav2 group sees this remap. Automatic bump recovery cannot send
         # reverse commands into the physical mux. The independent obstacle monitor stays active.
         GroupAction([
             SetRemap(src='/nav/recovery_cmd_vel',dst='/course/unrouted_recovery'),
-            include('limo_nav2','nav2.launch.py',params_file='/course/nav2.yaml'),
+            include('limo_nav2','nav2.launch.py',params_file=config.name,cmd_vel='/course/smoothed'),
         ]),
     ])

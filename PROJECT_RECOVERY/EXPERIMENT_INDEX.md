@@ -1,5 +1,7 @@
 # Experiment index
 
+**14 December 2026 · [EXP_NAV_049](experiments/EXP_NAV_049/procedure.md).** Installed Nav2 search, dashboard limits and cancellation, passive wheel feedback and live stationary mapping.
+
 **14 December 2026 · [EXP_COMPOSE_048](experiments/EXP_COMPOSE_048/procedure.md).** Jetson Compose sessions, combined logs, real stationary sensors and isolated software checks.
 
 **14 December 2026 · [EXP_SAFETY_047](experiments/EXP_SAFETY_047/procedure.md).** Integrated safety nodes in the network-disabled driver bench.

@@ -4,7 +4,8 @@ from collections import Counter, deque
 import json
 import math
 from pathlib import Path
-from mission_stop import STOP
+from mission_stop import STOP, read_limit
+import speed_gate
 import signal
 import sys
 import time
@@ -22,7 +23,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.signals import SignalHandlerOptions
 from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
-from std_msgs.msg import Bool, String
+from std_msgs.msg import Bool, String, UInt16
 from tf2_ros import Buffer, TransformListener
 
 from final_course import MAX_RADIUS, distance, run_course
@@ -36,8 +37,9 @@ ROUTE = {
     '/cmd_vel_safe': (['cmd_vel_guard'], ['limo_base']),
     '/cmd_vel': (['collision_monitor'], ['cmd_vel_guard']),
     '/cmd_vel_mux': (['twist_mux','cmd_vel_watchdog'], ['collision_monitor','cmd_vel_watchdog']),
-    '/cmd_vel_nav': (['controller_server','behavior_server'], ['velocity_smoother']),
-    '/nav/nav2_cmd_vel': (['velocity_smoother'], ['twist_mux']),
+    '/cmd_vel_nav': (['controller_server','behavior_server','behavior_server'], ['velocity_smoother']),
+    speed_gate.INPUT: (['velocity_smoother'], ['course_speed_gate']),
+    '/nav/nav2_cmd_vel': (['course_speed_gate'], ['twist_mux']),
 }
 
 
@@ -86,6 +88,10 @@ class Mission:
         self.last_xy = None
         self.deadline = math.inf
         self.stop_pub = self.state_pub = None
+        self.limit_pub = None
+        self.next_limit = 0.
+        self.limit_ack = None
+        self.node.create_subscription(UInt16,speed_gate.APPLIED,self.applied_limit,1)
         self.pending = None
         self.active = None
         self.armed = False
@@ -95,10 +101,11 @@ class Mission:
         self.latched = QoSProfile(depth=1,durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.map_opened = self.now()
         self.map_sources_ok = False
+        self.scan_verified = None
         self.nav_destination = None
         self.node.create_subscription(OccupancyGrid, LIVE_MAP if self.requested else '/map',
                                       self.on_map, self.latched)
-        self.node.create_subscription(LaserScan,'/scan',lambda m:self.latest.update(scan=m),qos_profile_sensor_data)
+        self.node.create_subscription(LaserScan,'/scan',self.on_scan,qos_profile_sensor_data)
         self.node.create_subscription(Odometry,'/odom',self.odom,qos_profile_sensor_data)
         self.observation_topic = SEARCH_TOPIC if self.requested else '/mission/box_observations'
         self.node.create_subscription(String, self.observation_topic, self.vision, 1)
@@ -108,6 +115,22 @@ class Mission:
         self.node.create_subscription(Bool,'/safety/estop',self.local_stop,1)
         for t in ('remote_estop','pause'):
             self.node.create_subscription(Bool,'/safety/'+t,lambda m,key=t:self.stop_status(key,m.data),self.latched)
+
+    def applied_limit(self,msg,info):
+        if not self.armed:
+            return
+        age = (time.time_ns()-info['source_timestamp'])/1e9
+        if not speed_gate.valid(msg.data) or not 0 <= age < LIMITS.max_age_s:
+            self.latest['gate_fault'] = True
+        else:
+            self.limit_ack = time.monotonic()-age
+
+    def on_scan(self, msg):
+        self.latest['scan'] = msg
+        if self.armed:
+            reason = self.scan_issue()
+            if reason:
+                self.latest['scan_fault'] = reason
 
     def on_map(self, msg):
         if self.requested:
@@ -183,7 +206,8 @@ class Mission:
     def check_route(self):
         if time.monotonic()-self.route_time >= .5:
             self.route_time = time.monotonic()
-            self.route_ok = True
+            self.route_ok = ([p.node_name for p in self.node.get_publishers_info_by_topic(
+                speed_gate.APPLIED)] == ['course_speed_gate'])
             if self.requested:
                 self.map_sources_ok = all(
                     [pub.node_name for pub in self.node.get_publishers_info_by_topic(topic)] == [name]
@@ -214,12 +238,27 @@ class Mission:
         if self.params_future is None and self.guard.service_is_ready() and time.monotonic()-self.limit_time > .5:
             self.params_future=self.guard.call_async(GetParameters.Request(names=['max_linear','max_angular','timeout']))
 
+    def scan_issue(self):
+        scan=self.latest.get('scan')
+        if scan is None or not self.fresh(stamp(scan)) or scan.header.frame_id!=LIMITS.expected_scan_frame:
+            return 'missing, misframed or stale LiDAR'
+        elif scan is not self.scan_verified:
+            fields={k:getattr(scan,k) for k in ('angle_min','angle_max','angle_increment','range_min','range_max')}
+            _,reason=sector(dict(fields,frame_id=scan.header.frame_id,ranges_m=list(scan.ranges)),LIMITS,True)
+            if reason: return reason
+            else: self.scan_verified = scan
+        return None
+
     def issues(self):
         reasons=[]
         self.check_route()
         if self.requested and (self.latest.get('bad_observation') or
                                self.node.count_publishers(self.observation_topic) != 1):
             reasons.append('invalid search observation or nonexclusive source')
+        if self.armed and (self.latest.get('gate_fault') or
+                (self.limit_ack is None and time.monotonic()-self.arm_time > 1.) or
+                (self.limit_ack is not None and time.monotonic()-self.limit_ack>LIMITS.max_age_s)):
+            reasons.append('speed gate stopped or acknowledgement stale')
         if self.supervised:
             if (self.supervisor_dir/STOP).exists(): reasons.append('dashboard stop requested')
             try: age=time.time()-(self.supervisor_dir/'heartbeat').stat().st_mtime
@@ -237,13 +276,8 @@ class Mission:
                 reasons.append('exclusive online SLAM and live map sources unavailable')
             if self.map is None or not current_grid(stamp(self.map), self.map_opened, self.now()):
                 reasons.append('waiting for an updated /map_live grid from this session')
-        scan=self.latest.get('scan')
-        if scan is None or not self.fresh(stamp(scan)) or scan.header.frame_id!=LIMITS.expected_scan_frame:
-            reasons.append('missing, misframed or stale LiDAR')
-        else:
-            fields={k:getattr(scan,k) for k in ('angle_min','angle_max','angle_increment','range_min','range_max')}
-            _,reason=sector(dict(fields,frame_id=scan.header.frame_id,ranges_m=list(scan.ranges)),LIMITS,True)
-            if reason: reasons.append(reason)
+        issue = self.latest.get('scan_fault') or self.scan_issue()
+        if issue: reasons.append(issue)
         odom=self.latest.get('odom')
         if odom is None or not self.fresh(stamp(odom)): reasons.append('fresh wheel odometry unavailable')
         elif not all(math.isfinite(v) for v in (odom.pose.pose.position.x,odom.pose.pose.position.y,
@@ -265,8 +299,18 @@ class Mission:
     def tick(self):
         rclpy.spin_once(self.node,timeout_sec=.01)
         if self.armed:
+            # Drain a bounded burst of TF, odometry and image callbacks before
+            # expensive graph queries. Stops and scan faults latch on receipt.
+            deadline = time.monotonic()+.005
+            while time.monotonic()<deadline and not (self.latest.get('scan_fault')
+                    or self.latest.get('stop_during_run') or self.latest.get('bad_observation')):
+                rclpy.spin_once(self.node,timeout_sec=.001)
             reasons=self.issues()
             if reasons: raise RuntimeError(', '.join(reasons))
+            if self.limit_pub is not None and time.monotonic() >= self.next_limit:
+                limit = read_limit(self.supervisor_dir) if self.supervised else 80
+                self.limit_pub.publish(UInt16(data=limit))
+                self.next_limit = time.monotonic()+.04
 
     def map_points(self, obs):
         t=self.tf.lookup_transform('map',obs['frame'],Time(nanoseconds=obs['rgb_stamp_ns'])).transform
@@ -281,16 +325,21 @@ class Mission:
         return result
 
     def aligned_view(self):
+        failure = None
         for obs in reversed(self.views):
             if not self.fresh(obs['stamp_ns']): continue
             if obs.get('error'): raise ValueError(obs['error'])
             if self.requested and not self.fresh(obs['rgb_stamp_ns']):
                 raise ValueError('invalid color timestamp')
             try: points=self.map_points(obs)
-            except Exception:
+            except Exception as exc:
+                failure = str(exc)[:300]
                 # The corresponding TF may still be in the local DDS queue.
                 continue
             return (obs['rgb_stamp_ns'] if self.requested else obs['stamp_ns']), points
+        if self.armed:
+            log('alignment_loss', last_error=failure,
+                ages_ms=[(self.now()-v['stamp_ns'])/1e6 for v in list(self.views)[-4:]])
         raise ValueError('fresh registered RGB-D box observation with acquisition-time TF unavailable')
 
     def observe(self):
@@ -449,6 +498,8 @@ class Mission:
         return self.execute_approved()
 
     def execute_approved(self):
+        if self.limit_pub is None:
+            self.limit_pub=self.node.create_publisher(UInt16,speed_gate.TOPIC,1)
         self.stop_pub=self.node.create_publisher(Bool,'/safety/remote_estop',self.latched)
         self.state_pub=self.node.create_publisher(String,'/mission/state',1)
         receivers=self.node.get_subscriptions_info_by_topic('/safety/remote_estop')
@@ -457,6 +508,8 @@ class Mission:
         odom=self.latest['odom'].twist.twist
         if abs(odom.linear.x)>.01 or abs(odom.angular.z)>.03: raise ValueError('chassis moving before start')
         self.stationary_start_travel = self.travel
+        self.limit_ack = None
+        self.arm_time = time.monotonic()
         self.armed=True
         self.deadline=time.monotonic()+180
         try:
@@ -470,6 +523,7 @@ class Mission:
             self.fail_stop()
             raise
         self.armed=False
+        self.limit_pub.publish(UInt16(data=0))
         return 0 if outcome == 'found' else 3
 
 

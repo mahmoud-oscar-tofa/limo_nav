@@ -1,5 +1,7 @@
 # Session log · 11 Dec 2026 · Asia/Shanghai
 
+**14 December 2026 · [EXP_NAV_049](experiments/EXP_NAV_049/procedure.md).** Ran installed Nav2 and SLAM on a virtual chassis and separately mapped with live read-only sensors. The hidden-corner simulation returned home. No physical driving.
+
 **14 December 2026 · [EXP_COMPOSE_048](experiments/EXP_COMPOSE_048/procedure.md).** Tested the Compose launcher twice on stationary LM-003520 and verified explicit stop, timeout and private logging.
 
 **14 December 2026 · [EXP_SAFETY_047](experiments/EXP_SAFETY_047/procedure.md).** Integrated the installed safety launch into the private chassis test.

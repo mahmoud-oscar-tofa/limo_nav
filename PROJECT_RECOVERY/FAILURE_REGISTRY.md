@@ -1,5 +1,7 @@
 # Failure registry
 
+**14 December 2026 · [EXP_NAV_049](experiments/EXP_NAV_049/procedure.md).** Identified extra behavior publishers, TF backlog, sweep yaw accumulation and serial packet loss. Real turn clearance, timing, mount calibration and chassis stopping are unresolved.
+
 **14 December 2026 · [EXP_COMPOSE_048](experiments/EXP_COMPOSE_048/procedure.md).** Fixed GPU hostname and duplicate camera removal. Camera property 2035 and LiDAR checksum errors recurred during streaming.
 
 **14 December 2026 · [EXP_SAFETY_047](experiments/EXP_SAFETY_047/procedure.md).** Discovery, a missed brief watchdog stimulus and a monitor shutdown crash required fixture changes.

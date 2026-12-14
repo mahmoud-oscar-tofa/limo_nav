@@ -42,6 +42,7 @@ docker run --rm --init --pull never --runtime runc "${net[@]}" --ipc private --r
     --mount "type=bind,src=$stack,dst=/course,readonly" \
     --mount "type=bind,src=$cyclone,dst=/cyclone,readonly" \
     --mount "type=bind,src=$here/final_navigation.launch.py,dst=/final_navigation.launch.py,readonly" \
+    --mount "type=bind,src=$here/speed_gate.py,dst=/speed_gate.py,readonly" \
     --mount "type=bind,src=$here/chassis_nodes.py,dst=/chassis_nodes.py,readonly" \
     --entrypoint /bin/bash "$image" \
     -ec 'source /opt/ros/jazzy/setup.bash; source /opt/limo_ws/install/local_setup.bash

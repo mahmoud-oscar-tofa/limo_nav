@@ -1,5 +1,6 @@
 """Loopback-only perception dashboard. Read-only telemetry, no navigation client."""
 import argparse
+from collections import Counter
 import mission_stop
 import robot_profile
 import base64
@@ -23,6 +24,7 @@ import time
 import cv2
 import numpy as np
 
+from course_clearance import LIMITS, ScanClearance
 from course_sensors import sensor_lease, stop
 from final_vision import RGB, DEPTH, INFO, pixels, stamp
 from inspect_scene import check, EXP
@@ -122,7 +124,12 @@ def lidar(msg):
 class Board:
     def __init__(self, mode, target, seconds, folder):
         self.lock = threading.RLock()
+        self.depth_sink = None
+        self.map_requested = False
+        self.scan_sink = None
+        self.observation_sink = None
         self.stop_enabled = False
+        self.controls = None
         self.quick = mode == 'hallway' and seconds == STATIONARY_SECONDS
         self.ready_at = None
         self.check_at = None
@@ -135,6 +142,8 @@ class Board:
         self.last_preview = 0
         self.generation = 0
         self.errors = {}
+        self.turn_checks = Counter()
+        self.clearance = ScanClearance()
         self.worker = 'Loading model'
         self.set_target(target)
         self.closed = threading.Event()
@@ -193,7 +202,8 @@ class Board:
             now = clock()
             countdown = self.quick and self.readiness is None
             deadline = self.check_at if countdown else self.until
-            return dict(stop=mission_stop.status() if self.stop_enabled else None,
+            return dict(mapping=self.map_requested,stop=mission_stop.status(self.controls) if self.stop_enabled else None,
+                        limit=mission_stop.limit_status(self.controls) if self.stop_enabled else None,
                         mode=self.mode, host=os.uname().nodename, worker=self.worker,
                         target=self.target, generation=self.generation, errors=dict(self.errors),
                         seconds=None if deadline is None else max(0, math.ceil(deadline-now)),
@@ -293,11 +303,33 @@ def relay(board, sock):
             else:
                 _, msg = bridge.decode(meta, data)
                 if topic == '/scan':
-                    board.push('scan', lidar(msg), source_age(msg))
+                    scan = lidar(msg)
+                    sink = board.scan_sink
+                    if sink is not None:
+                        sink(msg)
+                    age = source_age(msg)
+                    if board.mode == 'hallway':
+                        fields = {k:getattr(msg,k) for k in ('angle_min','angle_max','angle_increment','range_min','range_max')}
+                        board.clearance.observe(dict(fields,frame_id=msg.header.frame_id,
+                                                     ranges_m=list(msg.ranges)),stamp(msg))
+                        issue = board.clearance.last_veto
+                        nearest = min((d for d in msg.ranges if msg.range_min<=d<=msg.range_max),
+                                      default=None)
+                        if age > LIMITS.max_age_s:
+                            issue = 'stale_scan'
+                        scan.update(turn_issue=issue,nearest=nearest,stop_range=LIMITS.stop_range_m)
+                        board.turn_checks[issue or 'clear'] += 1
+                        if sum(board.turn_checks.values()) % 50 == 1:
+                            print(json.dumps(dict(event='turn_clearance',counts=dict(board.turn_checks),
+                                                  nearest_m=nearest)), flush=True)
+                    board.push('scan', scan, age)
                 elif topic == RGB:
                     rgb, depth, intrinsics = rgbd(msg, recent[DEPTH], recent[INFO])
+                    if board.depth_sink is not None:
+                        board.depth_sink(recent[DEPTH], recent[INFO])
                     age = source_age(msg)
-                    board.frame = (clock()-age, stamp(msg), rgb, depth, intrinsics)
+                    board.frame = (clock()-age, stamp(msg), rgb, depth, intrinsics,
+                                   msg.header.frame_id, stamp(recent[DEPTH]))
                     with board.lock:
                         if ('vision' not in board.channels or board.worker != 'Ready') and clock()-board.last_preview > .3:
                             board.last_preview = clock()
@@ -336,9 +368,9 @@ def detect(board, process):
             current = board.frame
             if current is None or current[1] == last or clock()-current[0] > .5:
                 continue
-            start, last, rgb, depth, k = current
+            start, last, rgb, depth, k, optical_frame, depth_stamp = current
             with board.lock:
-                generation, labels = board.generation, board.labels
+                generation, labels, target = board.generation, board.labels, board.target
             raw = rgb.tobytes()
             begin = clock()
             process.stdin.write(json.dumps(labels).encode()+b'\n'+raw)
@@ -349,6 +381,18 @@ def detect(board, process):
             ms = round(1000*(clock()-begin))
             if hashlib.sha256(raw).hexdigest() != result['digest']:
                 raise ValueError('Frame checksum mismatch')
+            sink = board.observation_sink
+            if sink is not None:
+                from final_vision import optical_points
+                from search_perception import regions
+                obs = dict(frame=optical_frame, stamp_ns=min(last,depth_stamp), rgb_stamp_ns=last,
+                           target=target, points=[], scores=[])
+                try:
+                    matches = regions(rgb,target,result['rows'])
+                    obs.update(points=optical_points(rgb,depth,k,matches),scores=[m['score'] for m in matches])
+                except ValueError as error:
+                    obs['error'] = str(error)
+                sink(obs)
             rows = candidates(result['rows'], labels, depth, k)
             record = dict(stamp=str(last), rows=rows, ms=ms)
             logged = detection_log(record, result, generation, labels, round(1000*(clock()-start)))
@@ -410,6 +454,11 @@ def setup(board, stack):
     if board.mode == 'hallway':
         stack.enter_context(sensor_lease())
         def verify(stage):
+            if stage == 'release':
+                deadline = clock()+5
+                while clock()<deadline and not all(Path('/sys/class/video4linux/video'+str(n)).exists()
+                                                    for n in (0,1)):
+                    time.sleep(.1)
             status = preflight(os.uname().nodename)
             (board.folder/(stage+'.json')).write_text(json.dumps(status))
         verify('before')
@@ -512,11 +561,22 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         if self.path == '/stop' and self.server.board.stop_enabled:
             try:
-                mission_stop.request()
+                mission_stop.request(self.server.board.controls)
                 return self.send(b'{"requested":true}')
             except (OSError, RuntimeError):
                 return self.send(b'{"requested":false}', status=503)
-        if self.path != '/target':
+        if self.path == '/speed' and self.server.board.stop_enabled:
+            try:
+                n = int(self.headers.get('Content-Length', 0))
+                if not 0 < n <= 8:
+                    raise ValueError('Invalid request length')
+                value = json.loads(self.rfile.read(n))
+                mission_stop.set_limit(value, self.server.board.controls)
+                print(json.dumps(dict(event='requested_limit',mm_s=value)), flush=True)
+                return self.send(json.dumps(dict(limit=value)).encode())
+            except (OSError, RuntimeError, ValueError):
+                return self.send(b'{"accepted":false}',status=409)
+        if self.path != '/target' or self.server.board.stop_enabled or self.server.board.map_requested:
             return self.send_error(403)
         try:
             n = int(self.headers.get('Content-Length', 0))
@@ -540,7 +600,12 @@ def main():
     parser.add_argument('--target', default=DEFAULT)
     parser.add_argument('--port', type=int, default=8767)
     parser.add_argument('--mission-stop', action='store_true', help='Allow local supervised mission stop requests in observer mode')
+    parser.add_argument('--passive-map',action='store_true')
     args = parser.parse_args()
+    if args.passive_map:
+        args.target = target_from_instruction('find '+args.target)
+    if args.passive_map and (args.mode!='hallway' or not args.seconds or not 60<=args.seconds<=200):
+        parser.error('Stationary mapping requires --hallway with 60 to 200 seconds')
     if args.mission_stop and args.mode != 'observe':
         parser.error('--mission-stop requires --observe')
     if args.seconds is None:
@@ -557,6 +622,7 @@ def main():
     folder = Path(tempfile.mkdtemp(prefix='limo-hallway-', dir=Path.home()))
     board = Board(args.mode, args.target, args.seconds, folder)
     board.stop_enabled = args.mission_stop
+    board.map_requested = args.passive_map
     cv2.setNumThreads(1)
     print('Local session:', folder, flush=True)
     (folder/'session.json').write_text(json.dumps(dict(vars(args), host=os.uname().nodename,
@@ -582,11 +648,20 @@ def main():
             else:
                 processes = setup(board, stack)
             while not board.closed.is_set() and clock() < board.until:
+                if args.passive_map and 'Mapping' not in processes:
+                    # Avoid competing GPU and ROS initialization loads during reception.
+                    if board.ready_at is not None and clock()-board.ready_at>=2:
+                        if board.until-clock()<25:
+                            raise TimeoutError('Insufficient mapping time after model startup')
+                        from passive_mapping import attach
+                        processes['Mapping'] = attach(board,stack)
+                    elif board.worker=='Offline' or board.until-clock()<25:
+                        raise TimeoutError('Camera worker unavailable for mapping')
                 for name, proc in list(processes.items()):
                     if proc.poll() is not None:
                         board.error(name, 'Process ended. Check the terminal')
                         del processes[name]
-                        if quick:
+                        if quick or args.passive_map:
                             board.closed.set()
                 board.check_if_due()
                 board.closed.wait(max(0., min(.25, board.until-clock())))
@@ -600,7 +675,9 @@ def main():
         print('Viewer stopped')
     finally:
         board.closed.set()
-        (folder/'end.json').write_text(json.dumps(dict(ended=time.time(), errors=board.errors)))
+        if board.clearance.count:
+            print(json.dumps(board.clearance.report(time.time_ns())),flush=True)
+        (folder/'end.json').write_text(json.dumps(dict(ended=time.time(), errors=board.errors, turn_checks=dict(board.turn_checks))))
 
 
 if __name__ == '__main__':

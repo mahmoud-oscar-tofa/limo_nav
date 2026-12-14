@@ -33,14 +33,17 @@ def current():
 
 
 def command(args, project):
-    if args.action == 'start':
+    if args.action in ('start','mapping'):
         return ['bash',str(HERE/'hallway.sh'),'--hallway','--target',args.target,
-                '--seconds',str(args.seconds),'--port',str(args.port)]
+                '--seconds',str(args.seconds),'--port',str(args.port)] + (['--passive-map'] if args.action=='mapping' else [])
     if args.action == 'demo':
         return ['bash',str(HERE/'hallway.sh'),'--search-demo','--seconds',str(args.seconds),
                 '--port',str(args.port)]
     if args.action == 'safety-test':
         return ['bash',str(HERE/'compose_service.sh'),'safety-test',project+'-bench']
+    if args.action == 'navigation-test':
+        return ['bash','-ec','source /opt/ros/foxy/setup.bash; exec /usr/bin/python3 -Bu "$@"',
+                'bench',str(HERE/'navigation_view.py'),args.target,str(args.port),args.layout]
     if args.action == 'rehearse':
         return ['bash',str(HERE/'compose_service.sh'),'rehearsal',project+'-simulation',
                 '-k','3','150','/bin/bash','-ec',
@@ -91,7 +94,7 @@ def run(args):
                 signal.signal(sig,stop)
             try:
                 STATE.write_text(json.dumps(details))
-                if args.action=='safety-test' and not (args.stack/'guard.yaml').is_file():
+                if args.action in ('safety-test','navigation-test','mapping') and not (args.stack/'guard.yaml').is_file():
                     raise ValueError('Supply --stack with a prepared overlay')
                 child = subprocess.Popen(command(args,project),env=env,stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors='replace',
@@ -116,12 +119,12 @@ def run(args):
                             record(part+' '+path.read_text())
                             if part=='end' and json.loads(path.read_text())['errors']:
                                 rc = rc or 1
-                if args.action == 'start':
+                if args.action in ('start','mapping'):
                     detections = folder/'detections.jsonl' if folder else None
                     frames = 0
                     if detections and detections.exists():
                         with detections.open() as stream:
-                            frames = sum(1 for line in stream if line.strip())
+                            frames = sum(1 for line in stream if line.strip() and '"stamp"' in line)
                     record(f'Detector frames: {frames}')
                     if not frames and not stopping:
                         rc = rc or 1
@@ -137,7 +140,7 @@ def run(args):
                     child.terminate()
                     child.wait(timeout=35)
                 STATE.unlink(missing_ok=True)
-                if args.action in ('start','safety-test','rehearse'):
+                if args.action in ('start','mapping','safety-test','rehearse','navigation-test'):
                     # Only this invocation's Compose one-offs, even after interrupted startup.
                     ids = subprocess.check_output(['docker','ps','-aq','--filter',
                         'label=com.docker.compose.project='+project],text=True).split()
@@ -148,13 +151,20 @@ def run(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['start','demo','status','logs','stop','safety-test','check','inspect','rehearse'])
+    parser.add_argument('action',choices=['start','mapping','demo','status','logs','stop','safety-test','check','inspect','rehearse','navigation-test'])
     parser.add_argument('--target',default='black box')
-    parser.add_argument('--layout',choices=['corner','junction','partition'],default='corner')
+    parser.add_argument('--layout',choices=['room','corner','junction','partition'])
     parser.add_argument('--port',type=int,default=8767)
-    parser.add_argument('--seconds',type=int,default=300)
+    parser.add_argument('--seconds',type=int)
     parser.add_argument('--stack',type=Path,default=Path.home()/'limo-map-params.JROG26XV')
     args = parser.parse_args()
+    if args.layout is None:
+        args.layout = 'room' if args.action=='navigation-test' else 'corner'
+    if ((args.action=='navigation-test' and args.layout not in ('room','corner'))
+            or (args.action=='rehearse' and args.layout=='room')):
+        parser.error('Unsupported layout for this test')
+    if args.seconds is None:
+        args.seconds = 120 if args.action=='mapping' else 300
     os.umask(0o077)
     HOME.mkdir(mode=0o700,parents=True,exist_ok=True)
     if args.action=='logs':

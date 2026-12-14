@@ -1,5 +1,7 @@
 # LIMO-NAV edge benchmarking and evaluation
 
+**14 December 2026 · [EXP_NAV_049](PROJECT_RECOVERY/experiments/EXP_NAV_049/procedure.md).** Stationary mapping and isolated Nav2 search are available through limo.sh. Physical autonomous exploration remains blocked.
+
 **14 December 2026 · [EXP_COMPOSE_048](PROJECT_RECOVERY/experiments/EXP_COMPOSE_048/procedure.md).** Run `./limo.sh start --target "black box" --seconds 300` on the prepared Jetson for stationary live perception. Use `./limo.sh logs` for one combined error log.
 
 **Search in an unfamiliar room · 14 December 2026.** Run `bash testing/integration/hallway.sh --search-demo --seconds 600` from this branch on the Jetson. Forward port 8767 and open http://127.0.0.1:8767/. Choose an environment, set **Out of sight**, enter **find a red backpack** and click **Run simulation**. Watch the map grow as the robot searches and returns. [Online mapping, trials and physical limits](PROJECT_RECOVERY/experiments/EXP_MAPPING_038/procedure.md)

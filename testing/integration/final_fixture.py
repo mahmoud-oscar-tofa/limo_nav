@@ -18,7 +18,8 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.task import Future
 from rclpy.executors import SingleThreadedExecutor
 from sensor_msgs.msg import LaserScan
-from std_msgs.msg import Bool, String
+from std_msgs.msg import Bool, String, UInt16
+import speed_gate
 from tf2_ros import TransformBroadcaster, StaticTransformBroadcaster
 
 from final_mission import Mission, ROUTE, rclpy
@@ -42,6 +43,9 @@ def main():
     for topic,(pubs,subs) in ROUTE.items():
         for name in pubs: node(name).create_publisher(Twist,topic,1)
         for name in subs: node(name).create_subscription(Twist,topic,lambda _:None,1)
+    gate = nodes['course_speed_gate']
+    ack = gate.create_publisher(UInt16,speed_gate.APPLIED,1)
+    gate.create_subscription(UInt16,speed_gate.TOPIC,lambda msg:ack.publish(msg) if msg.data else None,1)
     guard = nodes['cmd_vel_guard']
     for k,v in [('max_linear',.1),('max_angular',.3),('timeout',.5)]:
         guard.declare_parameter(k,v)
@@ -212,6 +216,7 @@ def main():
         if button:
             mission.supervisor_dir = Path(tempfile.mkdtemp(prefix=mission_stop.PREFIX))
             (mission.supervisor_dir/'heartbeat').touch()
+            (mission.supervisor_dir/mission_stop.CAP).write_text("80")
             mission.supervised = True
             fault_mode = 'button'
             expected = 'dashboard stop requested'

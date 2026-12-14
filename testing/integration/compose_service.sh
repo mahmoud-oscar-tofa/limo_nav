@@ -6,7 +6,7 @@ name=$2
 shift 2
 case "$service" in
   camera|relay) tag=ros2-jazzy-limo:20260929; id=75078d6ed68c0018eae1059954509fb9ee7721e0c8497e16b244a1c5d7f69401 ;;
-  lidar|safety-test|rehearsal) tag=limo-lab:jazzy-cam; id=02e330184201eb334bfb20b6838e957ff10736dbf30a24d4d21c9b5dc4e19ceb ;;
+  lidar|safety-test|rehearsal|navigation-test) tag=limo-lab:jazzy-cam; id=02e330184201eb334bfb20b6838e957ff10736dbf30a24d4d21c9b5dc4e19ceb ;;
   vision) tag=dustynv/nanoowl:r35.4.1; id=b1b713d9c0dcdb03d25a6fbe79c302f31257fe4301edccc5e8251a7cfe55b305 ;;
   *) exit 2 ;;
 esac

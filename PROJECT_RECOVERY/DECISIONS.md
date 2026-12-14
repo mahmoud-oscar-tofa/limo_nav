@@ -1,5 +1,7 @@
 # Decision register
 
+**14 December 2026 · [EXP_NAV_049](experiments/EXP_NAV_049/procedure.md).** Keep the navigation stack isolated from physical output. Separate passive UART capture from image transport. Enforce mission speed limits upstream of the mux with expiring permits and acknowledgements.
+
 **14 December 2026 · [EXP_COMPOSE_048](experiments/EXP_COMPOSE_048/procedure.md).** Retain host sensor ownership checks and start Compose services individually in a unique project. Keep the synthetic safety stack isolated.
 
 **14 December 2026 · [EXP_SAFETY_047](experiments/EXP_SAFETY_047/procedure.md).** Verify mux and watchdog ownership and active lifecycle state before isolated input.

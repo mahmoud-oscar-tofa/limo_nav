@@ -30,7 +30,7 @@ def frames(buffer):
         del buffer[:14]
 
 
-def receive(fd, duration, output):
+def receive(fd, duration, output, sink=None, closed=None):
     original = termios.tcgetattr(fd)
     config = termios.tcgetattr(fd)
     config[:6] = [0, 0, termios.CLOCAL | termios.CREAD | termios.CS8,
@@ -46,7 +46,7 @@ def receive(fd, duration, output):
     start = time.monotonic()
     try:
         termios.tcsetattr(fd,termios.TCSANOW,config)
-        while time.monotonic()-start < duration:
+        while time.monotonic()-start < duration and not (closed and closed.is_set()):
             if not select.select([fd],[],[],.05)[0]:
                 continue
             data = os.read(fd,4096)
@@ -59,6 +59,8 @@ def receive(fd, duration, output):
                 if key is None:
                     continue
                 print(json.dumps([now,key,body.hex()]),file=output)
+                if sink is not None:
+                    sink(key,body)
                 if key == 0x211:
                     modes.add(body[6])
                     errors.add(int.from_bytes(body[4:6],'big'))
@@ -69,6 +71,8 @@ def receive(fd, duration, output):
                     wheels.append(struct.unpack('>ii',body))
     finally:
         termios.tcsetattr(fd,termios.TCSANOW,original)
+    if closed is not None and closed.is_set():
+        duration = min(duration, time.monotonic()-start)
     gaps = [b-a for a,b in zip([0]+times,times+[duration])]
     still = bool(motion) and all(v[:3]==(0,0,0) for v in motion)
     return dict(duration_s=duration, counts=dict(counts), motion_modes=sorted(modes),
@@ -80,7 +84,7 @@ def receive(fd, duration, output):
                 motion_authorized=False)
 
 
-def capture(path,duration,output):
+def capture(path,duration,output,sink=None,closed=None):
     if path.is_symlink() or not path.is_char_device():
         raise ValueError('Expected direct UART device')
     fd = os.open(path,os.O_RDONLY|os.O_NOCTTY|os.O_NOFOLLOW|os.O_NONBLOCK)
@@ -90,7 +94,7 @@ def capture(path,duration,output):
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         fcntl.ioctl(fd,termios.TIOCEXCL)
         try:
-            return receive(fd,duration,output)
+            return receive(fd,duration,output,sink,closed)
         finally:
             fcntl.ioctl(fd,termios.TIOCNXCL)
     finally:

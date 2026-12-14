@@ -1,5 +1,5 @@
 """Keep a local terminal-presence lease for a supervised, interactive Docker client."""
-from mission_stop import PREFIX
+from mission_stop import PREFIX, CAP
 import os
 from pathlib import Path
 import select
@@ -18,6 +18,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix=PREFIX) as folder:
         lease=Path(folder,'heartbeat')
         lease.touch()
+        Path(folder,CAP).write_text("80")
         argv=[a.replace('{supervisor_dir}',folder) for a in sys.argv[1:]]
         child=subprocess.Popen(argv)
         def interrupt(signum,frame):

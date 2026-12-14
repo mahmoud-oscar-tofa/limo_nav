@@ -116,3 +116,26 @@ services:
       - ./testing/integration:/project/testing/integration:ro
       - ./testing/replay:/project/testing/replay:ro
       - ./PROJECT_RECOVERY/config/safety.example.json:/project/PROJECT_RECOVERY/config/safety.example.json:ro
+  navigation-test:
+    <<: *service
+    image: limo-lab:jazzy-cam
+    network_mode: none
+    cpus: 4
+    mem_limit: 2800m
+    pids_limit: 550
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=160m
+      - "/dev/fixture:rw,noexec,nosuid,nodev,size=64k,uid=${LIMO_UID:-0},gid=${LIMO_GID:-0},mode=0700"
+    environment:
+      HOME: /tmp
+      ROS_LOG_DIR: /tmp/roslog
+      ROS_DOMAIN_ID: "98"
+      ROS_AUTOMATIC_DISCOVERY_RANGE: LOCALHOST
+      PYTHONDONTWRITEBYTECODE: "1"
+      OPENBLAS_NUM_THREADS: "1"
+    volumes:
+      - "${LIMO_STACK:-/nonexistent}:/course:ro"
+      - ./testing/integration:/project/testing/integration:ro
+      - ./testing/replay:/project/testing/replay:ro
+      - ./PROJECT_RECOVERY/config/safety.example.json:/project/PROJECT_RECOVERY/config/safety.example.json:ro
+      - "${LIMO_BENCH:-/nonexistent}:/supervisor:ro"

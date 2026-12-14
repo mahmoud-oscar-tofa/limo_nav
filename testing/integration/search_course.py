@@ -148,7 +148,7 @@ def next_view(robot, trail):
 def verify_pose(actual, goal):
     if (not all(math.isfinite(v) for v in actual) or distance(actual, goal) > HOME_ERROR
             or abs(wrap(actual[2]-goal[2])) > YAW_ERROR):
-        raise ValueError('measured pose outside tolerance')
+        raise ValueError(f'measured pose outside tolerance: {actual} vs {goal}')
 
 
 def recheck(robot, point):
@@ -177,8 +177,13 @@ def look(robot, trail):
             return None
         if step:
             robot.state('scanning', step=step, viewpoint=len(trail)-1)
-            robot.spin(math.pi/4)
-            verify_pose(robot.pose(), (*origin[:2], wrap(origin[2]+step*math.pi/4)))
+            desired = wrap(origin[2]+step*math.pi/4)
+            # Correct the previous settled yaw error instead of accumulating it.
+            delta = wrap(desired-robot.pose()[2])
+            if abs(delta-math.pi/4)>YAW_ERROR:
+                raise ValueError('unexpected heading change before sweep')
+            robot.spin(delta)
+            verify_pose(robot.pose(), (*origin[:2],desired))
         frames = robot.observe()
         if len(frames) != 2:
             raise ValueError('expected two fresh settled frames')

@@ -1,5 +1,7 @@
 # Verified results · 11 December 2026
 
+**14 December 2026 · [EXP_NAV_049](experiments/EXP_NAV_049/procedure.md).** An isolated Nav2 trial traveled 3.920 m and returned with ideal position error 0.057 m. Stationary LM-003520 mapping produced real occupancy grids. No physical return was attempted.
+
 **14 December 2026 · [EXP_COMPOSE_048](experiments/EXP_COMPOSE_048/procedure.md).** Stationary runs processed 263 and 57 frames. The isolated watchdog reached zero in 0.545 s. Physical stopping remains unmeasured.
 
 **14 December 2026 · [EXP_SAFETY_047](experiments/EXP_SAFETY_047/procedure.md).** Measured software limiting, watchdog output and obstacle suppression on a virtual port.

@@ -1,5 +1,7 @@
 # Verified results · 11 December 2026
 
+**14 December 2026 · [EXP_FEEDBACK_045](experiments/EXP_FEEDBACK_045/procedure.md).** 70 tests passed. The virtual base and gyro published odom_fused to odom to base_link.
+
 **14 December 2026 · [EXP_DISTANCE_044](experiments/EXP_DISTANCE_044/procedure.md).** Virtual travel reached 4.002 m in 40.06 s at the existing speed cap.
 
 **14 December 2026 · [EXP_PLACEMENT_043](experiments/EXP_PLACEMENT_043/procedure.md).** 179/179 steady matches with median 1.42 m range. No matches in the early or late windows.

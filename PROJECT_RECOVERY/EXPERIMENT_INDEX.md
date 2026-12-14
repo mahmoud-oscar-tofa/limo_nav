@@ -1,5 +1,7 @@
 # Experiment index
 
+**14 December 2026 · [EXP_FEEDBACK_045](experiments/EXP_FEEDBACK_045/procedure.md).** Stationary UART receiver, guard wiring and fused odometry integration.
+
 **14 December 2026 · [EXP_DISTANCE_044](experiments/EXP_DISTANCE_044/procedure.md).** Four-metre virtual serial test and live graph query.
 
 **14 December 2026 · [EXP_PLACEMENT_043](experiments/EXP_PLACEMENT_043/procedure.md).** Stationary box placement, prompt comparison and sensor release.

@@ -42,6 +42,7 @@ docker run --rm --init --pull never --runtime runc "${net[@]}" --ipc private --r
     --mount "type=bind,src=$stack,dst=/course,readonly" \
     --mount "type=bind,src=$cyclone,dst=/cyclone,readonly" \
     --mount "type=bind,src=$here/final_navigation.launch.py,dst=/final_navigation.launch.py,readonly" \
+    --mount "type=bind,src=$here/chassis_nodes.py,dst=/chassis_nodes.py,readonly" \
     --entrypoint /bin/bash "$image" \
     -ec 'source /opt/ros/jazzy/setup.bash; source /opt/limo_ws/install/local_setup.bash
          source /course/install/local_setup.bash
@@ -49,6 +50,7 @@ docker run --rm --init --pull never --runtime runc "${net[@]}" --ipc private --r
          export LD_LIBRARY_PATH=/cyclone/lib:/cyclone/lib/aarch64-linux-gnu:$LD_LIBRARY_PATH
          if [[ ${1:-} == --show-args ]]; then
              python3 -c "import rclpy; rclpy.init(); node=rclpy.create_node(\"runtime_check\"); node.destroy_node(); rclpy.shutdown()"
+             python3 /chassis_nodes.py
              for spec in nav2_collision_monitor/collision_monitor nav2_controller/controller_server nav2_planner/planner_server nav2_bt_navigator/bt_navigator slam_toolbox/async_slam_toolbox_node; do
                  test -x "/opt/ros/jazzy/lib/$spec"
              done

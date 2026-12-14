@@ -1,5 +1,7 @@
 # Failure registry
 
+**14 December 2026 · [EXP_FEEDBACK_045](experiments/EXP_FEEDBACK_045/procedure.md).** Generic launch remaps wheel odometry and the standalone driver omits the transform by default. The shared definition addresses both.
+
 **14 December 2026 · [EXP_DISTANCE_044](experiments/EXP_DISTANCE_044/procedure.md).** Live readiness still returned 2 with 13 unmet conditions.
 
 **14 December 2026 · [EXP_PLACEMENT_043](experiments/EXP_PLACEMENT_043/procedure.md).** Ctrl+Z suspended cleanup after Ctrl+C. Export timed out. Continuing the interrupted viewer released sensors.

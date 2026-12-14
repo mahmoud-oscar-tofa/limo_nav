@@ -1,5 +1,7 @@
 # Resume LIMO-NAV from a new SSH or Codex session
 
+**14 December 2026 · [EXP_FEEDBACK_045](experiments/EXP_FEEDBACK_045/procedure.md).** Next collect attended stationary UART feedback with the drive isolated. Only the metadata preflight ran on the physical unit.
+
 **14 December 2026 · [EXP_DISTANCE_044](experiments/EXP_DISTANCE_044/procedure.md).** Use the four-metres option for isolated driver testing. Commissioning remains open.
 
 **14 December 2026 · [EXP_PLACEMENT_043](experiments/EXP_PLACEMENT_043/procedure.md).** Next compare a visually similar distractor with timestamped placement. Exit the viewer with Ctrl+C once and wait.

@@ -9,6 +9,9 @@ import subprocess
 import time
 
 import rclpy
+from chassis_nodes import commands
+from tf2_msgs.msg import TFMessage
+from sensor_msgs.msg import Imu
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 
@@ -28,6 +31,10 @@ def main():
     node = rclpy.create_node('private_chassis_check')
     odom, packets, children = [], [], []
     node.create_subscription(Odometry, '/odom', odom.append, 20)
+    transforms, imu, fused = [], [], []
+    node.create_subscription(Odometry,'/odom_fused',fused.append,20)
+    node.create_subscription(TFMessage,'/tf',lambda msg:transforms.extend(msg.transforms),20)
+    node.create_subscription(Imu,'/imu',imu.append,20)
     publisher = node.create_publisher(Twist, '/cmd_vel', 1)
     stream = bytearray()
 
@@ -74,13 +81,23 @@ def main():
         raise TimeoutError(f'No expected response after {len(odom)} odometry messages and {len(packets)} packets')
 
     try:
-        children.append(subprocess.Popen(['/course/install/limo_base/lib/limo_base/limo_base',
-            '--ros-args','-p','port_name:=fixture/tty_replay','-r','/cmd_vel:=/cmd_vel_safe']))
-        pump(lambda:len(odom)>=3)
+        guard,base = commands('fixture/tty_replay','/guard.yaml')
+        children.append(subprocess.Popen(base))
+        pump(lambda:len(odom)>=3 and len(transforms)>=3 and len(imu)>=3)
         if any(m.twist.twist.linear.x or m.pose.pose.position.x for m in odom):
             raise RuntimeError('Unexpected stationary odometry')
-        children.append(subprocess.Popen(['/opt/limo_ws/install/lib/limo_lab/cmd_vel_guard',
-                                          '--ros-args','--params-file','/guard.yaml']))
+        if any(t.header.frame_id!='odom' or t.child_frame_id!='base_link' or
+               not math.isclose(t.transform.rotation.w,1.,abs_tol=.001) for t in transforms):
+            raise RuntimeError('Incorrect stationary odometry transform')
+        print(json.dumps(dict(odom_tf='odom -> base_link',transforms=len(transforms),
+                              imu_samples=len(imu),imu_frame=imu[-1].header.frame_id)))
+        children.append(subprocess.Popen(['/course/install/limo_mapping/lib/limo_mapping/gyro_odom']))
+        pump(lambda:len(fused)>=3 and any(t.header.frame_id=='odom_fused' and
+             t.child_frame_id=='odom' for t in transforms))
+        if imu[-1].header.frame_id!='imu_link' or fused[-1].child_frame_id!='base_link':
+            raise RuntimeError('Unexpected inertial or fused odometry frame')
+        print(json.dumps(dict(chain='odom_fused -> odom -> base_link',fused_samples=len(fused))))
+        children.append(subprocess.Popen(guard))
         def route_ready():
             pubs = [i.node_name for i in node.get_publishers_info_by_topic('/cmd_vel_safe')]
             subs = [i.node_name for i in node.get_subscriptions_info_by_topic('/cmd_vel_safe')]
@@ -124,6 +141,7 @@ def main():
                  odom[-1].twist.twist.linear.x==0.,speed=None,limit=1)
             final = odom[-1].pose.pose.position.x
             duration = time.monotonic()-start
+            pump(lambda:abs(fused[-1].pose.pose.position.x-final)<.002,limit=1)
             if not (4 <= final <= 4.03 and 39 <= duration <= 44.5 and route_ready()):
                 raise RuntimeError('Simulated distance, duration or route outside limits')
             print(json.dumps(dict(test='four-metres',simulated_m=final,elapsed_s=duration,
@@ -138,6 +156,7 @@ def main():
         delay = packets[-1][0]-start
         pump(lambda:odom[-1].twist.twist.linear.x==0.)
         x = odom[-1].pose.pose.position.x
+        pump(lambda:abs(fused[-1].pose.pose.position.x-x)<.002,limit=1)
         if not route_ready():
             raise RuntimeError('Lost final command route')
         if not (.45 <= delay <= .8 and .025 <= x <= .085):

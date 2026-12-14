@@ -23,6 +23,7 @@ docker run --rm --init --pull never --runtime runc --network none --ipc private 
   --mount "type=bind,src=$stack/install,dst=/course/install,readonly" \
   --mount "type=bind,src=$stack/guard.yaml,dst=/guard.yaml,readonly" \
   --mount "type=bind,src=$here/chassis_check.py,dst=/check.py,readonly" \
+  --mount "type=bind,src=$here/chassis_nodes.py,dst=/chassis_nodes.py,readonly" \
   --entrypoint /usr/bin/timeout "$image" -k 3 "$limit" /bin/bash -ec '
     source /opt/ros/jazzy/setup.bash
     source /opt/limo_ws/install/local_setup.bash

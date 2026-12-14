@@ -17,6 +17,31 @@ in front of the object. In the simulation add `--sim` (records with sim time).
 
 Bags go on the team's shared storage, never in git.
 
+## Collect from the app
+
+Type an object in the app and press **Record**. You can also use the Tests page: job `collect`, under "Data collection". The robot then drives to the object, and on the way it saves camera frames and positions. It needs the `robot` job to be running.
+
+```bash
+ros2 run demo_recording collect.py --target chair [--mode mission|manual] [--rate 4] [--timeout 300] --out /data/demos
+```
+
+- **`mode mission`** (default): the robot drives itself.
+  - If a chair is on the object map, it goes straight to the nearest one (`/mission/goto`).
+  - Otherwise it searches first, and records the guide and the approach.
+  - Frames are saved only while it heads for the object (mission states DRIVE, GUIDE, APPROACH), at most `rate` per second.
+  - Success means the mission ends with ARRIVED.
+- **`mode manual`**: you drive (gamepad or app), and frames are saved while the robot moves. Halt the job when the robot stands in front of the object. Success means its front is within 0.6 m of a chair on the object map, facing it within 30°.
+
+Halting the job (the app's **Stop rec**) ends the episode and cancels the mission. Each episode is a folder `<out>/<date>_<time>_<target>/`:
+
+- `frames/*.jpg`: the camera's own JPEGs.
+- `frames.csv`: the time, the file, and the target's detection box for each frame.
+- `odom.csv`: odometry poses (and map poses) at the odometry rate.
+- `meta.json`: the instruction, the start pose, the target object, the result, and the counts.
+- A row in `<out>/index.csv`.
+
+`source/nav_dataset/build_dataset.py --index <out>/index.csv` reads these folders as it reads the bags. The data stays on the robot (`/data/demos`); copy it to the shared storage, never into git.
+
 ## Check
 
 ```bash

@@ -1,5 +1,6 @@
 """Publish measured box surfaces from registered ROS RGB-D and a resident NanoOWL worker."""
 from collections import deque
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -12,6 +13,8 @@ import cv2
 import numpy as np
 
 from nearest_box import rank
+from search_course import SEARCH_TOPIC, target_from_instruction
+from search_perception import labels, regions
 
 RGB = '/camera/color/image_raw'
 DEPTH = '/camera/depth/image_raw'
@@ -25,11 +28,12 @@ def stamp(msg):
 
 
 class Detector:
-    def __init__(self):
-        self.p = subprocess.Popen(['bash', str(Path(__file__).with_name('box_gpu.sh')), '--resident'],
+    def __init__(self, target=None):
+        self.target = target
+        self.p = subprocess.Popen(['bash', str(Path(__file__).with_name('box_gpu.sh')), '--watch' if target else '--resident'],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         try:
-            if self.reply(75) != {'ready': True}:
+            if self.reply(75).get('ready') is not True:
                 raise RuntimeError('invalid model handshake')
         except BaseException:
             self.close()
@@ -42,12 +46,14 @@ class Detector:
 
     def detect(self, rgb):
         data = rgb.tobytes()
+        if self.target:
+            self.p.stdin.write(json.dumps(labels(self.target)).encode()+b'\n')
         self.p.stdin.write(data)
         self.p.stdin.flush()
         result = self.reply(4)
-        if result['rgb_sha256'] != hashlib.sha256(data).hexdigest():
+        if result['digest' if self.target else 'rgb_sha256'] != hashlib.sha256(data).hexdigest():
             raise ValueError('frame mismatch')
-        return result['candidates']
+        return regions(rgb, self.target, result['rows']) if self.target else result['candidates']
 
     def close(self):
         try:
@@ -101,16 +107,20 @@ def main():
         finally:
             detector.close()
         return
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--instruction')
+    text = parser.parse_args().instruction
+    target = target_from_instruction(text) if text is not None else None
     import rclpy
     from rclpy.qos import qos_profile_sensor_data
     from sensor_msgs.msg import Image, CameraInfo, CompressedImage
     from std_msgs.msg import String
-    rclpy.init()
+    rclpy.init(args=[])
     node = rclpy.create_node('limo_box_observer')
     colors, depths, infos = (deque(maxlen=5) for _ in range(3))
     for topic, cls, buffer in [(RGB, Image, colors), (DEPTH, Image, depths), (INFO, CameraInfo, infos)]:
         node.create_subscription(cls, topic, buffer.append, qos_profile_sensor_data)
-    pub = node.create_publisher(String, OBS, 1)
+    pub = node.create_publisher(String, SEARCH_TOPIC if target else OBS, 1)
     overlays = node.create_publisher(CompressedImage, '/mission/box_overlay/compressed', 1)
     next_overlay = 0.0
     detector = None
@@ -121,7 +131,7 @@ def main():
             if not colors or not depths or not infos:
                 continue
             if detector is None:
-                detector = Detector()
+                detector = Detector(target)
                 colors.clear(); depths.clear(); infos.clear()
                 continue
             color = colors[-1]
@@ -134,6 +144,8 @@ def main():
             last = ts
             frame = color.header.frame_id
             obs = dict(stamp_ns=min(ts,stamp(z)), rgb_stamp_ns=ts, frame=frame, points=[])
+            if target:
+                obs.update(target=target, scores=[])
             candidates = None
             try:
                 if not frame or any(m.header.frame_id != frame or (m.width,m.height)!=(640,480) for m in (color,z,info)):
@@ -148,6 +160,8 @@ def main():
                 k = info.k
                 candidates = detector.detect(rgb)
                 obs['points'] = optical_points(rgb,depth,(k[0],k[4],k[2],k[5]),candidates)
+                if target:
+                    obs['scores'] = [r['score'] for r in candidates]
             except ValueError as exc:
                 obs['error'] = str(exc)
             pub.publish(String(data=json.dumps(obs,allow_nan=False)))
@@ -156,14 +170,14 @@ def main():
                 annotated = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
                 for i, candidate in enumerate(candidates):
                     x, y, right, bottom = map(round, candidate['box'])
-                    label = f"box {candidate['score']:.2f}"
+                    label = f"{target or 'box'} {candidate['score']:.2f}"
                     if i < len(obs['points']):
                         label += f"  {np.linalg.norm(obs['points'][i]):.2f} m"
                     cv2.rectangle(annotated, (x, y), (right, bottom), (20, 200, 255), 2)
                     cv2.putText(annotated, label, (x, max(17, y-3)), cv2.FONT_HERSHEY_SIMPLEX,
                                 .5, (20, 200, 255), 2)
                 if not candidates:
-                    cv2.putText(annotated, 'No box detected', (10, 25), cv2.FONT_HERSHEY_SIMPLEX,
+                    cv2.putText(annotated, f'No {target or "box"} detected', (10, 25), cv2.FONT_HERSHEY_SIMPLEX,
                                 .65, (20, 200, 255), 2)
                 ok, jpg = cv2.imencode('.jpg', annotated)
                 if ok:

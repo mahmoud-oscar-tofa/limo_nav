@@ -41,6 +41,15 @@ def stop(process, sig):
 
 
 def run():
+    vision_args, bridge_args, export_args = [], [], []
+    if len(sys.argv) != 1:
+        if len(sys.argv) != 3 or sys.argv[1] != '--instruction':
+            raise ValueError('Expected --instruction followed by one quoted request')
+        from search_course import target_from_instruction
+        target_from_instruction(sys.argv[2])
+        vision_args = sys.argv[1:]
+        bridge_args = ['--search']
+        export_args = ['search']
     seconds = int(os.environ.get('LIMO_SENSOR_SECONDS', '120'))
     if not 20 <= seconds <= 600:
         raise ValueError('LIMO_SENSOR_SECONDS must be between 20 and 600')
@@ -50,7 +59,7 @@ def run():
         signal.signal(sig, lambda signum, _: sys.exit(128+signum))
     with ExitStack() as cleanup:
         cleanup.enter_context(sensor_lease(wait=20))
-        subprocess.run([sys.executable,'-B',streams,'--require-idle','--timeout','2'],check=True)
+        subprocess.run([sys.executable,'-B',streams,*bridge_args,'--require-idle','--timeout','2'],check=True)
         relay_dir = cleanup.enter_context(tempfile.TemporaryDirectory(prefix='limo-sensor-relay-'))
         children = []
 
@@ -61,12 +70,12 @@ def run():
 
         deadline = time.monotonic()+seconds
         start('sensor import', [sys.executable, '-B', str(HERE/'course_bridge_host.py'),
-                                str(Path(relay_dir)/'sensors.sock')])
-        start('sensor export', ['bash', str(HERE/'course_export.sh'), relay_dir])
+                                str(Path(relay_dir)/'sensors.sock'),*bridge_args])
+        start('sensor export', ['bash', str(HERE/'course_export.sh'), relay_dir,*export_args])
         for script in ('course_scan.sh', 'course_camera.sh'):
             start(script, ['bash', str(HERE/script), 'run'])
-        start('box observer', [sys.executable, '-B', str(HERE/'final_vision.py')], signal.SIGINT)
-        monitor = subprocess.Popen([sys.executable,'-B',streams,'--watch','--timeout',str(seconds),
+        start('box observer', [sys.executable, '-B', str(HERE/'final_vision.py'),*vision_args], signal.SIGINT)
+        monitor = subprocess.Popen([sys.executable,'-B',streams,*bridge_args,'--watch','--timeout',str(seconds),
                                     '--deadline',str(deadline)],start_new_session=True)
         cleanup.callback(stop,monitor,signal.SIGTERM)
         while monitor.poll() is None:

@@ -1,5 +1,7 @@
 # Experiment index
 
+**14 December 2026 · [EXP_SEARCH_034](experiments/EXP_SEARCH_034/procedure.md).** Synthetic named-object search, browser rehearsal, private ROS actions and offline GPU adapter check on limo003520.
+
 **14 December 2026 · [operator hallway observation](experiments/EXP_HALLWAY_033/procedure.md).** EXP_HALLWAY_033 · Stationary operator screenshot and a 60-second retrospective comparison on limo003520.
 
 **14 December · EXP_HALLWAY_032** · [hallway monitor](experiments/EXP_HALLWAY_032/procedure.md) with registered depth, LiDAR and navigation telemetry. Synthetic fixtures passed. Physical run pending.

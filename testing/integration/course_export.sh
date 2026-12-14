@@ -7,6 +7,7 @@ mode=bridge
 case ${2:-} in
     hallway) domain=94; mode=hallway ;;
     observe) mode=observe ;;
+    search) mode=search ;;
     '') ;;
     *) exit 2 ;;
 esac

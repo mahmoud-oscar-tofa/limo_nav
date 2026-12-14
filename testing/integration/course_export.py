@@ -122,6 +122,9 @@ def main():
     from rclpy.executors import ExternalShutdownException
     from rclpy.qos import QoSProfile, ReliabilityPolicy
     from sensor_msgs.msg import CameraInfo, Image, LaserScan
+    global OBSERVATIONS
+    if os.getenv('LIMO_EXPORT_MODE') == 'search':
+        OBSERVATIONS = '/mission/search_observations'
     from std_msgs.msg import String
 
     import course_telemetry
@@ -150,7 +153,7 @@ def main():
         node = rclpy.create_node('limo_course_sensor_export')
         incoming = bytearray()
         mode = os.getenv('LIMO_EXPORT_MODE', 'bridge')
-        if mode == 'bridge':
+        if mode in ('bridge', 'search'):
             pub = node.create_publisher(String, OBSERVATIONS, 1)
         elif mode == 'hallway':
             # Verify the separate stationary domain is idle before opening hardware.
@@ -197,7 +200,7 @@ def main():
                 node.create_subscription(cls, topic, lambda m, t=topic, f=callback: f(t, m),
                                          qos if topic == '/scan' else camera_qos)
             course_telemetry.subscribe(node, telemetry)
-            if mode == 'bridge':
+            if mode in ('bridge', 'search'):
                 node.create_timer(.02, read_observations)
             node.create_timer(10., report_counts)
             if mode == 'hallway':

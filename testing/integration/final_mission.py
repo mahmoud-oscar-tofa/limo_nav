@@ -25,6 +25,7 @@ from std_msgs.msg import Bool, String
 from tf2_ros import Buffer, TransformListener
 
 from final_course import MAX_RADIUS, distance, run_course
+from search_course import SEARCH_TOPIC, run_search, target_from_instruction, validate_observation
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'replay'))
 from replay_gate import Limits, sector
 
@@ -56,7 +57,9 @@ def rotate(q, vector):
 
 
 class Mission:
-    def __init__(self):
+    def __init__(self, instruction=None):
+        self.instruction = instruction
+        self.requested = target_from_instruction(instruction) if instruction is not None else None
         self.node = rclpy.create_node('limo_final_mission')
         self.tf = Buffer()
         self.listener = TransformListener(self.tf,self.node)
@@ -90,7 +93,8 @@ class Mission:
         self.node.create_subscription(OccupancyGrid,'/map',lambda m:setattr(self,'map',m),self.latched)
         self.node.create_subscription(LaserScan,'/scan',lambda m:self.latest.update(scan=m),qos_profile_sensor_data)
         self.node.create_subscription(Odometry,'/odom',self.odom,qos_profile_sensor_data)
-        self.node.create_subscription(String,'/mission/box_observations',self.vision,1)
+        self.observation_topic = SEARCH_TOPIC if self.requested else '/mission/box_observations'
+        self.node.create_subscription(String, self.observation_topic, self.vision, 1)
         for topic in ('/nav/teleop_cmd_vel','/nav/recovery_cmd_vel','/nav/vla_cmd_vel'):
             self.node.create_subscription(Twist,topic,self.other_velocity,1)
         # The gamepad publishes a reliable, volatile Bool once a second.
@@ -132,10 +136,16 @@ class Mission:
             obs = json.loads(msg.data)
             if not isinstance(obs['stamp_ns'],int) or not obs['frame'] or not isinstance(obs['points'],list):
                 raise ValueError('malformed observation')
+            if self.requested:
+                validate_observation(obs, self.requested)
             self.latest['vision'] = obs
             self.views.append(obs)
         except (ValueError,TypeError,KeyError):
             self.latest.pop('vision',None)
+            if self.requested:
+                self.views.clear()
+                if self.armed:
+                    self.latest['bad_observation'] = True
 
     def now(self):
         return self.node.get_clock().now().nanoseconds
@@ -186,6 +196,9 @@ class Mission:
     def issues(self):
         reasons=[]
         self.check_route()
+        if self.requested and (self.latest.get('bad_observation') or
+                               self.node.count_publishers(self.observation_topic) != 1):
+            reasons.append('invalid search observation or nonexclusive source')
         if self.supervised:
             try: age=time.time()-Path('/supervisor/heartbeat').stat().st_mtime
             except OSError: age=math.inf
@@ -244,11 +257,13 @@ class Mission:
         for obs in reversed(self.views):
             if not self.fresh(obs['stamp_ns']): continue
             if obs.get('error'): raise ValueError(obs['error'])
+            if self.requested and not self.fresh(obs['rgb_stamp_ns']):
+                raise ValueError('invalid color timestamp')
             try: points=self.map_points(obs)
             except Exception:
                 # The corresponding TF may still be in the local DDS queue.
                 continue
-            return obs['stamp_ns'], points
+            return (obs['rgb_stamp_ns'] if self.requested else obs['stamp_ns']), points
         raise ValueError('fresh registered RGB-D box observation with acquisition-time TF unavailable')
 
     def observe(self):
@@ -291,7 +306,8 @@ class Mission:
             if time.monotonic()-start>timeout: raise TimeoutError('Nav2 action timed out')
             if watch_target:
                 _,points=self.aligned_view()
-                if sum(distance(p,self.target)<=.20 for p in points)!=1:
+                if ((self.requested and len(points) != 1) or
+                        sum(distance(p,self.target)<=.20 for p in points)!=1):
                     raise ValueError('approach lost its selected target')
         if result.result().status!=GoalStatus.STATUS_SUCCEEDED or getattr(result.result().result,'error_code',0):
             raise RuntimeError('Nav2 action unsuccessful')
@@ -325,7 +341,7 @@ class Mission:
         return (0<=col<info.width and 0<=row<info.height and
                 len(grid.data)==info.width*info.height and grid.data[row*info.width+col]==0)
 
-    def navigate(self,pose):
+    def navigate(self,pose,watch_target=None):
         if not self.known_goal(*pose[:2]): raise ValueError('navigation goal outside known free map')
         goal=NavigateToPose.Goal()
         p=goal.pose
@@ -333,7 +349,9 @@ class Mission:
         p.header.stamp=self.node.get_clock().now().to_msg()
         p.pose.position.x,p.pose.position.y=pose[:2]
         p.pose.orientation.z,p.pose.orientation.w=math.sin(pose[2]/2),math.cos(pose[2]/2)
-        self.action(self.nav_action,goal,65,watch_target=pose!=self.home)
+        if watch_target is None:
+            watch_target = pose != self.home
+        self.action(self.nav_action, goal, 65, watch_target=watch_target)
 
     def fail_stop(self):
         if self.stop_pub:
@@ -365,7 +383,10 @@ class Mission:
         if not execute: return 0
         self.supervised=True
         if not sys.stdin.isatty(): raise ValueError('supervised terminal required')
-        print('Verify the measured independent stop, downstream command-loss stop, exclusive command ownership, clear area and local supervision. Signed turns -180/+180, 0.65 m stand-off, 3 m radius, 8 m total, 180 s. Enter SUPERVISED RUN only for this approved motion trial.',flush=True)
+        task = ('Search for '+self.requested+' from home and up to three additional viewpoints, then return.'
+                if self.requested else 'Signed turns -180/+180, then approach and return.')
+        print('Verify the measured independent stop, downstream command-loss stop, exclusive command ownership, clear area and local supervision.', task,
+              '0.65 m stand-off, 3 m radius, 8 m total, 180 s. Enter SUPERVISED RUN only for this approved motion trial.',flush=True)
         if input().strip()!='SUPERVISED RUN': return 2
         # The operator may have spent time reading. Drain queued messages and recheck.
         until=time.monotonic()+1.
@@ -385,24 +406,29 @@ class Mission:
         self.armed=True
         self.deadline=time.monotonic()+180
         try:
-            run_course(self)
+            if self.requested:
+                outcome = run_search(self, self.instruction)
+            else:
+                run_course(self)
+                outcome = 'found'
         except BaseException:
             self.armed=False
             self.fail_stop()
             raise
         self.armed=False
-        return 0
+        return 0 if outcome == 'found' else 3
 
 
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('mode', choices=['check','mission'], default='check', nargs='?')
+    parser.add_argument('--instruction')
     args=parser.parse_args()
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     def interrupted(*unused):
         raise KeyboardInterrupt()
     for sig in (signal.SIGTERM,signal.SIGHUP): signal.signal(sig,interrupted)
-    mission=Mission()
+    mission=Mission(args.instruction)
     try: return mission.run(args.mode=='mission')
     finally:
         mission.node.destroy_node()

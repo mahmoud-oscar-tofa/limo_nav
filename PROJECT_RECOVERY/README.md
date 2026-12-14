@@ -1,5 +1,7 @@
 # LIMO-NAV recovery
 
+**14 December 2026 · [EXP_SEARCH_034](experiments/EXP_SEARCH_034/procedure.md).** Start with the simulated search dashboard. The operator’s extended mission saves home, seeks a named object, approaches and returns.
+
 **14 December · Operator-run [hallway monitor](experiments/EXP_HALLWAY_032/procedure.md).** Start here for stationary object queries, sensor plots, the synthetic preview and read-only navigation telemetry.
 
 **Start here on a new login.** Follow the [SSH handover](HANDOVER_NEW_SSH.md). It distinguishes a second login to the same Jetson from recovery on a different machine. The [11 December session record](SESSION_RECORD_2026-12-11.md) ties the operator's decisions to the code, experiments, failed attempts and remaining work. The [presentation evidence guide](PRESENTATION_EVIDENCE.md) relates those results to the official project description.

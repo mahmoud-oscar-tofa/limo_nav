@@ -1,5 +1,7 @@
 # Decision register
 
+**14 December 2026 · [EXP_SEARCH_034](experiments/EXP_SEARCH_034/procedure.md).** Keep the nearest-box course for comparison. Add opt-in named search over known free viewpoints. Return after a normal miss when feasible. Faults stop the mission. Preserve the graded LeLaN study.
+
 | ID | Choice | Rationale and consequence |
 |---|---|---|
 | D01 | Preserve the published baseline and distinguish Stanford's external fine-tune | [Decision](decision_records/D01_architecture.md). No waiver of original weights, local fine-tuning or physical validation. |

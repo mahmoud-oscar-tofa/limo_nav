@@ -2,6 +2,7 @@
 import json
 import math
 from pathlib import Path
+import sys
 import threading
 import time
 
@@ -25,7 +26,8 @@ def main():
     if not Path('/.dockerenv').exists() or set(p.name for p in Path('/sys/class/net').iterdir()) != {'lo'}:
         raise RuntimeError('Fixture requires an isolated container with only loopback')
     rclpy.init()
-    mission = Mission()
+    search = len(sys.argv) > 1 and sys.argv[1] == 'rehearse-search'
+    mission = Mission(sys.argv[2] if search else None)
     executor = SingleThreadedExecutor()
     nodes = {}
     def node(name):
@@ -76,7 +78,7 @@ def main():
                                            lambda m:stop_seen.set() if m.data else None,mission.latched)
     scanpub = world.create_publisher(LaserScan,'/scan',1)
     odompub = world.create_publisher(Odometry,'/odom',1)
-    boxes = world.create_publisher(String,'/mission/box_observations',1)
+    boxes = world.create_publisher(String,mission.observation_topic,1)
     occupancy = world.create_publisher(OccupancyGrid,'/map',mission.latched)
     grid=OccupancyGrid()
     grid.header.frame_id='map'
@@ -85,6 +87,12 @@ def main():
     grid.info.origin.position.x=grid.info.origin.position.y=-3.
     grid.info.origin.orientation.w=1.
     grid.data=[0]*14400
+    if search:
+        # A corridor opens on the left around a divider at x=0.85.
+        for j in range(120):
+            for i in range(120):
+                if i < 49 or j < 49 or (i < 77 and j >= 70):
+                    grid.data[j*120+i] = 100
     occupancy.publish(grid)
     dynamic=TransformBroadcaster(world)
     fixed=StaticTransformBroadcaster(world)
@@ -115,14 +123,18 @@ def main():
             _,done=pending_spin.pop()
             done.set_result(True)
         points=[]
-        for bx,by in ((2.,0.),(0.,-1.7)):
+        objects = [(1.25, 1.35)] if search else [(2.,0.),(0.,-1.7)]
+        for bx,by in objects:
+            if search and x < .85:  # Hidden behind the inside corner at home.
+                continue
             dx,dy=bx-x,by-y
             forward=dx*math.cos(yaw)+dy*math.sin(yaw)
             right=dx*math.sin(yaw)-dy*math.cos(yaw)
             if abs(math.atan2(right,forward)) < math.radians(31):
                 points.append([right,0.,forward])
         boxes.publish(String(data=json.dumps(dict(stamp_ns=now.nanoseconds,rgb_stamp_ns=now.nanoseconds,
-                                                  frame=camera.child_frame_id,points=points))))
+                                                  frame=camera.child_frame_id,points=points,
+                                                  target=mission.requested,scores=[.72]*len(points)))))
         stop.publish(Bool(data=False))
     world.create_timer(.04,tick)
     thread=threading.Thread(target=executor.spin,daemon=True)
@@ -135,13 +147,18 @@ def main():
             reasons=mission.issues()
             if not reasons: break
         if reasons: raise RuntimeError(reasons)
-        mission.execute_approved()
+        result = mission.execute_approved()
+        assert result == 0 and not mission.armed
         spins=[a for k,a in actions if k=='spin']
         navs=[a for k,a in actions if k=='navigate']
-        assert all(abs(a-b)<1e-5 for a,b in zip(spins,[-math.pi/4]*4+[math.pi/4]*4))
-        assert len(spins)==9 and len(navs)==2 and math.hypot(navs[0][0],navs[0][1]+1.05)<.02
-        assert math.hypot(*navs[1][:2])<.001
-        print(json.dumps(dict(fixture='private ROS actions, ideal pose updates',signed_sweep_rad=spins[:8],
+        if search:
+            assert len(navs) == 4 and abs(navs[0][0]-1.25) < .02
+            assert abs(math.hypot(navs[1][0]-1.25,navs[1][1]-1.35)-.65) < .02
+        else:
+            assert all(abs(a-b)<1e-5 for a,b in zip(spins,[-math.pi/4]*4+[math.pi/4]*4))
+            assert len(spins)==9 and len(navs)==2 and math.hypot(navs[0][0],navs[0][1]+1.05)<.02
+        assert math.hypot(*navs[-1][:2])<.001
+        print(json.dumps(dict(fixture='private ROS actions, ideal pose updates',rotations_rad=spins,
                               navigation_goals=navs,physical_wheel_commands=0)),flush=True)
         fault_mode='inject'
         try:

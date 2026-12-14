@@ -166,13 +166,19 @@ def inspect(node, timeout, idle, watch=False, deadline=None):
 
 
 def main():
+    global OBS
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--search', action='store_true')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--require-idle', action='store_true', help='check only for conflicting publishers')
     mode.add_argument('--watch', action='store_true', help='retain subscriptions throughout the interval, report ten-second windows and changes in stream health')
     parser.add_argument('--timeout', type=float, default=30, help='maximum observation duration in seconds')
     parser.add_argument('--deadline', type=float, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.search:
+        from search_course import SEARCH_TOPIC
+        TOPICS[SEARCH_TOPIC] = TOPICS.pop(OBS)
+        OBS = SEARCH_TOPIC
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error('timeout must be positive finite seconds')
     if args.deadline is not None and not math.isfinite(args.deadline):

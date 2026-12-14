@@ -130,7 +130,12 @@ class Board:
         self.closed = threading.Event()
 
     def set_target(self, text):
-        labels = queries(text)
+        if self.mode == 'search_demo':
+            from search_demo import request
+            if not isinstance(text, str) or len(text) > 64:
+                raise ValueError('Use a shorter instruction')
+            request(text)
+        labels = queries(text) if self.mode != 'search_demo' else []
         with self.lock:
             self.target, self.labels = ' '.join(text.split()), labels
             self.generation += 1
@@ -413,7 +418,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed():
             return self.send_error(403)
         if self.path == '/':
-            self.send((HERE/'hallway.html').read_bytes(), 'text/html; charset=utf-8')
+            page = 'search_demo.html' if self.server.board.mode == 'search_demo' else 'hallway.html'
+            self.send((HERE/page).read_bytes(), 'text/html; charset=utf-8')
         elif self.path == '/state':
             self.send(json.dumps(self.server.board.report(), allow_nan=False).encode())
         else:
@@ -435,6 +441,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--search-demo', action='store_const', const='search_demo', dest='mode')
     mode.add_argument('--demo', action='store_const', const='demo', dest='mode')
     mode.add_argument('--hallway', action='store_const', const='hallway', dest='mode')
     mode.add_argument('--observe', action='store_const', const='observe', dest='mode')
@@ -445,6 +452,8 @@ def main():
     if not 60 <= args.seconds <= 600 or not 1024 <= args.port <= 65535:
         parser.error('Choose 60–600 seconds and a port from 1024 to 65535')
     os.environ['LIMO_SENSOR_SECONDS'] = str(args.seconds)
+    if args.mode == 'search_demo' and args.target == DEFAULT:
+        args.target = 'go to the black box'
     folder = Path(tempfile.mkdtemp(prefix='limo-hallway-', dir=Path.home()))
     board = Board(args.mode, args.target, args.seconds, folder)
     cv2.setNumThreads(1)
@@ -463,7 +472,10 @@ def main():
             stack.callback(http.shutdown)
             print('Open http://127.0.0.1:%d/ through SSH port forwarding' % args.port, flush=True)
             processes = {}
-            if args.mode == 'demo':
+            if args.mode == 'search_demo':
+                from search_demo import playback
+                thread(guarded, board, 'Simulation', playback)
+            elif args.mode == 'demo':
                 thread(demo, board)
             else:
                 processes = setup(board, stack)

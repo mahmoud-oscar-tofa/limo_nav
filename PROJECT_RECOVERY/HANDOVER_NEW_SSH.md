@@ -1,5 +1,7 @@
 # Resume LIMO-NAV from a new SSH or Codex session
 
+**14 December 2026 · [EXP_SEARCH_034](experiments/EXP_SEARCH_034/procedure.md).** Current classroom goal supersedes the home-only sweep described below. Run the synthetic dashboard from the updated branch. Next validate named targets with stationary removal and replacement, then verify timing and mapped poses. The live search bridge and chassis remain uncommissioned on limo003520. No motion approval carries over.
+
 **14 December 2026 · [operator hallway observation](experiments/EXP_HALLWAY_033/procedure.md).** Mahmoud ran the monitor on limo003520. Use the revised logger on the next launch and compare removal and replacement with the camera fixed. Avoid changing the occupied checkout during a run.
 
 **14 December · [hallway monitor](experiments/EXP_HALLWAY_032/procedure.md).** Use the new stationary launcher on limo003520. Mahmoud runs the camera and LiDAR himself. The next check is an empty hallway, visible box and removal comparison. The monitor has device-free validation only.

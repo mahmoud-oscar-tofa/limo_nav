@@ -1,5 +1,7 @@
 # Milestones and acceptance
 
+**14 December 2026 · [EXP_SEARCH_034](experiments/EXP_SEARCH_034/procedure.md).** Bounded search behind an occluder is rehearsed. Next evaluate false positives and absence on stationary labeled scenes, verify timed RGB-D and map alignment, and commission the independent stop before supervised physical trials.
+
 **14 December 2026.** [EXP_SCENE_031](experiments/EXP_SCENE_031/procedure.md) extends stationary perception to named objects. Validate duplicates, absent targets, distractors and depth before considering viewpoint search. Keep the visible-object evaluation separate.
 
 **Current planning position.** Phase 2 of the three academic work packages is active. In the engineering milestones below, live registered RGB-D, LiDAR, the detector and their transport are demonstrated; supervised chassis commissioning and training on real demonstrations are still open. The requested mapping/black-box course now has a prepared ROS implementation and a device-free rehearsal. Real odometry, calibrated map transforms and physical approach/return remain open. [Three-phase handover](HANDOVER_NEW_SSH.md) · [Course milestones 025–030](EXPERIMENT_INDEX.md)

@@ -1,5 +1,7 @@
 # Failure registry
 
+**14 December 2026 · [EXP_SEARCH_034](experiments/EXP_SEARCH_034/procedure.md).** The first blank GPU request took 664 ms against a 250 ms freshness limit. The next took 111 ms. Retain the freshness gate and measure sustained acquisition-to-result times before commissioning. Physical readiness remains open.
+
 | ID · phase | Observed, expected and reproduction | Diagnosis, action and state |
 |---|---|---|
 | F01 · 0/1 | Shell initially lacked working ROS 2 CLI; limited graph discovery after sourcing host Foxy on loopback domains 0,16,42 found zero peer nodes. Device descriptors existed. | Host setup and container profiles differ. Guard and live topic evidence absent. Do not infer sensor failure solely from DDS visibility. See [audit](ENVIRONMENT_AUDIT.md). BLOCKED for physical validation. |

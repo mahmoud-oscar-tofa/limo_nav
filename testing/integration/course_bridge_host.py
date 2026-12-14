@@ -140,7 +140,10 @@ def relay(sock, node):
 
 
 def main():
-    if len(sys.argv) != 2:
+    global OBS
+    if sys.argv[2:] == ['--search']:
+        OBS = '/mission/search_observations'
+    elif len(sys.argv) != 2:
         raise SystemExit('Usage: course_bridge_host.py /path/to/private-dir/sensors.sock')
     if os.getenv('ROS_DOMAIN_ID') == '93':
         raise ValueError('Foxy observer must be separated from the Jazzy domain')

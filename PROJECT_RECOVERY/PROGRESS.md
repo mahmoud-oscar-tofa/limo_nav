@@ -1,5 +1,7 @@
 # Session log · 11 Dec 2026 · Asia/Shanghai
 
+**14 December 2026 · [EXP_SEARCH_034](experiments/EXP_SEARCH_034/procedure.md).** Mahmoud requested an extended course. Codex implemented bounded search and the visual rehearsal for Person B. Both isolated ROS fixtures and 48 integration tests passed. No chassis commands.
+
 **End-of-day milestone.** Phase 2 is active. The latest operator run supplied fresh linked sensor observations but stopped at mission readiness. Five detector replays and a 42-scan sector sample now locate separate perception and turn-clearance blockers. [Resume here](HANDOVER_NEW_SSH.md) · [Complete experiment records](EXPERIMENT_INDEX.md) · [End-of-day verification](test_logs/20261211-handoff-verification.md)
 
 **Live LeLaN on the Jetson.** One supervised frame and the instruction “chair” produced 24 predictions through the real hybrid policy. The frame digest matched across the camera and model processes. Predictions were recorded without actuation. [Evidence](experiments/EXP_VLA_006/live-20261211T110906Z-6f2pftgu/outcome.md)

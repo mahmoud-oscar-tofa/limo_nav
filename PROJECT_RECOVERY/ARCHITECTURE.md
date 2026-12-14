@@ -1,5 +1,7 @@
 # Interfaces and integration state
 
+**14 December 2026 · [EXP_SEARCH_034](experiments/EXP_SEARCH_034/procedure.md).** The optional instruction selects a separate /mission/search_observations channel for matched label, score and optical point arrays. The ROS action client and hardware-free dashboard share the same search planner. The dashboard cannot drive the robot.
+
 | Stage | Contract and current boundary |
 |---|---|
 | Typed target + image | One explicit prompt and one timestamped RGB image per prediction. Public tests hold an image fixed and swap two prompts. LeLaN alone has no verified confidence signal for a missing, ambiguous or unsupported target. The separate [cup presence study](analysis/presence_cup.md) found missed targets and false admissions. Withhold movement when the target is unverified. |

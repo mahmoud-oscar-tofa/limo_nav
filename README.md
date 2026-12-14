@@ -1,5 +1,7 @@
 # LIMO-NAV edge benchmarking and evaluation
 
+**Find, approach and return · 14 December 2026.** Run `bash testing/integration/hallway.sh --search-demo --seconds 600` from this branch on the Jetson. Forward port 8767, open http://127.0.0.1:8767/ and click **Run simulation**. Compare an object around a corner, one in view and a missing object. [Rehearsal and physical limits](PROJECT_RECOVERY/experiments/EXP_SEARCH_034/procedure.md)
+
 **Mahmoud Asadi Heris (@MahmoudAsadiH)** is the project contributor responsible for edge AI deployment, inference benchmarking and trial evaluation (Person B). Mahmoud set up the classroom scene, measured the obstacle distances and supervised the stationary robot work. The contribution record identifies team responsibilities, upstream models and Codex-assisted implementation. [Contributor profile](https://github.com/MahmoudAsadiH) · [Contribution record](PROJECT_RECOVERY/TEAM_CONTRIBUTIONS.md)
 
 **Final integration rehearsal.** Run the language-to-navigation demonstration with a saved image and a synthetic room on the Jetson. [Five-stage guide and acceptance tests](PROJECT_RECOVERY/FINAL_INTEGRATION.md)

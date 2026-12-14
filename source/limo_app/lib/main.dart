@@ -770,6 +770,7 @@ class _HomeScreenState extends State<HomeScreen> {
         );
 
   String _locLabel() => switch (_status.localization) {
+        null when _feed.running('mapping') => 'mapping',
         null => 'no localization',
         'localized' => 'localized',
         'turning' => 'looking around',
@@ -777,6 +778,7 @@ class _HomeScreenState extends State<HomeScreen> {
       };
 
   Color _locColor() => switch (_status.localization) {
+        null when _feed.running('mapping') => Colors.blue,
         'localized' => Colors.green,
         'lost' || 'ambiguous' => Colors.orange,
         null => Colors.grey,

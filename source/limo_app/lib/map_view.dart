@@ -62,7 +62,10 @@ class MapPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFFCFCBC2)); // unknown
     if (image != null) {
-      paintImage(canvas: canvas, rect: Offset.zero & size, image: image!, filterQuality: FilterQuality.none);
+      // fill: the grid has 1 pixel per cell, the canvas pxPerM * resolution (3 at 5 cm); the default
+      // (scaleDown) never enlarges, so the map came out a third of its size in the middle
+      paintImage(
+          canvas: canvas, rect: Offset.zero & size, image: image!, fit: BoxFit.fill, filterQuality: FilterQuality.none);
     }
     final wallPaint = Paint()
       ..color = const Color(0xFF2B2B2B)

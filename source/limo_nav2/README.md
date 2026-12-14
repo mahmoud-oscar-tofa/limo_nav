@@ -5,15 +5,21 @@ skidding, plus three nodes of its own: `live_map` keeps the map up to date and c
 `depth_obstacles` finds obstacles lower than the LiDAR with the depth camera, and `bump_guard`
 handles the ones nothing saw.
 
-- Planner: NavFn (A*). Controller: Regulated Pure Pursuit at 0.5 m/s and 10 Hz, turns in place
-  towards the path first (`use_rotate_to_heading`, 0.6 rad/s), `allow_reversing: false`.
+- No turning on the spot: on the real LIMO the wheels scrub and it barely turns (told 0.89 rad,
+  the scans showed 0.04), and SLAM drew the walls twice at different angles. Planner: Smac
+  Hybrid-A* with Reeds-Shepp moves (arcs of at least 0.45 m radius, reverses with a penalty, like a
+  car's 3-point turn). Controller: Regulated Pure Pursuit at 0.5 m/s and 10 Hz,
+  `use_rotate_to_heading: false`, `allow_reversing: true` (only where the planned path reverses,
+  0.1 m/s at most through the velocity smoother). `yaw_goal_tolerance` 0.6 rad: the heading at the
+  goal comes from the path, not from a turn there.
 - Behavior tree `behavior_trees/navigate_to_pose.xml`: keeps the path while it is valid, for at
   most 5 s (replanning every second let the path flip between two ways around an obstacle, and the
-  robot turned back and forth); recoveries are clear costmaps, wait 1 s, spin 90°, wait 1 s, at most
+  robot turned back and forth); recoveries are clear costmaps and wait 1 s (no spin), at most
   4 rounds, and the controller gives up after 10 s without 0.3 m of progress. No BackUp in the
   tree: the robot cannot see behind it. `behavior_server` has a `backup` behaviour only for
-  `limo_mapping explore`, which backs up 0.15 m (along the track it has just driven) where it is too
-  close to a wall to turn; the velocity smoother allows -0.1 m/s for it.
+  `limo_mapping explore`, which backs up 0.25 m (along the track it has just driven) when it is
+  stuck. `spin` stays in `behavior_server` for the opt-in turns (`turn_in_place` in explore,
+  `search_spin` in mission control), off by default.
 - Global costmap: a 30 × 30 m window around the robot, not the size of the SLAM map, so it can plan
   while mapping into rooms not seen yet (and the robot is never "outside the costmap").
 - Local costmap and behaviours (spin) use `odom_fused` from `limo_mapping gyro_odom` (heading from

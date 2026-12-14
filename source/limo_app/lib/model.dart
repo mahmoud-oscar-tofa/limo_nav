@@ -70,17 +70,17 @@ class MapGrid {
         final k = (row * width + i) * 4;
         if (v == 255) continue;
         if (v < 50) {
-          out[k] = 250;
-          out[k + 1] = 250;
-          out[k + 2] = 247;
+          out[k] = 255;
+          out[k + 1] = 255;
+          out[k + 2] = 255;
           out[k + 3] = 255;
           continue;
         }
         final x = originX + (i + 0.5) * resolution, y = originY + (j + 0.5) * resolution;
         final onWall = walls.any((w) => w.distanceTo(x, y) <= wallBand);
-        out[k] = onWall ? 250 : 120;
-        out[k + 1] = onWall ? 250 : 116;
-        out[k + 2] = onWall ? 247 : 110;
+        out[k] = onWall ? 255 : 90;
+        out[k + 1] = onWall ? 255 : 86;
+        out[k + 2] = onWall ? 255 : 80;
         out[k + 3] = 255;
       }
     }
@@ -96,4 +96,22 @@ class Status {
   String? mission; // IDLE, COMMAND, SEARCH, ..., ARRIVED, FAILED; null: not running
   Map? result;
   String? heard;
+}
+
+/// The LiDAR returns of a live() scan as (x, y) in the map, from where the LiDAR was (pose_map).
+List<(double, double)> scanInMap(Map? scan) {
+  final pose = scan?['pose_map'];
+  if (scan == null || pose is! Map) return const [];
+  final px = (pose['x'] as num).toDouble(), py = (pose['y'] as num).toDouble(), pyaw = (pose['yaw'] as num).toDouble();
+  final a0 = (scan['angle_min'] as num).toDouble(), inc = (scan['angle_increment'] as num).toDouble();
+  final rmax = ((scan['range_max'] ?? 12) as num).toDouble();
+  final out = <(double, double)>[];
+  final ranges = scan['ranges'] as List;
+  for (var i = 0; i < ranges.length; i++) {
+    final r = ranges[i];
+    if (r == null || (r as num) >= rmax) continue;
+    final a = pyaw + a0 + i * inc;
+    out.add((px + r * math.cos(a), py + r * math.sin(a)));
+  }
+  return out;
 }

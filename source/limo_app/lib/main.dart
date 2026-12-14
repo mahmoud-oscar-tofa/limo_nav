@@ -1,11 +1,13 @@
 // LIMO-NAV app: see the robot's map, pick an object (or a point), the robot goes there.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
+import 'camera_view.dart';
 import 'jobs.dart';
 import 'map_view.dart';
 import 'model.dart';
@@ -112,6 +114,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
       );
 }
 
+enum Task { map, find, go }
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.api, required this.name});
   final LimoApi api;
@@ -123,19 +127,25 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   final _status = Status();
-  final _find = TextEditingController();
+  final _findText = TextEditingController();
+  final _mapName = TextEditingController(text: 'room');
   MapGrid? _grid;
   List<Wall> _walls = [];
   List<MapObject> _objects = [];
+  List<(double, double)> _scan = [];
+  List<Map> _maps = [];
   RobotPose? _pose;
   MapObject? _selected;
   (double, double)? _point;
   bool _online = true;
-  bool _canStart = false; // the robot has the job "robot" (the whole stack for the app)
-  final _map = TextEditingController(text: 'test_area');
+  bool _record = false; // Find also records the drive as LightNav-0 training data (job collect)
+  String? _target; // the class the last find looks for (drawn thicker on the camera)
+  String? _usingMap; // the map the robot stack was started on from here
+  Task _task = Task.find;
+  bool _bigCamera = false;
   Timer? _fast, _slow;
-  // polls monitor every second: the jobs' log for the Tests page, and the connector's watchdog
-  // signal that a client is watching (without it a running task is halted and the e-stop goes on)
+  // polls monitor every second: the jobs' states and log, and the connector's watchdog signal that a
+  // client is watching (without it a running task is halted and the e-stop goes on)
   late final JobsFeed _feed = JobsFeed(widget.api);
 
   LimoApi get api => widget.api;
@@ -144,7 +154,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _feed.start();
-    // a link with ?page=tests (e.g. the Tests page bookmarked on a laptop) opens it straight away
+    _feed.addListener(_onFeed);
     if (kIsWeb && Uri.base.queryParameters['page'] == 'tests') {
       WidgetsBinding.instance.addPostFrameCallback((_) => _openTests());
     }
@@ -158,9 +168,21 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _fast?.cancel();
     _slow?.cancel();
+    _feed.removeListener(_onFeed);
     _feed.dispose();
     api.close();
     super.dispose();
+  }
+
+  bool _firstFeed = true;
+  void _onFeed() {
+    if (!mounted) return;
+    // open on the task that fits what runs: mapping -> Map; nothing at all -> Map
+    if (_firstFeed && _feed.jobs.isNotEmpty) {
+      _firstFeed = false;
+      if (_feed.running('mapping') || !_feed.running('robot')) _task = Task.map;
+    }
+    setState(() {});
   }
 
   void _openTests() =>
@@ -178,13 +200,17 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _pollFast() async {
     try {
-      final results = await Future.wait([_get('info'), _get('pose'), _get('mission'), _get('localization')]);
-      final info = results[0] as Map?, mission = results[2] as Map?, loc = results[3] as Map?;
+      final results = await Future.wait([_get('info'), _get('live', {'step': 2}), _get('mission'), _get('localization')]);
+      final info = results[0] as Map?, live = results[1] as Map?, mission = results[2] as Map?, loc = results[3] as Map?;
       if (!mounted) return;
       setState(() {
         _online = true;
         _status.estop = info?['estop'] == true;
-        _pose = RobotPose.fromJson(results[1]);
+        _pose = RobotPose.fromJson(live?['pose']);
+        _scan = scanInMap(live?['scan'] as Map?);
+        final objs = live?['objects'];
+        _objects = [for (final j in (objs as List? ?? const [])) MapObject.fromJson(j as Map)];
+        if (_selected != null) _selected = _objects.where((x) => x.id == _selected!.id).firstOrNull;
         _status.mission = mission?['state'] as String?;
         _status.result = mission?['result'] as Map?;
         final heard = mission?['heard'];
@@ -199,135 +225,531 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _pollSlow() async {
     try {
-      _canStart = _feed.jobs.any((j) => j.name == 'robot');
-      final results = await Future.wait([
-        _get('map', {'since': _grid?.version ?? 0}),
-        _get('walls'),
-        _get('objects'),
-      ]);
+      final results = await Future.wait([_get('map', {'since': _grid?.version ?? 0}), _get('walls'), _get('maps')]);
       if (!mounted) return;
       setState(() {
         final m = results[0] as Map?;
         if (m != null && m['unchanged'] != true) _grid = MapGrid.fromJson(m);
+        if (m == null) _grid = null;
         final w = results[1] as Map?;
         _walls = [
           for (final s in (w?['walls'] as List? ?? const []))
             Wall((s[0] as num).toDouble(), (s[1] as num).toDouble(), (s[2] as num).toDouble(), (s[3] as num).toDouble())
         ];
-        final o = results[2] as Map?;
-        _objects = [for (final j in (o?['objects'] as List? ?? const [])) MapObject.fromJson(j as Map)];
-        if (_selected != null) {
-          _selected = _objects.where((x) => x.id == _selected!.id).firstOrNull;
-        }
+        _maps = [for (final x in ((results[2] as Map?)?['maps'] as List? ?? const [])) x as Map];
       });
     } catch (_) {
       if (mounted) setState(() => _online = false);
     }
   }
 
-  Future<void> _act(String name, Map<String, dynamic> args, String done) async {
+  /// A call that changes something; a toast with done (or the error). True when it went through.
+  Future<bool> _act(String name, Map<String, dynamic> args, String? done) async {
     try {
       await api.call(name, args);
-      _toast(done);
+      if (done != null) _toast(done);
       _pollFast();
+      return true;
     } on ApiError catch (e) {
       _toast(e.message);
     } catch (e) {
       _toast('Robot not reachable: $e');
     }
+    return false;
   }
 
-  void _toast(String text) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text), duration: const Duration(seconds: 3)));
+  void _toast(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text), duration: const Duration(seconds: 4)));
+  }
+
+  /// Wait (up to timeout) until job is in one of states; its state then, or null on timeout.
+  Future<String?> _waitJob(String job, bool Function(String state) ok, {int seconds = 60}) async {
+    for (var i = 0; i < seconds * 2; i++) {
+      final s = _feed.stateOf(job);
+      if (ok(s)) return s;
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    return null;
+  }
+
+  static String _param(String text) => text.trim().replaceAll(RegExp(r'[^A-Za-z0-9_.-]+'), '_');
+
+  // ------------------------------------------------------------------ tasks
+
+  Future<void> _startMapping() async {
+    if (_feed.running('robot')) {
+      _toast('Stopping the robot stack first…');
+      await _act('halt', {'name': 'robot'}, null);
+      // safety comes back by itself once the robot stack has ended; mapping needs it
+      if (await _waitJob('safety', (s) => s == 'running', seconds: 40) == null) {
+        _toast('The safety layer did not come back: see the Tests page log');
+        return;
+      }
+    }
+    if (await _act('run', {'name': 'mapping'}, 'Mapping: drive around, or press Explore')) {
+      setState(() => _usingMap = null);
+    }
+  }
+
+  Future<bool> _saveMap() async {
+    final name = _param(_mapName.text);
+    if (name.isEmpty) {
+      _toast('Give the map a name');
+      return false;
+    }
+    if (!await _act('run', {'name': 'save_map', 'params': 'map=$name'}, 'Saving the map as $name…')) return false;
+    final end = await _waitJob('save_map', (s) => s == 'done' || s.startsWith('failed') || s == 'stopped', seconds: 90);
+    if (end == 'done') {
+      _toast('Map $name saved');
+      _pollSlow();
+      return true;
+    }
+    _toast('Saving failed ($end): see the Tests page log');
+    return false;
+  }
+
+  Future<void> _useMap(String name) async {
+    if (await _act('run', {'name': 'robot', 'params': 'map=${_param(name)}'}, 'Starting on map $name: finding where it is…')) {
+      setState(() {
+        _usingMap = name;
+        _task = Task.find;
+      });
+    }
+  }
+
+  Future<void> _find(String text) async {
+    final t = text.trim();
+    if (t.isEmpty) return;
+    if (_record) {
+      try {
+        final cls = (await api.call('target', {'text': t}) as Map)['class'] as String;
+        if (await _act('run', {'name': 'collect', 'params': 'target=${_param(cls)}'},
+            'Going to the $cls and recording the way')) {
+          setState(() => _target = cls);
+        }
+      } on ApiError catch (e) {
+        _toast(e.message);
+      }
+    } else {
+      try {
+        final r = await api.call('find', {'target': t}) as Map;
+        setState(() => _target = '${r['sent']}');
+        _toast('Looking for the ${r['sent']}');
+        _pollFast();
+      } on ApiError catch (e) {
+        _toast(e.message);
+      } catch (e) {
+        _toast('Robot not reachable: $e');
+      }
+    }
+    _findText.clear();
+  }
 
   void _goSelected() {
     if (_selected != null) {
+      _target = _selected!.cls;
       _act('goto', {'object_id': _selected!.id}, 'Going to the ${_selected!.cls}');
     } else if (_point != null) {
       _act('goto_point', {'x': _point!.$1, 'y': _point!.$2}, 'Going to the point');
     }
   }
 
-  void _findTyped() {
-    final t = _find.text.trim();
-    if (t.isEmpty) return;
-    // "find the red chair" goes through the same parser as speech; a bare class name starts a search
-    if (t.contains(' ')) {
-      _act('say', {'text': t}, 'Sent "$t"');
-    } else {
-      _act('find', {'target': t}, 'Looking for $t');
-    }
-    _find.clear();
+  void _cancel() {
+    if (_feed.running('collect')) _act('halt', {'name': 'collect'}, null);
+    _act('cancel', {}, 'Cancelled: the robot stops');
   }
 
-  /// Record an approach for LightNav-0 training (job collect): the robot drives to the typed object
-  /// and saves camera frames and positions on the way.
-  void _record() {
-    final t = _find.text.trim().toLowerCase();
-    if (t.isEmpty) {
-      _toast('Type the object to record an approach to (e.g. chair)');
-      return;
-    }
-    _act('run', {'name': 'collect', 'params': 'target=${t.replaceAll(RegExp(r'\s+'), '_')}'},
-        'Recording an approach to the $t');
-    _find.clear();
-  }
-
-  bool get _canRecord => _feed.jobs.any((j) => j.name == 'collect');
-  bool get _recording => _feed.running('collect');
+  // ------------------------------------------------------------------ what is going on
 
   bool get _busy => _status.mission != null && !const {'IDLE', 'ARRIVED', 'FAILED'}.contains(_status.mission);
+  bool get _stackUp => _status.mission != null;
+  bool get _localized => _status.localization == 'localized';
+
+  /// The last message of mission_control in the jobs' log (e.g. why it failed).
+  String? _missionSays() {
+    for (final l in _feed.lines.reversed) {
+      final i = l.indexOf('[mission_control]: ');
+      if (i >= 0) return l.substring(i + 19);
+    }
+    return null;
+  }
+
+  /// The running mission's target, from its log line `target "chair", start pose …` (any client
+  /// may have started it: the app, a spoken command, the Tests page).
+  String? _missionTarget() {
+    final re = RegExp(r'\[mission_control\]: target "([^"]+)"');
+    for (final l in _feed.lines.reversed) {
+      final m = re.firstMatch(l);
+      if (m != null) return m.group(1);
+    }
+    return null;
+  }
+
+  String _doing() {
+    final t = _missionTarget() ?? _target ?? (_status.result?['target'] as String?) ?? 'object';
+    if (_status.estop) return 'E-stop is on: nothing moves. Release it (top right) to drive again.';
+    if (_feed.running('save_map')) return 'Saving the map…';
+    if (_feed.running('explore')) return 'Exploring by itself to map the room…';
+    if (_feed.running('mapping')) {
+      return 'Mapping: drive around (gamepad, hold the deadman) or press Explore. Save the map when the room is complete.';
+    }
+    final m = _status.mission;
+    if (m == null) {
+      if (_feed.running('robot')) return 'Starting the robot on map ${_usingMap ?? ''}…';
+      return 'Nothing running. Map a new room, or use a saved map (Map).';
+    }
+    if (!_localized && !_busy) {
+      return 'Finding where it is on the map: ${_status.locText.isEmpty ? (_status.localization ?? '') : _status.locText}';
+    }
+    return switch (m) {
+      'IDLE' => 'Ready. Find an object, or pick one on the map and press Go.',
+      'COMMAND' => 'Starting: $t',
+      'DRIVE' => 'Driving to the $t',
+      'CHECK' => 'Checking with the camera that the $t is still there',
+      'SEARCH' => 'Searching for the $t (the detector is more sensitive to it now)',
+      'LOCALIZE' => 'Saw the $t: working out where it is',
+      'RETURN' || 'ALERT' || 'GUIDE' => 'Guiding to the $t',
+      'APPROACH' => 'Getting close to the $t',
+      'ARRIVED' => 'Arrived at the $t',
+      'FAILED' => 'Did not make it: ${_missionSays()?.replaceFirst('mission failed: ', '') ?? 'see the log'}',
+      _ => m,
+    };
+  }
+
+  // ------------------------------------------------------------------ layout
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.name),
         actions: [
           _chip(_online ? 'online' : 'offline', _online ? Colors.green : Colors.red),
           _chip(_locLabel(), _locColor(), tooltip: _status.locText),
-          _chip(_status.mission ?? 'no mission', _busy ? Colors.blue : Colors.grey),
-          IconButton(
-            tooltip: 'Tests and jobs',
-            icon: const Icon(Icons.science_outlined),
-            onPressed: _openTests,
-          ),
-          if (_busy)
-            IconButton(
-              tooltip: 'Cancel mission',
-              icon: const Icon(Icons.cancel_outlined),
-              onPressed: () => _act('cancel', {}, 'Mission cancelled'),
-            ),
+          if (_status.mission != null) _chip(_status.mission!, _busy ? Colors.blue : Colors.grey),
+          IconButton(tooltip: 'Tests, jobs and logs', icon: const Icon(Icons.science_outlined), onPressed: _openTests),
           const SizedBox(width: 8),
         ],
       ),
-      body: Stack(children: [
-        Positioned.fill(
-          child: MapView(
-            grid: _grid,
-            walls: _walls,
-            objects: _objects,
-            pose: _pose,
-            selected: _selected?.id,
-            goal: _selected == null ? _point : null,
-            bottomInset: 170,
-            onObject: (o) => setState(() {
-              _selected = o;
-              if (o != null) _point = null;
-            }),
-            onPoint: (x, y) => setState(() {
-              _selected = null;
-              _point = (x, y);
-            }),
+      body: LayoutBuilder(builder: (context, box) {
+        final wide = box.maxWidth >= 900;
+        final map = MapView(
+          grid: _grid,
+          walls: _walls,
+          objects: _objects,
+          pose: _pose,
+          scan: _scan,
+          selected: _selected?.id,
+          goal: _selected == null ? _point : null,
+          bottomInset: wide ? 0 : 330,
+          onObject: (o) => setState(() {
+            _selected = o;
+            if (o != null) {
+              _point = null;
+              _task = Task.go;
+            }
+          }),
+          onPoint: (x, y) => setState(() {
+            _selected = null;
+            _point = (x, y);
+            _task = Task.go;
+          }),
+        );
+        final noMap = _grid == null && _walls.isEmpty
+            ? const Center(
+                child: Card(
+                  child: Padding(
+                    padding: EdgeInsets.all(12),
+                    child: Text('No map yet: map a new room, or use a saved map (Map)'),
+                  ),
+                ),
+              )
+            : null;
+        if (wide) {
+          return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Expanded(
+              child: Stack(children: [
+                Positioned.fill(child: map),
+                ?noMap,
+                Positioned(top: 12, right: 12, child: _stopButton()),
+              ]),
+            ),
+            SizedBox(
+              width: 400,
+              child: Material(
+                elevation: 2,
+                child: ListView(padding: const EdgeInsets.all(12), children: [
+                  CameraView(api: api, target: _busy ? (_missionTarget() ?? _target) : null),
+                  const SizedBox(height: 12),
+                  _statusLine(),
+                  const SizedBox(height: 12),
+                  _taskCard(),
+                ]),
+              ),
+            ),
+          ]);
+        }
+        return Stack(children: [
+          Positioned.fill(child: map),
+          ?noMap,
+          Positioned(top: 12, right: 12, child: _stopButton()),
+          Positioned(
+            top: 100,
+            right: 12,
+            width: _bigCamera ? math.min(box.maxWidth - 24, 420) : 170,
+            child: GestureDetector(
+              onTap: () => setState(() => _bigCamera = !_bigCamera),
+              child: Card(
+                elevation: 4,
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: CameraView(api: api, target: _busy ? (_missionTarget() ?? _target) : null),
+                ),
+              ),
+            ),
           ),
-        ),
-        if (_grid == null && _walls.isEmpty)
-          const Center(child: Text('No map yet: start mapping or localization on the robot')),
-        Positioned(left: 12, right: 12, bottom: 12, child: _panel(scheme)),
-        Positioned(top: 12, right: 12, child: _stopButton()),
+          Positioned(
+            left: 8,
+            right: 8,
+            bottom: 8,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: box.maxHeight * 0.55),
+              child: Card(
+                elevation: 4,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(10),
+                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    _statusLine(),
+                    const SizedBox(height: 8),
+                    _taskBody(),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ]);
+      }),
+    );
+  }
+
+  Widget _statusLine() {
+    final colour = _status.estop
+        ? Colors.red
+        : _status.mission == 'FAILED'
+            ? Colors.orange
+            : _busy || _feed.running('mapping')
+                ? Colors.blue
+                : Colors.green;
+    final says = _busy ? _missionSays() : null;
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: colour.withValues(alpha: 0.10),
+        border: Border(left: BorderSide(color: colour, width: 4)),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text(_doing(), style: const TextStyle(fontWeight: FontWeight.w600))),
+          if (_busy || _feed.running('collect'))
+            TextButton.icon(onPressed: _cancel, icon: const Icon(Icons.cancel_outlined), label: const Text('Cancel')),
+        ]),
+        if (says != null) Text(says, style: Theme.of(context).textTheme.bodySmall, maxLines: 2, overflow: TextOverflow.ellipsis),
       ]),
     );
+  }
+
+  Widget _taskCard() => Card(
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+            side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant), borderRadius: BorderRadius.circular(8)),
+        child: Padding(padding: const EdgeInsets.all(10), child: _taskBody()),
+      );
+
+  Widget _taskBody() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        SegmentedButton<Task>(
+          segments: const [
+            ButtonSegment(value: Task.map, icon: Icon(Icons.map_outlined), label: Text('Map')),
+            ButtonSegment(value: Task.find, icon: Icon(Icons.search), label: Text('Find')),
+            ButtonSegment(value: Task.go, icon: Icon(Icons.navigation_outlined), label: Text('Go')),
+          ],
+          selected: {_task},
+          onSelectionChanged: (s) => setState(() => _task = s.first),
+        ),
+        const SizedBox(height: 10),
+        switch (_task) {
+          Task.map => _mapTask(),
+          Task.find => _findTask(),
+          Task.go => _goTask(),
+        },
+      ]);
+
+  Widget _hint(String text) => Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Text(text, style: Theme.of(context).textTheme.bodySmall),
+      );
+
+  Widget _mapTask() {
+    final mapping = _feed.running('mapping');
+    if (mapping) {
+      final exploring = _feed.running('explore');
+      final saving = _feed.running('save_map');
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        exploring
+            ? OutlinedButton.icon(
+                onPressed: () => _act('halt', {'name': 'explore'}, 'Exploring stopped'),
+                icon: const Icon(Icons.stop),
+                label: const Text('Stop exploring'))
+            : FilledButton.tonalIcon(
+                onPressed: _status.estop ? null : () => _act('run', {'name': 'explore', 'params': 'mode=fast'}, 'Exploring by itself'),
+                icon: const Icon(Icons.explore_outlined),
+                label: const Text('Explore by itself')),
+        const SizedBox(height: 8),
+        Row(children: [
+          Expanded(
+            child: TextField(
+              controller: _mapName,
+              decoration: const InputDecoration(isDense: true, labelText: 'Map name', border: OutlineInputBorder()),
+            ),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton(onPressed: saving ? null : _saveMap, child: const Text('Save')),
+        ]),
+        const SizedBox(height: 8),
+        FilledButton.icon(
+          onPressed: saving
+              ? null
+              : () async {
+                  if (await _saveMap()) await _useMap(_param(_mapName.text));
+                },
+          icon: const Icon(Icons.check),
+          label: const Text('Done: save and use this map'),
+        ),
+        _hint('The map grows as the LiDAR (red dots) sees the room. Objects it recognises are put on the map too.'),
+      ]);
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      if (_maps.isEmpty) _hint('No saved maps yet.'),
+      for (final m in _maps)
+        ListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(m['name'] == _usingMap && _stackUp ? Icons.radio_button_checked : Icons.map_outlined),
+          title: Text('${m['name']}'),
+          subtitle: Text('${m['objects']} objects · saved ${_ago(m['saved'] as num)}'),
+          trailing: FilledButton.tonal(onPressed: () => _useMap('${m['name']}'), child: const Text('Use')),
+        ),
+      const Divider(),
+      Row(children: [
+        Expanded(
+          child: TextField(
+            controller: _mapName,
+            decoration: const InputDecoration(isDense: true, labelText: 'New map name', border: OutlineInputBorder()),
+          ),
+        ),
+        const SizedBox(width: 8),
+        FilledButton.icon(
+          onPressed: _status.estop ? null : _startMapping,
+          icon: const Icon(Icons.add_location_alt_outlined),
+          label: const Text('Map a new room'),
+        ),
+      ]),
+      _hint('A new room: map it once (drive around or Explore), save it, then use it. The robot then finds '
+          'where it is on that map by itself.'),
+    ]);
+  }
+
+  static String _ago(num unix) {
+    final d = DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch((unix * 1000).round()));
+    if (d.inMinutes < 1) return 'just now';
+    if (d.inHours < 1) return '${d.inMinutes} min ago';
+    if (d.inDays < 1) return '${d.inHours} h ago';
+    return '${d.inDays} days ago';
+  }
+
+  Widget _findTask() {
+    final ready = _stackUp && !_busy && !_status.estop;
+    final counts = <String, int>{};
+    for (final o in _objects) {
+      counts[o.cls] = (counts[o.cls] ?? 0) + 1;
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      Row(children: [
+        Expanded(
+          child: TextField(
+            controller: _findText,
+            enabled: ready,
+            decoration: const InputDecoration(
+                isDense: true, hintText: 'What to find? chair, bottle, the black box…', border: OutlineInputBorder()),
+            onSubmitted: _find,
+          ),
+        ),
+        const SizedBox(width: 8),
+        FilledButton.icon(
+          onPressed: ready ? () => _find(_findText.text) : null,
+          icon: Icon(_record ? Icons.fiber_manual_record : Icons.search),
+          label: Text(_record ? 'Find + record' : 'Find'),
+        ),
+      ]),
+      if (counts.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          for (final e in counts.entries)
+            ActionChip(
+              avatar: CircleAvatar(backgroundColor: classColor(e.key), radius: 6),
+              label: Text(e.value > 1 ? '${e.key} ×${e.value}' : e.key),
+              onPressed: ready ? () => _find(e.key) : null,
+            ),
+        ]),
+      ],
+      if (_feed.jobs.any((j) => j.name == 'collect'))
+        SwitchListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          value: _record,
+          onChanged: (v) => setState(() => _record = v),
+          title: const Text('Record the drive (camera + positions) as training data'),
+        ),
+      _hint(!_stackUp
+          ? 'Start the robot on a map first (Map).'
+          : 'It first goes to the ones it has seen before and checks them with the camera. If none is there, '
+              'it searches the map for it, with the detector more sensitive to that object.'),
+    ]);
+  }
+
+  Widget _goTask() {
+    final target = _selected != null
+        ? '${_selected!.cls} (${_selected!.id})'
+        : _point != null
+            ? 'the spot (${_point!.$1.toStringAsFixed(2)}, ${_point!.$2.toStringAsFixed(2)})'
+            : null;
+    final ready = _stackUp && !_busy && !_status.estop && target != null;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      if (_objects.isNotEmpty)
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          for (final o in _objects)
+            ChoiceChip(
+              avatar: CircleAvatar(backgroundColor: classColor(o.cls), radius: 6),
+              label: Text(o.id),
+              selected: _selected?.id == o.id,
+              onSelected: (on) => setState(() {
+                _selected = on ? o : null;
+                _point = null;
+              }),
+            ),
+        ]),
+      const SizedBox(height: 8),
+      Row(children: [
+        Expanded(child: Text(target == null ? 'Tap an object on the map, or long-press a spot' : 'Go to $target')),
+        FilledButton.icon(onPressed: ready ? _goSelected : null, icon: const Icon(Icons.navigation), label: const Text('Go')),
+      ]),
+      _hint(!_stackUp
+          ? 'Start the robot on a map first (Map).'
+          : 'It drives next to it, as close as is safe, facing it.'),
+    ]);
   }
 
   Widget _stopButton() => _status.estop
@@ -347,116 +769,6 @@ class _HomeScreenState extends State<HomeScreen> {
           child: const Text('STOP', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 20)),
         );
 
-  /// No mission node answers: offer to start the whole stack on a saved map.
-  Widget _startRow() => Row(children: [
-        const Expanded(child: Text('The robot stack is not running.')),
-        SizedBox(
-          width: 140,
-          child: TextField(
-            controller: _map,
-            decoration: const InputDecoration(isDense: true, labelText: 'map'),
-          ),
-        ),
-        const SizedBox(width: 8),
-        FilledButton(
-          onPressed: () => _act('run', {'name': 'robot', 'params': 'map=${_map.text.trim()}'},
-              'Starting on map ${_map.text.trim()}: localizing…'),
-          child: const Text('Start'),
-        ),
-      ]);
-
-  Widget _panel(ColorScheme scheme) {
-    final target = _selected != null
-        ? '${_selected!.cls} (${_selected!.id})'
-        : _point != null
-            ? 'point (${_point!.$1.toStringAsFixed(2)}, ${_point!.$2.toStringAsFixed(2)})'
-            : null;
-    final result = _status.result;
-    return Card(
-      elevation: 4,
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (_status.mission == null && _canStart) ...[_startRow(), const Divider()],
-          if (_objects.isNotEmpty)
-            SizedBox(
-              height: 40,
-              child: ListView(scrollDirection: Axis.horizontal, children: [
-                for (final o in _objects)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      avatar: CircleAvatar(backgroundColor: classColor(o.cls), radius: 6),
-                      label: Text(o.cls),
-                      selected: _selected?.id == o.id,
-                      onSelected: (on) => setState(() {
-                        _selected = on ? o : null;
-                        _point = null;
-                      }),
-                    ),
-                  ),
-              ]),
-            ),
-          const SizedBox(height: 8),
-          Row(children: [
-            Expanded(
-              child: Text(
-                target == null ? 'Tap an object on the map (or long-press a spot)' : 'Selected: $target',
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            FilledButton.icon(
-              onPressed: target == null || _status.estop || _busy ? null : _goSelected,
-              icon: const Icon(Icons.navigation),
-              label: const Text('Go'),
-            ),
-          ]),
-          const SizedBox(height: 8),
-          Row(children: [
-            Expanded(
-              child: TextField(
-                controller: _find,
-                decoration: const InputDecoration(
-                  isDense: true,
-                  hintText: 'Find or record… (chair, "find the bottle")',
-                  border: OutlineInputBorder(),
-                ),
-                onSubmitted: (_) => _findTyped(),
-              ),
-            ),
-            const SizedBox(width: 8),
-            OutlinedButton(onPressed: _status.estop || _busy ? null : _findTyped, child: const Text('Find')),
-            if (_canRecord) ...[
-              const SizedBox(width: 8),
-              _recording
-                  ? OutlinedButton.icon(
-                      onPressed: () => _act('halt', {'name': 'collect'}, 'Recording stopped'),
-                      icon: const Icon(Icons.stop, color: Colors.red),
-                      label: const Text('Stop rec'),
-                    )
-                  : OutlinedButton.icon(
-                      onPressed: _status.estop || _busy ? null : _record,
-                      icon: const Icon(Icons.fiber_manual_record, color: Colors.red),
-                      label: const Text('Record'),
-                    ),
-            ],
-          ]),
-          if (result != null || _status.heard != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                [
-                  if (result != null) 'Last mission: ${result['target']} → ${result['result']}',
-                  if (_status.heard != null && _status.heard!.isNotEmpty) 'Heard: "${_status.heard}"',
-                ].join('   '),
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ),
-        ]),
-      ),
-    );
-  }
-
   String _locLabel() => switch (_status.localization) {
         null => 'no localization',
         'localized' => 'localized',
@@ -472,14 +784,19 @@ class _HomeScreenState extends State<HomeScreen> {
       };
 
   Widget _chip(String text, Color colour, {String? tooltip}) {
+    // a phone: only the coloured dot (the text in the tooltip), so the title still fits
+    final narrow = MediaQuery.sizeOf(context).width < 600;
     final chip = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 3),
-      child: Chip(
-        visualDensity: VisualDensity.compact,
-        avatar: CircleAvatar(backgroundColor: colour, radius: 5),
-        label: Text(text, style: const TextStyle(fontSize: 12)),
-      ),
+      child: narrow
+          ? CircleAvatar(backgroundColor: colour, radius: 6)
+          : Chip(
+              visualDensity: VisualDensity.compact,
+              avatar: CircleAvatar(backgroundColor: colour, radius: 5),
+              label: Text(text, style: const TextStyle(fontSize: 12)),
+            ),
     );
-    return tooltip == null || tooltip.isEmpty ? chip : Tooltip(message: tooltip, child: chip);
+    final tip = [text, if (tooltip != null && tooltip.isNotEmpty) tooltip].join(': ');
+    return Tooltip(message: tip, child: chip);
   }
 }

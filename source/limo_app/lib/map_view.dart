@@ -45,6 +45,7 @@ class MapPainter extends CustomPainter {
     required this.selected,
     required this.goal,
     required this.scale,
+    this.scan = const [],
   });
 
   final MapFrame frame;
@@ -55,10 +56,11 @@ class MapPainter extends CustomPainter {
   final String? selected;
   final (double, double)? goal;
   final double scale; // current zoom, so lines and labels keep their size on screen
+  final List<(double, double)> scan; // the latest LiDAR returns in the map
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFFE4E2DC));
+    canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFFCFCBC2)); // unknown
     if (image != null) {
       paintImage(canvas: canvas, rect: Offset.zero & size, image: image!, filterQuality: FilterQuality.none);
     }
@@ -82,6 +84,11 @@ class MapPainter extends CustomPainter {
       }
       _label(canvas, o.cls, c + Offset(0, r + 3 / scale), colour);
     }
+    final scanPaint = Paint()..color = const Color(0xFFE0301E);
+    final dot = 2.2 / scale;
+    for (final (x, y) in scan) {
+      canvas.drawCircle(frame.toCanvas(x, y), dot, scanPaint);
+    }
     if (goal != null) {
       final g = frame.toCanvas(goal!.$1, goal!.$2);
       final p = Paint()
@@ -95,6 +102,9 @@ class MapPainter extends CustomPainter {
       canvas.save();
       canvas.translate(c.dx, c.dy);
       canvas.rotate(-pose!.yaw); // canvas y points down
+      final grow = math.max(1.0, 1.6 / scale); // zoomed far out: still big enough to see
+      canvas.scale(grow);
+      canvas.drawCircle(Offset.zero, 0.3 * pxPerM, Paint()..color = const Color(0x33E8A317));
       final body = Rect.fromCenter(center: Offset.zero, width: 0.322 * pxPerM, height: 0.22 * pxPerM);
       canvas.drawRRect(RRect.fromRectAndRadius(body, Radius.circular(0.03 * pxPerM)),
           Paint()..color = const Color(0xFFE8A317));
@@ -136,6 +146,7 @@ class MapView extends StatefulWidget {
     required this.onObject,
     required this.onPoint,
     this.bottomInset = 0,
+    this.scan = const [],
   });
 
   final MapGrid? grid;
@@ -147,6 +158,7 @@ class MapView extends StatefulWidget {
   final ValueChanged<MapObject?> onObject;
   final void Function(double x, double y) onPoint;
   final double bottomInset; // px at the bottom covered by other widgets (the panel)
+  final List<(double, double)> scan;
 
   @override
   State<MapView> createState() => _MapViewState();
@@ -203,15 +215,65 @@ class _MapViewState extends State<MapView> {
     });
   }
 
+  bool _follow = false; // keep the robot in the middle
+  Size _view = Size.zero;
+
+  void _centreOnRobot(MapFrame frame) {
+    final p = widget.pose;
+    if (p == null || _view.isEmpty) return;
+    final s = _zoom.value.getMaxScaleOnAxis();
+    final c = frame.toCanvas(p.x, p.y);
+    final h = math.max(_view.height - widget.bottomInset, _view.height * 0.4);
+    _zoom.value = Matrix4.identity()
+      ..translateByDouble(_view.width / 2 - c.dx * s, h / 2 - c.dy * s, 0, 1)
+      ..scaleByDouble(s, s, 1, 1);
+  }
+
   @override
   Widget build(BuildContext context) {
     final frame = MapFrame.of(widget.grid, widget.walls, widget.pose);
     final scale = _zoom.value.getMaxScaleOnAxis();
     return LayoutBuilder(builder: (context, box) {
+      _view = box.biggest;
       if (widget.grid != null || widget.walls.isNotEmpty) _fit(frame.size, box.biggest);
-      return _viewer(frame, scale);
+      if (_follow) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _centreOnRobot(frame) : null);
+      return Stack(children: [
+        Positioned.fill(child: _viewer(frame, scale)),
+        Positioned(
+          left: 8,
+          top: 8,
+          child: Column(children: [
+            _mapButton(Icons.fit_screen, 'Whole map', () {
+              setState(() => _follow = false);
+              _fittedTo = null;
+              _fit(frame.size, box.biggest);
+            }),
+            const SizedBox(height: 6),
+            _mapButton(_follow ? Icons.gps_fixed : Icons.gps_not_fixed, _follow ? 'Stop following' : 'Follow the robot',
+                () => setState(() {
+                      _follow = !_follow;
+                      if (_follow) _centreOnRobot(frame);
+                    }),
+                on: _follow),
+          ]),
+        ),
+      ]);
     });
   }
+
+  Widget _mapButton(IconData icon, String tip, VoidCallback onTap, {bool on = false}) => Tooltip(
+        message: tip,
+        child: Material(
+          color: on ? const Color(0xFFE8A317) : Colors.white,
+          elevation: 2,
+          shape: const CircleBorder(),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: onTap,
+            child: Padding(padding: const EdgeInsets.all(8), child: Icon(icon, size: 20)),
+          ),
+        ),
+      );
 
   Widget _viewer(MapFrame frame, double scale) {
     return InteractiveViewer(
@@ -237,6 +299,7 @@ class _MapViewState extends State<MapView> {
             selected: widget.selected,
             goal: widget.goal,
             scale: scale,
+            scan: widget.scan,
           ),
         ),
       ),

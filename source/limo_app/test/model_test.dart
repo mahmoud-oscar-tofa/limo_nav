@@ -19,9 +19,9 @@ void main() {
     // top image row is the unknown row: transparent
     expect(px[3], 0);
     // middle row is drawn as free (the wall line is painted on top instead of the pixels)
-    expect(px[(1 * 4) * 4], 250);
+    expect(px[(1 * 4) * 4], 255);
     final noWall = grid.pixels([]);
-    expect(noWall[(1 * 4) * 4], 120); // occupied, not explained by a wall: drawn dark
+    expect(noWall[(1 * 4) * 4], 90); // occupied, not explained by a wall: drawn dark
   });
 
   test('map frame puts north up', () {
@@ -36,5 +36,17 @@ void main() {
     final w = Wall(0, 0, 2, 0);
     expect(w.distanceTo(1, 0.3), closeTo(0.3, 1e-9));
     expect(w.distanceTo(3, 0), closeTo(1, 1e-9));
+  });
+
+  test('scan returns go into the map from where the LiDAR was', () {
+    final pts = scanInMap({
+      'angle_min': 0.0, 'angle_increment': 1.5707963267948966, 'range_max': 12.0,
+      'ranges': [1.0, null, 12.0],
+      'pose_map': {'x': 2.0, 'y': 1.0, 'yaw': 1.5707963267948966},
+    });
+    expect(pts.length, 1); // no return and out of range are left out
+    expect(pts[0].$1, closeTo(2.0, 1e-9));
+    expect(pts[0].$2, closeTo(2.0, 1e-9));
+    expect(scanInMap({'angle_min': 0.0, 'angle_increment': 0.1, 'ranges': [1.0], 'pose_map': null}), isEmpty);
   });
 }

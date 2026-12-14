@@ -42,6 +42,14 @@ def _slam(context):
     arg = lambda name: LaunchConfiguration(name).perform(context)  # noqa: E731
     p = params['slam_toolbox']['ros__parameters']
     p['map_file_name'] = os.path.expanduser(arg('map'))
+    # never localize on a map that is not there: slam_toolbox would start an empty one from the first
+    # scan, and relocalize would then "find" the robot on it
+    if not os.path.isfile(p['map_file_name'] + '.posegraph'):
+        maps = os.path.dirname(p['map_file_name']) or '.'
+        saved = sorted(f[:-len('.posegraph')] for f in os.listdir(maps) if f.endswith('.posegraph')) \
+            if os.path.isdir(maps) else []
+        raise RuntimeError(f'FAIL: no saved map {p["map_file_name"]} (.posegraph). Make one first '
+                           f'(mapping, then save_map map=<name>); saved maps: {", ".join(saved) or "none"}')
     p['map_start_pose'] = [float(arg('x')), float(arg('y')), float(arg('yaw'))]
     path = os.path.join(tempfile.gettempdir(), 'limo_localization_params.yaml')
     with open(path, 'w', encoding='utf-8') as f:

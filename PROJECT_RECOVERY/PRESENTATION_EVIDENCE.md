@@ -1,5 +1,7 @@
 # LIMO-NAV presentation evidence and speaker notes
 
+**14 December 2026 · [EXP_CHASSIS_042](experiments/EXP_CHASSIS_042/procedure.md).** Zero packet timing measures the software response while the guard is alive. Chassis braking remains unmeasured.
+
 **14 December 2026 · [EXP_PROFILE_041](experiments/EXP_PROFILE_041/procedure.md).** Report the 269 results as unlabeled stationary data. Prompt counts cannot establish accuracy.
 
 **14 December 2026 · [EXP_STOP_040](experiments/EXP_STOP_040/procedure.md).** Describe this as a software stop request. Physical stopping remains unmeasured.

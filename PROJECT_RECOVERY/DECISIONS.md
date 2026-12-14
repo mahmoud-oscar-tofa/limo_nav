@@ -1,5 +1,7 @@
 # Decision register
 
+**14 December 2026 · [EXP_CHASSIS_042](experiments/EXP_CHASSIS_042/procedure.md).** Test driver feedback and command expiry using synthetic serial traffic before supervised activation.
+
 **14 December 2026 · [EXP_PROFILE_041](experiments/EXP_PROFILE_041/procedure.md).** Unknown matching lab units get inventory only. Existing physical eligibility remains unchanged. Select offline images by installed digest.
 
 **14 December 2026 · [EXP_STOP_040](experiments/EXP_STOP_040/procedure.md).** Keep the independent physical stop. The dashboard can request cancellation only on the local host.

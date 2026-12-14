@@ -1,0 +1,118 @@
+"""Private PTY test of the actual course driver and guard. No hardware option."""
+import json
+import math
+import os
+from pathlib import Path
+import signal
+import struct
+import subprocess
+import time
+
+import rclpy
+from geometry_msgs.msg import Twist
+from nav_msgs.msg import Odometry
+
+
+def main():
+    if (not Path('/.dockerenv').exists() or os.getuid() == 0
+            or os.listdir('/sys/class/net') != ['lo']
+            or any(Path('/dev').glob('tty[A-Z]*'))):
+        raise RuntimeError('Requires isolated, unprivileged container without serial devices')
+    master, slave = os.openpty()
+    alias = Path('/dev/fixture/tty_replay')
+    alias.symlink_to(os.ttyname(slave))
+    if alias.resolve().parent != Path('/dev/pts') or alias.stat().st_rdev != os.fstat(slave).st_rdev:
+        raise RuntimeError('Invalid private PTY')
+    os.set_blocking(master, False)
+    rclpy.init()
+    node = rclpy.create_node('private_chassis_check')
+    odom, packets, children = [], [], []
+    node.create_subscription(Odometry, '/odom', odom.append, 20)
+    publisher = node.create_publisher(Twist, '/cmd_vel', 1)
+    stream = bytearray()
+
+    def feedback(key, payload):
+        frame = struct.pack('>HH8sBB', 0x550e, key, payload, 0, sum(payload)%256)
+        if os.write(master, frame) != len(frame):
+            raise RuntimeError('Short PTY write')
+
+    def pump(until, speed=0, limit=7):
+        end = time.monotonic()+limit
+        next_frame = 0
+        while time.monotonic() < end:
+            if any(child.poll() is not None for child in children):
+                raise RuntimeError('Driver or guard exited')
+            if time.monotonic() >= next_frame and packets:
+                feedback(0x211,bytes(8))
+                feedback(0x321,bytes(8))
+                feedback(0x322,bytes(8))
+                feedback(0x323,bytes(8))
+                feedback(0x221,struct.pack('>hhhh',speed,0,0,0))
+                next_frame = time.monotonic()+.04
+            rclpy.spin_once(node, timeout_sec=.005)
+            try:
+                stream.extend(os.read(master,4096))
+            except BlockingIOError:
+                pass
+            while len(stream)>=14:
+                raw = bytes(stream[:14])
+                del stream[:14]
+                if raw[:2]!=b'\x55\x0e' or sum(raw[4:12])%256 != raw[-1]:
+                    raise RuntimeError('Malformed driver packet')
+                packets.append((time.monotonic(),int.from_bytes(raw[2:4],'big'),raw[4:12]))
+            if until():
+                return
+        raise TimeoutError(f'No expected response after {len(odom)} odometry messages and {len(packets)} packets')
+
+    try:
+        children.append(subprocess.Popen(['/course/install/limo_base/lib/limo_base/limo_base',
+            '--ros-args','-p','port_name:=fixture/tty_replay','-r','/cmd_vel:=/cmd_vel_safe']))
+        pump(lambda:len(odom)>=3)
+        if any(m.twist.twist.linear.x or m.pose.pose.position.x for m in odom):
+            raise RuntimeError('Unexpected stationary odometry')
+        children.append(subprocess.Popen(['/opt/limo_ws/install/lib/limo_lab/cmd_vel_guard',
+                                          '--ros-args','--params-file','/guard.yaml']))
+        def route_ready():
+            pubs = [i.node_name for i in node.get_publishers_info_by_topic('/cmd_vel_safe')]
+            subs = [i.node_name for i in node.get_subscriptions_info_by_topic('/cmd_vel_safe')]
+            if '_NODE_NAME_UNKNOWN_' in pubs+subs:
+                return False
+            if (pubs and pubs != ['cmd_vel_guard']) or (subs and subs != ['limo_base']):
+                raise RuntimeError(f'Unexpected final command route: {pubs} -> {subs}')
+            return bool(pubs and subs and publisher.get_subscription_count()==1)
+
+        # The local graph can discover endpoints later than the two participants.
+        pump(lambda:route_ready() and packets[-1][1:]==(0x111,bytes(8)))
+        start = time.monotonic()
+        command = Twist()
+        command.linear.x = .18
+        publisher.publish(command)
+        pump(lambda:packets[-1][1:]==(0x111,struct.pack('>hhhh',100,0,0,0)))
+        pump(lambda:packets[-1][1:]==(0x111,bytes(8)),speed=100,limit=1.2)
+        delay = packets[-1][0]-start
+        pump(lambda:odom[-1].twist.twist.linear.x==0.)
+        x = odom[-1].pose.pose.position.x
+        if not route_ready():
+            raise RuntimeError('Lost final command route')
+        if not (.45 <= delay <= .8 and .025 <= x <= .085):
+            raise RuntimeError(f'Unexpected timeout or displacement {delay}, {x}')
+        if not all(m.header.frame_id=='odom' and m.child_frame_id=='base_link'
+                   and math.isfinite(m.pose.pose.position.x) for m in odom):
+            raise RuntimeError('Invalid odometry frames')
+        if any(abs(struct.unpack('>h',data[:2])[0])>100 for _,key,data in packets if key==0x111):
+            raise RuntimeError('Velocity limit exceeded')
+        print(json.dumps(dict(test='isolated PTY',odom_samples=len(odom),simulated_x_m=x,
+                              requested_m_s=.18,limited_m_s=.10,zero_packet_after_s=delay,
+                              hardware_verified=False)))
+    finally:
+        for child in reversed(children):
+            child.send_signal(signal.SIGINT)
+            child.wait(timeout=3)
+        node.destroy_node()
+        rclpy.shutdown()
+        os.close(master)
+        os.close(slave)
+
+
+if __name__ == '__main__':
+    main()

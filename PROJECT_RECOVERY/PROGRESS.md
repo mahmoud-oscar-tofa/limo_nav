@@ -1,5 +1,7 @@
 # Session log · 11 Dec 2026 · Asia/Shanghai
 
+**14 December 2026 · [EXP_CHASSIS_042](experiments/EXP_CHASSIS_042/procedure.md).** Combined lab identification, offline launch inspection, a driver and guard exercise and the live graph query.
+
 **14 December 2026 · [EXP_PROFILE_041](experiments/EXP_PROFILE_041/procedure.md).** Centralized lab identity and launch compatibility. Stationary sensor verification passed on limo003520.
 
 **14 December 2026 · [EXP_STOP_040](experiments/EXP_STOP_040/procedure.md).** Added a one-way mission stop and tested a browser click and ROS cancellation separately.

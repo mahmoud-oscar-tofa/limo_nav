@@ -29,7 +29,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Dependencies from the package.xml files first, so a code change does not reinstall them
 COPY vendor/ws/src /opt/limo/ws/src
 RUN apt-get update && rosdep update --rosdistro jazzy \
-    && rosdep install --from-paths /opt/limo/ws/src --ignore-src -y --rosdistro jazzy \
+    && rosdep install --from-paths /opt/limo/ws/src --ignore-src -y --rosdistro jazzy --skip-keys ament_python \
     && rm -rf /var/lib/apt/lists/*
 
 RUN source /opt/ros/jazzy/setup.bash && cd /opt/limo/ws \

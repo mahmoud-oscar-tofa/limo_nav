@@ -226,3 +226,16 @@ AMENT_IGNORE
 
 # Local git worktrees (one per branch, see docs/worktrees.md)
 .worktrees/
+
+# Local offline benchmark environments and run outputs
+/.venv-yolo/
+/results/
+/inventory-before.json
+/inventory-ready.json
+
+# Compact Nav2 recorder diagnostics from isolated project experiments.
+!PROJECT_RECOVERY/experiments/EXP_STOP_DDS_011/attempt-*/monitor.log
+!PROJECT_RECOVERY/experiments/EXP_STOP_INTERLOCK_012/attempt-*/monitor.log
+!PROJECT_RECOVERY/experiments/EXP_REARM_015/attempt-*/monitor.log
+!PROJECT_RECOVERY/experiments/EXP_ROUTE_020/attempt-*/driver.log
+!PROJECT_RECOVERY/experiments/EXP_ROUTE_020/attempt-*/build-driver.log

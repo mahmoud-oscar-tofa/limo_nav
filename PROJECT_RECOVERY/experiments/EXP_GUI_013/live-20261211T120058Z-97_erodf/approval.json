@@ -1,0 +1,14 @@
+{
+  "experiment": "EXP_GUI_013",
+  "recorded_utc": "2026-12-11T12:00:58.997440+00:00",
+  "proposal_sha256": "b1b39df9ebaee7ab66685cbe8b3cf47bb0e6bc4f1846cf065307de94af3f8bcd",
+  "supervisor_reply": "Yes, I\u2019m beside the robot and ready. Open the camera preview.",
+  "lead_attestation": {
+    "approved": true,
+    "present": true,
+    "local_preview": true,
+    "area_clear": true,
+    "local_stop_reachable": true
+  },
+  "context": "Supervisor confirmed current readiness for the stationary preview procedure. The local stop and clear area had previously been confirmed at this robot."
+}

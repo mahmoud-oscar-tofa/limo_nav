@@ -1,0 +1,7 @@
+{
+  "recorded_at_utc": "2026-12-11T11:01:24.372976+00:00",
+  "answer": "Yes, I approve EXP_RGB_004; I\u2019m beside the robot, ready to supervise, and the area is clear.",
+  "experiment": "EXP_RGB_004",
+  "proposal_sha256": "e98cef774a01bec52544ce419311d9c783f0822d2854cc2b026056f448d70aeb",
+  "scope": "One native 320x240 YUYV buffer, 15 Hz, max 4 s poll, max 8 s inner, no wheel access or saved image"
+}

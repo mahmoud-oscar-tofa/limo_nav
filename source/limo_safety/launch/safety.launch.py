@@ -35,4 +35,6 @@ def generate_launch_description():
 
         Node(package='limo_safety', executable='intervention_logger', parameters=[sim_time]),
         Node(package='limo_safety', executable='cmd_vel_watchdog', parameters=[sim_time]),
+        Node(package='limo_safety', executable='stall_guard', output='screen', parameters=[sim_time]),
+        Node(package='limo_safety', executable='scan_guard', output='screen', parameters=[sim_time]),
     ])

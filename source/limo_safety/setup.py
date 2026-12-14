@@ -22,6 +22,8 @@ setup(
             'intervention_logger = limo_safety.intervention_logger:main',
             'cmd_vel_watchdog = limo_safety.cmd_vel_watchdog:main',
             'activate = limo_safety.activate:main',
+            'stall_guard = limo_safety.stall_guard:main',
+            'scan_guard = limo_safety.scan_guard:main',
         ],
     },
 )

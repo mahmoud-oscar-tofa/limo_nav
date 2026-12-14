@@ -16,6 +16,8 @@ from geometry_msgs.msg import Twist
 from rclpy.node import Node
 from std_msgs.msg import Bool, String
 
+from limo_safety.run import spin
+
 # Mission states in which no mission is running
 IDLE_STATES = {'', 'IDLE', 'ARRIVED', 'FAILED'}
 
@@ -124,7 +126,8 @@ class InterventionLogger(Node):
 
 def main():
     rclpy.init()
-    rclpy.spin(InterventionLogger())
+    node = InterventionLogger()
+    spin(node)
 
 
 if __name__ == '__main__':

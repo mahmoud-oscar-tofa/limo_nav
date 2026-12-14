@@ -41,3 +41,15 @@ twist_mux:
         topic: /safety/pause
         timeout: 0.0
         priority: 95
+      # stall_guard: told to move, but the LiDAR shows it does not. Holds Nav2 and VLA for a few s;
+      # bump_guard's back-up (90) and the gamepad (100) still get through, so the robot can get free.
+      stall:
+        topic: /safety/stall
+        timeout: 0.0
+        priority: 89
+      # scan_guard: the LiDAR is stale or blind ahead (no valid return in +-30 deg). The collision
+      # monitor sees no points as "nothing in the way", so Nav2 and the VLA are held until it is back.
+      scan_blind:
+        topic: /safety/scan_blind
+        timeout: 0.0
+        priority: 89

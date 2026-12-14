@@ -6,14 +6,18 @@ the map with TF at the image's own time. Then:
   times, so the map knows where the chairs, bottles, ... are. Also /objects/markers for RViz2.
 - /mission/target_pose: the object of /mission/target_class, once 5 sightings agree within 0.2 m,
   facing it from the robot. /target/distance: its distance from the robot (NaN after 1 s unseen).
-The object map starts empty with every new map (no map -> base for 5 s), or on /objects/clear.
+The object map starts with the objects saved with the map (parameter objects_file, written by
+save_objects), or empty; it is cleared when the map goes away for 5 s after there was one (a new
+map), or on /objects/clear.
 """
 import math
+import os
 import time
 from collections import deque
 
 import numpy as np
 import rclpy
+import yaml
 from geometry_msgs.msg import PoseStamped
 from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
@@ -72,6 +76,13 @@ class ObjectLocalization(Node):
         self.classes = set(p('classes', MAPPED_CLASSES).value)
         self.objects = ObjectMap(merge_dist=p('merge_dist', 0.5).value, min_hits=p('min_hits', 3).value,
                                  max_misses=p('max_misses', 10).value)
+        objects_file = p('objects_file', '').value
+        if objects_file and os.path.isfile(objects_file):
+            with open(objects_file, encoding='utf-8') as f:
+                saved = (yaml.safe_load(f) or {}).get('objects') or []
+            self.objects.load(saved)
+            self.get_logger().info(f'{len(saved)} objects from {objects_file}')
+        self.had_map = False          # the map-lost clear is for a map that went away, not for the start
         self.target = TargetTrack(n=p('target_frames', 5).value, max_spread=p('target_spread', 0.2).value)
         self.target_class = ''
         self.target_seen = 0.0
@@ -231,7 +242,8 @@ class ObjectLocalization(Node):
             fresh = False
         if fresh:
             self.map_lost_since = None
-        elif self.objects.objects:
+            self.had_map = True
+        elif self.objects.objects and self.had_map:
             self.map_lost_since = self.map_lost_since or now
             if now - self.map_lost_since > 5.0:
                 self.objects.clear()

@@ -99,3 +99,13 @@ def test_often_seen_object_needs_more_misses():
     assert m.objects
     m.missed(o)
     assert not m.objects
+
+
+def test_saved_objects_are_known_at_start_and_new_ids_follow_on():
+    m = ObjectMap(min_hits=3)
+    m.load([{'id': 'chair_4', 'class': 'chair', 'x': 1.0, 'y': 2.0, 'z': 0.4, 'size': 0.5, 'score': 0.8}])
+    assert [o.id for o in m.confirmed()] == ['chair_4']
+    new = m.add('chair', 5.0, 5.0, 0.4, 0.5, 0.9, now=0.0)
+    assert new.id == 'chair_5'
+    again = m.add('chair', 1.1, 2.0, 0.4, 0.5, 0.9, now=0.0)        # seen again: refines the saved one
+    assert again.id == 'chair_4' and again.hits == 4

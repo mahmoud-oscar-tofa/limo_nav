@@ -21,6 +21,11 @@
 "class", "color", "z", "size"]}): IDLE -> COMMAND -> DRIVE -> APPROACH -> ARRIVED. DRIVE goes with Nav2
 to the closest safe pose facing the object (approach.py), trying up to 4 spread-out poses.
 
+"How would you get there?" (/mission/preview, the same JSON with a "key"; only while no mission runs):
+the path to the first of those poses Nav2 finds one to, on /mission/path (JSON {"key", "points": [[x, y]],
+"length"} or {"key", "error"}). Nothing moves. /mission/objective (JSON {"kind", "target", "color"}) is
+what the last command was about.
+
 APPROACH: LightNav-0 drives the last metres (vln/instruction + mpc/enable). If it does not answer
 (vln/status says how long that is worth waiting for: vln_wait while it is connected or connecting),
 or ends without getting the robot closer, Nav2 drives to the closest safe pose instead: the mission
@@ -56,6 +61,7 @@ from collections import deque
 import rclpy
 from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
 from geometry_msgs.msg import PoseStamped
+from lifecycle_msgs.srv import GetState
 from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
 from rcl_interfaces.msg import Parameter, ParameterType
 from rcl_interfaces.srv import SetParameters
@@ -65,7 +71,8 @@ from std_msgs.msg import Bool, Empty, Float32, String
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from mission_control.approach import approach_poses, front_gap, gap_needed, spread
-from limo_mapping.sessions_core import compose, is_far
+from limo_mapping.ready import nav_active
+from limo_mapping.sessions_core import compose, is_far, part_of
 from mission_control.logic import (ahead, cost_at, handover_pose, keep_up_wait, known_of_class, mean_position,
                                    nearest_of_class, nearest_tagged, vln_silence)
 from object_detection.color import of_detection, same
@@ -125,10 +132,11 @@ class MissionControl:
             n.declare_parameter(name, value)
         self.p = lambda name: n.get_parameter(name).value  # noqa: E731
 
-        self.state = 'IDLE'
+        self.state = 'STARTING'                # until Nav2 takes goals; IDLE: ready for a command
         self.target_class = None
         self.color = ''                        # of the target; '': any
         self.request = None                    # the next command: {'kind': 'find' or 'goto', ...}
+        self.preview = None                    # the goto to show the path of
         self.goto = None                       # the goto of the running mission; None: a find mission
         self.home = False                      # find: tag it and come back, instead of driving next to it
         self.vla = False                       # find: let LightNav-0 do the looking
@@ -161,6 +169,8 @@ class MissionControl:
         self.state_pub = n.create_publisher(String, '/mission/state', latched)
         self.start_pub = n.create_publisher(PoseStamped, '/mission/start_pose', latched)
         self.result_pub = n.create_publisher(String, '/mission/result', latched)
+        self.path_pub = n.create_publisher(String, '/mission/path', latched)
+        self.objective_pub = n.create_publisher(String, '/mission/objective', latched)
         self.instr_pub = n.create_publisher(String, 'vln/instruction', 10)
         self.enable_pub = n.create_publisher(Bool, 'mpc/enable', 10)
         self.target_pub = n.create_publisher(String, '/mission/target_class', 10)
@@ -169,6 +179,7 @@ class MissionControl:
         n.create_subscription(String, '/mission/target_class', self._on_target_class, 10)
         n.create_subscription(String, '/mission/find', self._on_find, 10)
         n.create_subscription(String, '/mission/goto', self._on_goto, 10)
+        n.create_subscription(String, '/mission/preview', self._on_preview, 10)
         n.create_subscription(String, '/detections/classes', self._on_classes, latched)
         n.create_subscription(Float32, '/nav/padding', self._on_padding, latched)
         n.create_subscription(String, '/map/event', self._on_map_event, 10)
@@ -257,6 +268,15 @@ class MissionControl:
             return
         self.take({**goto, 'kind': 'goto'})
 
+    def _on_preview(self, msg):
+        try:
+            goal = json.loads(msg.data)
+            goal['x'], goal['y'] = float(goal['x']), float(goal['y'])
+        except (ValueError, KeyError, TypeError) as e:
+            self.nav.get_logger().warn(f'ignoring preview {msg.data!r}: {e!r}')
+            return
+        self.preview = goal         # worked out between missions (state_idle): the planner is needed for it
+
     def take(self, request):
         if self.state in OPEN:
             self.request = request
@@ -277,23 +297,32 @@ class MissionControl:
         if event['event'] == 'joined':
             t = event['transform']
             move = lambda xy: compose(t, (xy[0], xy[1], 0.0))[:2]     # noqa: E731
-            if self.start_pose and is_far(self.start_pose[0]):
+            on_it = lambda x: part_of(x) == event['part']             # noqa: E731
+            if self.start_pose and on_it(self.start_pose[0]):
                 self.start_pose = compose(t, self.start_pose)
-            if self.target_xy and is_far(self.target_xy[0]):
+            if self.target_xy and on_it(self.target_xy[0]):
                 self.target_xy = move(self.target_xy)
-            if self.found and is_far(self.found['x']):
+            if self.found and on_it(self.found['x']):
                 self.found['x'], self.found['y'] = move((self.found['x'], self.found['y']))
-            self.candidates = [move(c) if is_far(c[0]) else c for c in self.candidates]
-            self.rejected = [(at, move(xy) if is_far(xy[0]) else xy) for at, xy in self.rejected]
+            self.candidates = [move(c) if on_it(c[0]) else c for c in self.candidates]
+            self.rejected = [(at, move(xy) if on_it(xy[0]) else xy) for at, xy in self.rejected]
             self.target_poses.clear()
             if self.state in ACTIVE:
                 self.pause_hit = True         # the goal that is being driven to lies elsewhere now
                 self.search.cancel()
+        elif event['event'] == 'opened':      # another map: nothing remembered holds on it
+            self.start_pose = self.target_xy = self.found = None
+            self.candidates, self.rejected = [], []
+            self.target_poses.clear()
+            if self.state in ACTIVE:
+                self.cancel = True
+                self.search.cancel()
         elif event['event'] == 'dropped':
-            if self.start_pose and is_far(self.start_pose[0]):
+            on_it = lambda x: part_of(x) == event['part']             # noqa: E731
+            if self.start_pose and on_it(self.start_pose[0]):
                 self.start_pose = None
-            self.candidates = [c for c in self.candidates if not is_far(c[0])]
-            if self.target_xy and is_far(self.target_xy[0]):
+            self.candidates = [c for c in self.candidates if not on_it(c[0])]
+            if self.target_xy and on_it(self.target_xy[0]):
                 self.target_xy = self.found = None
                 if self.goto is None and self.state in ACTIVE and self.state != 'COMMAND':
                     self.redirect = 'SEARCH'
@@ -319,7 +348,7 @@ class MissionControl:
         """(class, x, y) of the objects on the map in about the target's colour, on the same piece of
         map as robot."""
         return [(o['class'], o['x'], o['y']) for o in self.objects
-                if (not self.color or same(o['color'], self.color)) and is_far(o['x']) == is_far(robot[0])]
+                if (not self.color or same(o['color'], self.color)) and part_of(o['x']) == part_of(robot[0])]
 
     def target_name(self):
         return f'{self.color} {self.target_class}'.strip()
@@ -493,8 +522,13 @@ class MissionControl:
     # ---------------------------------------------------------------- states
 
     def run(self):
-        self.log('waiting for Nav2')
-        self.nav.nav_to_pose_client.wait_for_server()
+        self.log('waiting for Nav2 and the map')
+        client = self.nav.create_client(GetState, '/bt_navigator/get_state')
+        while rclpy.ok() and not (nav_active(self.nav, client) and self.tf.can_transform(
+                self.p('map_frame'), self.p('base_frame'), Time())):
+            rclpy.spin_once(self.nav, timeout_sec=0.3)
+        self.state = 'IDLE'
+        self._publish_state()
         self.log('ready')
         while rclpy.ok():
             try:
@@ -528,12 +562,17 @@ class MissionControl:
         self.redirect = None
         while self.request is None:
             rclpy.spin_once(self.nav, timeout_sec=0.1)
+            if self.preview is not None and self.request is None:
+                self.show_path()
         request, self.request = self.request, None
+        self.preview = None
         self.goto = request if request['kind'] == 'goto' else None
         self.target_class = request.get('class') or 'object'
         self.color = str(request.get('color') or '')
         self.home = bool(request.get('home'))
         self.vla = bool(request.get('vla'))
+        self.objective_pub.publish(String(data=json.dumps(
+            {'kind': request['kind'], 'target': request.get('class') or '', 'color': self.color})))
         self.found = None
         self.target_xy = None
         return 'COMMAND'
@@ -567,7 +606,7 @@ class MissionControl:
         self.look_around(pose)
         if self.goto is not None:
             if 'x' not in self.goto:
-                tagged = nearest_tagged([o for o in self.objects if is_far(o['x']) == is_far(pose[0])],
+                tagged = nearest_tagged([o for o in self.objects if part_of(o['x']) == part_of(pose[0])],
                                         self.target_class, pose[:2],
                                         lambda o: not self.color or same(o['color'], self.color))
                 if tagged is None:
@@ -725,7 +764,7 @@ class MissionControl:
         robot = self.robot_pose()
         if self.start_pose is None or robot is None:
             return self.fail('found it, but the way back is not known any more', go_home=False)
-        if is_far(robot[0]) != is_far(self.start_pose[0]):
+        if part_of(robot[0]) != part_of(self.start_pose[0]):
             self.log('not on the map it started on: exploring until the two overlap')
             self.search_index = max(self.search_index, len(self.search.points))
             result, self.search_index = self.search.run('', self.search_index, self.deadline)
@@ -807,23 +846,58 @@ class MissionControl:
         obj['x'], obj['y'] = self.target_xy
         return obj
 
+    def close_goals(self, obj, robot, gap=None, tried=(), count=1):
+        """Up to count safe poses [(gap, x, y, yaw)] next to obj, facing it, on the latest costmap, the
+        best first. Where the robot drives to, and what the path on the page leads to."""
+        try:
+            costmap = self.nav.getGlobalCostmap()
+        except Exception as e:  # noqa: BLE001
+            self.nav.get_logger().warn(f'no global costmap ({e})')
+            return []
+        min_gap, low_gap = (self.p('min_gap'), self.p('low_gap')) if gap is None else (gap, max(gap, self.p('low_gap')))
+        min_gap = max(min_gap, self.padding + 0.03)      # closer, Nav2's padded footprint does not fit
+        return spread(approach_poses(costmap, obj, min_gap, low_gap, max_gap=max(1.2, min_gap + 0.6),
+                                     padding=self.padding),
+                      robot[:2], tried, count=count)
+
+    def show_path(self):
+        goal, self.preview = self.preview, None
+        try:
+            found = self.path_to(goal)
+        except Exception as e:  # noqa: BLE001 - a path to look at must not end mission control
+            found = {'error': f'no path: {e}'}
+        self.path_pub.publish(String(data=json.dumps({'key': goal.get('key'), **found})))
+
+    def path_to(self, goal):
+        """The path drive_close would take to goal, for the page: {'points', 'length'} or {'error'}."""
+        if not self.localized():
+            return {'error': 'the robot does not know where it is yet'}
+        robot = self.robot_pose(wait=0.5)
+        if robot is None:
+            return {'error': 'the robot is not on the map yet'}
+        if part_of(goal['x']) != part_of(robot[0]):
+            return {'error': 'that is on a part of the map that is not joined to this one yet'}
+        goals = self.close_goals(goal, robot, count=4)
+        if not goals:
+            return {'error': 'there is no room for the robot next to it'}
+        for _, x, y, yaw in goals:
+            path = self.nav.getPath(self.pose_msg(*robot), self.pose_msg(x, y, yaw))
+            if path is not None and path.poses:
+                points = [(p.pose.position.x, p.pose.position.y) for p in path.poses]
+                length = sum(math.dist(a, b) for a, b in zip(points, points[1:]))
+                return {'points': [[round(x, 2), round(y, 2)] for x, y in [*points[:-1:3], points[-1]]],
+                        'length': round(length, 2)}
+            if self.request is not None or self.preview is not None:
+                break                       # something newer to do
+        return {'error': 'the robot finds no way to it'}
+
     def drive_close(self, tries=4, gap=None):
         """goToPose to the closest safe poses facing the target, up to `tries` spread-out ones,
         recomputed from the latest costmap after each failure. True once one is reached."""
         failed = []
         obj = self.target_obj()
         while len(failed) < tries:
-            try:
-                costmap = self.nav.getGlobalCostmap()
-            except Exception as e:  # noqa: BLE001
-                self.nav.get_logger().warn(f'no global costmap ({e})')
-                return False
-            robot = self.robot_pose() or self.start_pose
-            min_gap, low_gap = (self.p('min_gap'), self.p('low_gap')) if gap is None else (gap, max(gap, self.p('low_gap')))
-            min_gap = max(min_gap, self.padding + 0.03)      # closer, Nav2's padded footprint does not fit
-            goals = spread(approach_poses(costmap, obj, min_gap, low_gap, max_gap=max(1.2, min_gap + 0.6),
-                                          padding=self.padding),
-                           robot[:2], failed, count=1)
+            goals = self.close_goals(obj, self.robot_pose() or self.start_pose, gap, failed)
             if not goals:
                 self.nav.get_logger().warn('no safe pose left next to the object')
                 return False
@@ -996,9 +1070,9 @@ class MissionControl:
         return self.rest()
 
     def rest(self):
-        """Show how it ended for idle_after s, unless the next command is there already."""
+        """Show how it ended for idle_after s, unless there is something to do already."""
         end = time.monotonic() + self.p('idle_after')
-        while self.request is None and time.monotonic() < end:
+        while self.request is None and self.preview is None and time.monotonic() < end:
             rclpy.spin_once(self.nav, timeout_sec=0.1)
         return 'IDLE'
 
@@ -1013,7 +1087,7 @@ class MissionControl:
         self._publish_state()
         self.stop_vln()
         robot = self.robot_pose() if go_home and self.localized() else None
-        if robot and self.start_pose and is_far(robot[0]) == is_far(self.start_pose[0]):
+        if robot and self.start_pose and part_of(robot[0]) == part_of(self.start_pose[0]):
             self.set_speed(self.p('normal_speed'))
             while True:
                 try:

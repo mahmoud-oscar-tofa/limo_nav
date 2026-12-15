@@ -226,9 +226,9 @@ if [ "$MODE" = connect ]; then
     [ -n "$p" ] && "$p" -c 'import limo_server, uvicorn, yaml' 2> /dev/null && { PY=$p; break; }
   done
   if [ -z "$PY" ]; then
-    echo "limo_server is not installed. Once (source/onboard/server of this repo, branch source-connector-server):"
+    echo "limo_server is not installed. Once (source/limo_docker/vendor/server of this repo, branch source-limo_docker):"
     echo "  python3 -m venv --system-site-packages ~/venvs/limo_server"
-    echo "  ~/venvs/limo_server/bin/pip install -e <repo>/source/onboard/server"
+    echo "  ~/venvs/limo_server/bin/pip install -e <repo>/source/limo_docker/vendor/server"
     exit 1
   fi
   TOKEN=${LIMO_TOKEN:-sim}       # only this computer can connect (127.0.0.1)
@@ -240,6 +240,10 @@ if [ "$MODE" = connect ]; then
   # the app (source/limo_app's web build), at http://localhost:$PORT/app/ like on the robot
   APP=${LIMO_APP_DIR:-$(cd "$HERE/../../.." && pwd)/source-limo_app/source/limo_app/build/web}
   APP_ARGS=(); [ -f "$APP/index.html" ] && { APP_ARGS=(--app "$APP"); echo "app:           http://localhost:$PORT/app/?token=$TOKEN"; }
+  # the operator's page (limo_docker/ui), at http://localhost:$PORT/ui/
+  UI=${LIMO_UI_DIR:-$(cd "$HERE/../.." && pwd)/ui}
+  [ -f "$UI/index.html" ] && { APP_ARGS+=(--ui "$UI"); echo "page:          http://localhost:$PORT/ui/"; }
+  APP_ARGS+=(--settings "${LIMO_SETTINGS:-$LIMO_DATA/settings.json}")
   "$PY" -m limo_server --backend ros2 --host 127.0.0.1 --port "$PORT" --token "$TOKEN" --name limo-sim     --no-discovery --jobs "$HERE/sim_jobs.yaml" --topic cmd_vel=/nav/teleop_cmd_vel "${APP_ARGS[@]}"
   stop_all
   exit 0

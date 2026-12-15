@@ -101,7 +101,7 @@ check_image() {   # service, image, files it is built from
     echo "  $svc: image up to date"
   fi
 }
-check_image limo limo_robot:latest Dockerfile vendor jobs.yaml goals_example.yaml entrypoint.sh
+check_image limo limo_robot:latest Dockerfile vendor ui jobs.yaml goals_example.yaml entrypoint.sh
 check_image camera limo_camera:latest camera
 if [ ${#stale[@]} -gt 0 ]; then
   echo "  building: ${stale[*]}"

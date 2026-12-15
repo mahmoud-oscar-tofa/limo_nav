@@ -80,6 +80,10 @@ RUN pip install --no-cache-dir --break-system-packages /opt/limo/server
 COPY vendor/app /opt/limo/app
 ENV LIMO_APP_DIR=/opt/limo/app
 
+# The operator's web page (plain HTML, CSS and JavaScript: nothing to build), at /ui/
+COPY ui /opt/limo/ui
+ENV LIMO_UI_DIR=/opt/limo/ui LIMO_SETTINGS=/data/settings.json
+
 COPY vendor/testing /opt/limo/testing
 # job test_units: every unit suite (our packages' tests in the workspace + the integration track's)
 COPY vendor/suites /opt/limo/suites

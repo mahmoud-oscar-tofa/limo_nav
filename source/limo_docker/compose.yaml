@@ -2,8 +2,8 @@
 #   docker compose up -d --build     start / update      docker compose logs -f [driver|camera|limo]   what it does
 #   docker compose down              stop everything, the robot is free for others again
 #
-# One port reaches the robot from the network: LIMO_PORT (8000), the connector. It serves the app
-# (http://<robot>:8000/app/), the API (/call, /stream, /docs) and the STOP page (/stop). Everything
+# One port reaches the robot from the network: LIMO_PORT (8000), the connector. It serves the web page
+# (http://<robot>:8000/ui/), the app (/app/), the API (/call, /ws, /docs) and the STOP page (/stop). Everything
 # else - ROS 2 / DDS, the Fast DDS discovery server, the camera and base drivers - talks on the
 # private network "ros" (internal: no traffic in or out of the robot). Only "limo" is also on "ui",
 # for its port and for reaching a LightNav-0 server on the Wi-Fi (LIGHTNAV_URL).

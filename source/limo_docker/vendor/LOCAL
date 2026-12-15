@@ -1,0 +1,12 @@
+# Changed on this branch, not (yet) on the package's own branch: sync.sh keeps these folders.
+ws/src/limo_mapping
+ws/src/limo_nav2
+ws/src/object_detection
+ws/src/object_localization
+ws/src/target_search
+ws/src/mission_control
+ws/src/speech_command
+ws/src/lightnav_robot
+server
+testing/sim_jobs.yaml
+testing/scripts/run_sim.sh

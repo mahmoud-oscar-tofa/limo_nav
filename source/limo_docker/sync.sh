@@ -2,6 +2,9 @@
 # Developers, not the robot: refresh vendor/ with the packages from their branches, so this folder
 # alone builds the robot image. Then commit vendor/ on this branch; the robot gets it with git pull.
 #
+# vendor/LOCAL names what is developed here instead of on its own branch: sync.sh leaves that alone.
+# Once such a change has been taken over on the package's branch, remove its line.
+#
 #   bash sync.sh               from origin/<branch> (fetched first)
 #   bash sync.sh --ref local   from the local branches
 set -euo pipefail
@@ -68,6 +71,22 @@ elif [ -d "$HERE/vendor/app" ]; then
   cp -r "$HERE/vendor/app" "$NEW/app"; echo "warning: no flutter here, keeping the vendored app build"
 else
   mkdir -p "$NEW/app"; echo "warning: no flutter here and no app build: /app/ will not be served"
+fi
+
+# What was changed here stays as it is (paths under vendor/, one per line, # = comment)
+if [ -f "$HERE/vendor/LOCAL" ]; then
+  while read -r p; do
+    p=${p%%#*}; p=${p%"${p##*[![:space:]]}"}
+    [ -n "$p" ] || continue
+    rm -rf "${NEW:?}/$p"; mkdir -p "$(dirname "$NEW/$p")"
+    cp -r "$HERE/vendor/$p" "$NEW/$p"
+    echo "$p  kept: developed on this branch (vendor/LOCAL)" | tee -a "$NEW/VERSIONS"
+  done < "$HERE/vendor/LOCAL"
+  cp "$HERE/vendor/LOCAL" "$NEW/LOCAL"
+  # their dependencies, from the package.xml files that were kept
+  rm -rf "$NEW/deps"
+  (cd "$NEW/ws/src" && find . \( -name package.xml -o -name COLCON_IGNORE -o -name AMENT_IGNORE \
+     -o -name CATKIN_IGNORE \) -exec install -D -m 644 {} "$NEW/deps/{}" \;)
 fi
 
 rm -rf "$HERE/vendor"

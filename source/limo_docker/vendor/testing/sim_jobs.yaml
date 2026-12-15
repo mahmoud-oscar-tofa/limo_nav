@@ -58,8 +58,7 @@ jobs:
 
   explore:
     kind: task
-    needs: [mapping]
-    doc: map by itself to the frontiers; mode fast (big open parts first) or full (everything reachable)
+    doc: map by itself to the frontiers, while mapping (or robot with map=new) runs; mode fast (big open parts first) or full (everything reachable)
     params: {mode: fast}
     cmd: ros2 run limo_mapping explore --ros-args -p mode:={mode} -p use_sim_time:=true
 
@@ -138,10 +137,25 @@ jobs:
       cd "$LIMO_DATA" && python3 -u "$LIMO_TESTS/scripts/obstacles.py" {part} --spot {spot} --goal {goal}
       --ros-args -p use_sim_time:=true
 
+  join_maps:
+    kind: task
+    doc: "lay saved map b on saved map a where they overlap, save the two as one (with the objects of both) under <out>"
+    params: {a: room_a, b: room_b, out: joined}
+    cmd: ros2 run limo_mapping join_maps {a} {b} {out} --dir "$LIMO_DATA/maps"
+
+  brain:
+    kind: stack
+    doc: "only what missions need, on top of a running mapping or localization; find starts it by itself"
+    cmd:
+      - >-
+        ros2 launch mission_control limo_mission.launch.py use_sim_time:=true stack:=false
+        lightnav:=false user_tracking:=false
+      - ros2 launch limo_sim_tools stand_ins.launch.py perception:=false
+
   mission:
     kind: task
     needs: [sim]
-    replaces: [safety, mapping, localization]
+    replaces: [safety, mapping, localization, brain]
     doc: the whole system (safety, SLAM, Nav2, mission control, YOLO26 from objects) and the stand-ins for user and VLN
     params: {map: test_area}
     cmd:
@@ -154,7 +168,7 @@ jobs:
   robot:
     kind: stack
     needs: [sim]
-    replaces: [safety, mapping, localization, mission, objects]
+    replaces: [safety, mapping, localization, brain, mission, objects]
     doc: "everything for the app, as on the robot: go to objects picked on the map; vln false = no LightNav-0 stand-in (Nav2 approach)"
     params: {map: test_area, vln: "true", model: yolo26n.onnx}
     # the objects stack again, but starting with the objects saved with the map (the app can pick them at once)
@@ -168,7 +182,6 @@ jobs:
       - >-
         ros2 launch mission_control limo_mission.launch.py use_sim_time:=true joy:=false map:="$LIMO_DATA/maps/{map}"
         lightnav:=false user_tracking:=false
-        search_points:="$(ros2 pkg prefix target_search)/share/target_search/config/search_points_small_house.yaml"
       - ros2 launch limo_sim_tools stand_ins.launch.py perception:=false vln:={vln}
 
   collect:

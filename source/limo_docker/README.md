@@ -6,7 +6,8 @@ this folder, not the whole repository.
 
 ```
 phone / laptop ──HTTP :8000 (the only open port)──►  container "limo"
-  app:   http://<robot>:8000/app/                      limo_server: API, app, STOP page, jobs
+  page:  http://<robot>:8000/ui/                       limo_server: API, page, app, STOP page, jobs
+  app:   http://<robot>:8000/app/
   API:   run_tests.py / run_irl.py --url ...             │ jobs: robot (everything for the app), safety,
   STOP:  http://<robot>:8000/stop                        │ mapping, localization, tests, mission
                                                          │ ROS 2 on the private network "ros"
@@ -26,6 +27,47 @@ LightNav-0 does not run on the robot: about 10 GB of bf16 weights against the Or
 its server image is built for x86 datacenter GPUs. The robot runs its client side (`vln_client`,
 `vln_mpc`); set `LIGHTNAV_URL=ws://<gpu-host>:8051` in `.env` to use it. Without it the mission
 drives the last metres to an object with Nav2 instead.
+
+## The web page
+
+`http://<robot-ip>:8000/` opens the operator's page ([ui/](ui/): plain HTML, CSS and JavaScript, nothing to
+build). It asks for the token once. Live video with the detections, the LiDAR and the map; everything is
+pushed over WebSockets, and a slow Wi-Fi gives fewer frames, not older ones.
+
+**Find something.** Type `find the red backpack` and press **Send**. No map is needed:
+
+1. Nothing running yet: the job `robot` starts with `map=new` (or only `brain` and `objects` on top of a running
+   `mapping` / `localization`). The command waits until that is up.
+2. One that fits and is on the map already is checked first. Otherwise the robot explores, mapping on the way.
+3. The first object that fits (class and colour) gets a tag on the map, and the robot drives back to where it
+   stood when it got the command.
+4. `go to the red backpack` (or **Go** in the list, or a click on the map) then drives there, LightNav-0 doing
+   the last metres.
+
+**Explorer or VLA.** *Explorer* drives along the edges of the known map and past floor the camera has not
+seen. *VLA* gives LightNav-0 the words ("Find the red backpack, go to it and stop.") and lets it drive. If it
+does not answer, or ends somewhere else, the explorer takes over. Things YOLO has no class for ("fire
+extinguisher") always need the VLA. It runs on a GPU computer, not on the robot: give its address under
+*Driving* or as `LIGHTNAV_URL`.
+
+**Map.** Only walls are drawn, with square corners; tables, chairs and boxes are left out, while Nav2 still drives
+around them. Every object the camera recognises is tagged, with its colour. A straight piece of furniture that
+stands against a wall cannot be told from a wall by the LiDAR and may be drawn.
+
+**Carried to another place.** While mapping, the robot notices by itself that the scans no longer follow from
+the ones before, and looks itself up on the map (**I moved the robot** does the same by hand). Not on the map: it maps a
+*separate part* and joins the two once they overlap. Two saved maps are joined under *Join two saved maps*; they need a few
+metres in common. In a room that looks the same from two sides it says so and does not guess.
+
+**Distance to walls** is the padding Nav2 adds around the robot (0 to 30 cm, remembered in
+`data/settings.json`). Above about 20 cm it no longer gets between chairs. LightNav-0 does not know the padding;
+only the collision monitor stops it in front of obstacles.
+
+The *Jobs* page runs every job below, with its params and its log. To work on the page without a robot:
+
+```bash
+cd vendor/server && pip install -e . && python -m limo_server --backend mock --ui ../../ui     # http://127.0.0.1:8000
+```
 
 ## The app
 
@@ -137,7 +179,7 @@ Every container talks DDS over UDP only (`FASTDDS_BUILTIN_TRANSPORTS=UDPv4` in c
 run as different users on different network namespaces, and shared memory between them does not work.
 
 Running it again is quick when nothing changed:
-- An image is rebuilt only when its files changed (`vendor/`, `Dockerfile`, `jobs.yaml`, `entrypoint.sh`, `camera/`, `compose.yaml`) or it is missing. The fingerprints are kept in `.build/`.
+- An image is rebuilt only when its files changed (`vendor/`, `ui/`, `Dockerfile`, `jobs.yaml`, `entrypoint.sh`, `camera/`, `compose.yaml`) or it is missing. The fingerprints are kept in `.build/`.
 - `.env` is written only when a value changes.
 - Containers that are up to date keep running.
 - Inside the image the slow steps (PyTorch, transformers, ONNX Runtime, the models, the apt
@@ -209,15 +251,17 @@ by STOP and by the watchdog.
 | `teleop` | stack, autostart | gamepad driving and its e-stop button |
 | `objects` | stack, autostart | YOLO26 (`yolo26n.onnx`, CPU, up to `rate` Hz) on the camera, and every chair, bottle, cup, backpack and laptop it sees put on the map while `mapping` or `localization` runs (live view: View → Objects found) |
 | `mapping` | stack | slam_toolbox mapping + gyro odometry + Nav2 |
-| `explore` | task | maps by itself while `mapping` runs: `mode=fast` (big open parts first, ~5 min) or `full` (every place it can reach), then back to the start |
-| `save_map` | task | saves the map to `data/maps/<map>` |
+| `explore` | task | maps by itself while `mapping` (or `robot` with `map=new`) runs: `mode=fast` (big open parts first, ~5 min) or `full` (every place it can reach), then back to the start |
+| `save_map` | task | saves the map and the objects on it to `data/maps/<map>` |
+| `join_maps` | task | lays saved map `b` on `a` where they overlap and saves both as `out` |
+| `brain` | stack | only what missions need (LightNav-0 client, user tracking, mission control) on top of a running map; `find` starts it |
 | `localization` | stack | localizes on a saved map + Nav2 |
 | `test_safety` | task | T6 stop distance (box 2–3 m ahead, free space behind) |
 | `test_approach` | task | T5: drives to random objects on the map (found while mapping, saved by `save_map` as `maps/<map>.objects.yaml`), as close as is safe, facing them; `data/goals.yaml` when no object is known |
 | `test_nav`, `test_return` | task | T5 goals from `data/goals.yaml`; T9 out to a random object (or a goal) and back to the start |
 | `test_obstacles` | task | a box that is taken away (the map must follow), a board and a stick lower than the LiDAR (marked by the depth camera, or after a bump) |
 | `mission` | task | the whole system (replaces safety, teleop, SLAM while it runs) |
-| `robot` | stack | everything for the app on a saved map (`map`): safety, localization, Nav2, detection with the saved objects, LightNav-0 client, user tracking, speech (`speech=false` to leave it out), mission control |
+| `robot` | stack | everything for the page and the app, on a saved map (`map`) or without one (`map=new`): safety, localization, Nav2, detection with the saved objects, LightNav-0 client, user tracking, speech (`speech=false` to leave it out), mission control |
 | `collect` | task | LightNav-0 training data (the app's **Record**): frames and positions while the robot heads for `target`. `mode=mission`: it drives itself. `mode=manual`: you drive, then halt the job. Saved in `data/demos/` |
 | `test_units` | task | every unit test suite (`suite=all`, or one suite's name); nothing moves |
 | `find` | task | sends a target class to the running mission (job `mission` or `robot`) |
@@ -276,6 +320,9 @@ bash source/limo_docker/sync.sh          # in the source-limo_docker worktree
 git add source/limo_docker/vendor && git commit -m "build: vendor packages for the robot image" && git push
 ```
 
+`vendor/LOCAL` lists the packages that were changed here and not on their own branch: `sync.sh` leaves
+them alone. Take such a change over on the package's branch, then remove its line.
+
 `sync.sh` also copies every `package.xml` to `vendor/deps/` (the image installs the dependencies
 from those before the code arrives). Then `git pull && bash setup.sh` on the robot.
 
@@ -284,6 +331,10 @@ stage, to export `yolo26n.onnx`; only the `.onnx` file (10 MB) goes into the rob
 `docker compose build --build-arg YOLO_MODEL=yolo26s limo`, then run `objects` with `model=yolo26s.onnx`.
 
 ## Status
+
+Not run yet, neither on the robot nor in the simulation: the web page, the pushed streams, missions without
+a map, the VLA search, tagging, teleport detection, joining maps, the colours and the padding. Their unit tests
+are written but have not been run either.
 
 Camera: the driver at that commit compiles against Jazzy (checked on amd64) and `start.py` was run
 against it with a discovery server like here (TF, start, stop); the image itself and the camera on

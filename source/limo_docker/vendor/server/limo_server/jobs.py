@@ -193,13 +193,28 @@ class Jobs:
         names = [n for n, s in self._specs.items() if (not name or n == name) and (not kind or s.kind == kind)]
         return {"halting": [n for n in names if self._stop(n, halted=True)]}
 
+    def watching(self) -> None:
+        """Someone is watching (a monitor call, or an app on the state stream): the watchdog rests."""
+        self._seen = time.monotonic()
+
+    def states(self) -> dict:
+        """The state of every job: idle, running, stopping, stopped, done or failed (code)."""
+        with self._lock:
+            return {n: self._state_of(n) for n in self._specs}
+
     @expose("jobs", readonly=True)
     def monitor(self, since: int = 0) -> dict:
         """Log lines numbered since and up, the state of every job and the e-stop.
 
         Calling it tells the watchdog that someone is watching. Pass the returned next as since.
         """
-        self._seen = time.monotonic()
+        self.watching()
+        out = self.log(since)
+        if self._state:
+            out.update(self._state())
+        return out
+
+    def log(self, since: int = 0) -> dict:
         with self._lock:
             if since > self._next:
                 since = 0           # the server restarted since the client last asked
@@ -207,11 +222,7 @@ class Jobs:
             first = self._log[0][0] if self._log else self._next
             if since < first and self._log:
                 lines.insert(0, f"({first - since} older lines are gone)")
-            out = {"next": self._next, "lines": lines[-MAX_LINES_PER_CALL:],
-                   "jobs": {n: self._state_of(n) for n in self._specs}}
-        if self._state:
-            out.update(self._state())
-        return out
+            return {"next": self._next, "lines": lines[-MAX_LINES_PER_CALL:], "jobs": self.states()}
 
     # ------------------------------------------------------------------ internals
 

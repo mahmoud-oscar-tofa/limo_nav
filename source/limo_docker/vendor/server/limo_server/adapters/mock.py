@@ -13,7 +13,7 @@ import time
 import zlib
 
 from ..registry import Unavailable
-from .base import Backend
+from .base import RobotAdapter
 
 ROOM = (-1.0, 5.0, -2.0, 2.0)  # x_min, x_max, y_min, y_max of the walls (m); robot starts at 0, 0
 # The real LIMO's LiDAR as its driver publishes it: -110° to +110°, 263 beams, 0.03-12 m
@@ -37,10 +37,12 @@ TOPICS = [
 ]
 
 
-class MockBackend(Backend):
+class MockAdapter(RobotAdapter):
     name = "mock"
+    RATES = {"scan": 10.0, "image": 10.0, "odom": 20.0}      # Hz, about as the real robot
 
     def __init__(self, seed: int = 0):
+        super().__init__()
         self._lock = threading.Lock()
         self._rng = random.Random(seed)
         self._x = self._y = self._yaw = 0.0
@@ -52,6 +54,33 @@ class MockBackend(Backend):
         self._grid = None
         self.sent = []             # (key, text) of send_text, for tests
         self.mission_state = "IDLE"
+        self.padding = None
+        self._images = 0
+        self._closed = threading.Event()
+        threading.Thread(target=self._tick, daemon=True).start()
+
+    def _tick(self) -> None:
+        """Pretend sensors: say that new data is there at their rates."""
+        due = {k: 0.0 for k in self.RATES}
+        while not self._closed.wait(0.02):
+            now = time.monotonic()
+            for kind, rate in self.RATES.items():
+                if now >= due[kind]:
+                    due[kind] = now + 1.0 / rate
+                    self._images += kind == "image"
+                    self._emit(kind)
+
+    def image_version(self) -> int:
+        return self._images
+
+    def set_padding(self, distance: float) -> None:
+        self.padding = distance
+
+    def moved_by_hand(self) -> str:
+        return "looking up where the robot is now"
+
+    def close(self) -> None:
+        self._closed.set()
 
     @property
     def connected(self) -> bool:
@@ -121,12 +150,12 @@ class MockBackend(Backend):
 
     def objects(self) -> dict:
         return {"stamp": time.time(), "frame_id": "map",
-                "objects": [{"id": "chair_1", "class_id": "chair", "score": 0.8, "x": 1.0, "y": 0.5, "z": 0.4,
-                             "size": 0.45},
-                            {"id": "bottle_1", "class_id": "bottle", "score": 0.7, "x": -0.8, "y": 1.2, "z": 0.1,
-                             "size": 0.08}]}
+                "objects": [{"id": "chair_1", "class_id": "chair", "color": "red", "score": 0.8, "x": 1.0, "y": 0.5,
+                             "z": 0.4, "size": 0.45},
+                            {"id": "bottle_1", "class_id": "bottle", "color": "blue", "score": 0.7, "x": -0.8,
+                             "y": 1.2, "z": 0.1, "size": 0.08}]}
 
-    def text(self, key: str) -> str:
+    def text(self, key: str, max_age: float = None) -> str:
         x0, x1, y0, y1 = ROOM
         if key == "walls":
             return json.dumps({"frame": "map", "walls": [[x0, y0, x1, y0], [x1, y0, x1, y1], [x1, y1, x0, y1],
@@ -135,12 +164,13 @@ class MockBackend(Backend):
             return json.dumps({"state": "localized", "score": 0.9, "corrections": 0, "text": "mock: map = odom"})
         if key == "mission_state":
             return self.mission_state
-        raise Unavailable(f"mock backend has no {key}")
+        raise Unavailable(f"the mock robot has no {key}")
 
     def send_text(self, key: str, text: str) -> None:
         self.sent.append((key, text))
-        if key in ("goto", "find"):
+        if key in ("goto", "find", "target_class"):
             self.mission_state = "COMMAND"
+        self._emit("mission_state")
 
     def cancel_mission(self) -> None:
         self.mission_state = "IDLE"
@@ -190,7 +220,7 @@ class MockBackend(Backend):
             return self.odom()
         if topic == "/scan":
             return self.scan()
-        raise Unavailable(f"mock backend has no data for {topic}")
+        raise Unavailable(f"the mock robot has no data for {topic}")
 
 
 def _stripe(yaw: float) -> int:

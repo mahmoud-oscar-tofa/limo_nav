@@ -1,0 +1,97 @@
+"""How Nav2 drives (the padding around the robot) and where the VLA (LightNav-0) runs."""
+import re
+import threading
+
+from ..adapters.base import RobotAdapter
+from ..registry import Unavailable, expose
+from ..settings import Settings
+
+COSTMAPS = ("/local_costmap/local_costmap", "/global_costmap/global_costmap")
+MAX_PADDING = 0.3       # m: more and the LIMO no longer fits through a 1 m door
+CHECK_PERIOD = 3.0      # s between checks that Nav2 (restarted since) still has the padding
+URL = re.compile(r"^(wss?://)?[A-Za-z0-9.-]+(:\d{1,5})?(/[\w./-]*)?$")
+
+
+def inflation_for(padding: float) -> float:
+    """m: the costmaps' inflation radius. The planner needs it to reach past the padded corners of
+    the robot; limo_nav2's 0.45 m does up to 5 cm of padding, then it grows along."""
+    return round(max(0.45, 0.40 + padding), 3)
+
+
+class Navigation:
+    def __init__(self, adapter: RobotAdapter, settings: Settings):
+        self._adapter = adapter
+        self._settings = settings
+        self._closed = threading.Event()
+        if settings.get("lightnav_url"):
+            adapter.send_text("vla_url", settings.get("lightnav_url"))
+        adapter.set_padding(settings.get("padding"))
+        threading.Thread(target=self._keep_padding, daemon=True).start()
+
+    def close(self) -> None:
+        self._closed.set()
+
+    def _apply(self) -> dict:
+        """Each costmap's footprint_padding, set to the chosen one where it differs; None for a costmap
+        that does not run (Nav2 not started)."""
+        chosen, out = self._settings.get("padding"), {}
+        for node in COSTMAPS:
+            try:
+                now = self._adapter.get_param(node, "footprint_padding")
+                if abs(now - chosen) > 1e-4:
+                    self._adapter.set_param(node, "inflation_layer.inflation_radius", inflation_for(chosen))
+                    self._adapter.set_param(node, "footprint_padding", chosen)
+                    now = chosen
+                out[node] = round(now, 3)
+            except (Unavailable, ValueError):
+                out[node] = None
+        return out
+
+    def _keep_padding(self) -> None:
+        """Nav2 restarts with its own config (every mapping / localization / mission start): give it
+        the chosen padding again."""
+        while not self._closed.wait(CHECK_PERIOD):
+            self._apply()
+
+    @expose("navigation")
+    def padding(self, distance: float = -1.0) -> dict:
+        """The distance in m the robot keeps from walls and everything else, 0 to 0.3 (default 0.05).
+
+        Nav2 plans and drives as if the robot were this much bigger on every side; explore and the
+        missions choose their goals accordingly. It is remembered across restarts. Without distance (or
+        negative) it only reports. LightNav-0 does not know it; the collision monitor's stop zone
+        (0.20 m ahead) is separate and always on.
+        """
+        if distance >= 0:
+            self._settings.set("padding", round(min(distance, MAX_PADDING), 3))
+            self._adapter.set_padding(self._settings.get("padding"))
+        return {"distance": self._settings.get("padding"), "nav2": self._apply()}
+
+    @expose("navigation")
+    def clearance(self, distance: float = -1.0) -> dict:
+        """The old name of padding (the Flutter app uses it)."""
+        return self.padding(distance)
+
+    @expose("navigation")
+    def vla(self, url: str = "") -> dict:
+        """Where LightNav-0 (the VLA) runs: ws://<gpu host>:8051. url "" only reports, "off" forgets it.
+        status: OFF (no address), IDLE, RUNNING, ERROR (not reachable), None (the stack does not run)."""
+        if url:
+            url = "" if url.strip().lower() == "off" else url.strip()
+            if url and not URL.match(url):
+                raise ValueError("give an address like ws://192.168.1.20:8051")
+            self._settings.set("lightnav_url", url)
+            self._adapter.send_text("vla_url", url)
+        return self.status()["vla"]
+
+    def vla_url(self) -> str:
+        return self._settings.get("lightnav_url")
+
+    def status(self) -> dict:
+        """For the state stream."""
+        url = self.vla_url()
+        try:
+            status = self._adapter.text("vla_status", max_age=5.0)
+        except Unavailable:
+            status = None
+        return {"padding": self._settings.get("padding"), "vla": {"url": url, "status": status if url else "OFF"}}

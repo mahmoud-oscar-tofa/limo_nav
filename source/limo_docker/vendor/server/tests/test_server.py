@@ -1,0 +1,136 @@
+"""The server on the mock robot: calls, the map, the streams, missions in words. Needs pytest and httpx:
+
+    pip install -e ".[test]" && pytest tests
+"""
+import json
+import struct
+import zlib
+
+import pytest
+from fastapi.testclient import TestClient
+
+from limo_server.adapters import make_adapter
+from limo_server.api import create_app
+from limo_server.api.streams import LIDAR
+from limo_server.controllers import DEFAULTS, Controllers
+from limo_server.registry import Registry
+from limo_server.settings import Settings
+from limo_server.targets import describe, intent, target_class
+
+TOKEN = "secret"
+AUTH = {"Authorization": f"Bearer {TOKEN}"}
+
+
+@pytest.fixture
+def robot():
+    r = Controllers(make_adapter("mock", {}), Settings(**DEFAULTS))
+    yield r
+    r.close()
+
+
+@pytest.fixture
+def client(robot):
+    with TestClient(create_app(Registry(*robot.providers()), robot, token=TOKEN)) as c:
+        yield c
+
+
+def call(client, name, **kwargs):
+    return client.post(f"/call/{name}", json=kwargs, headers=AUTH)
+
+
+def test_token(client):
+    assert client.get("/health").status_code == 200
+    assert client.post("/call/info", json={}).status_code == 401
+    assert call(client, "info").json()["result"]["backend"] == "mock"
+
+
+def test_map_is_sent_once_per_version(client):
+    r = client.get("/map", headers=AUTH)
+    info = json.loads(r.headers["X-Map"])
+    assert len(zlib.decompress(r.content)) == info["width"] * info["height"]
+    assert client.get(f"/map?since={info['version']}", headers=AUTH).status_code == 204
+
+
+def test_lidar_stream(client):
+    with client.websocket_connect(f"/ws/lidar?token={TOKEN}") as ws:
+        data = ws.receive_bytes()
+        head = LIDAR.unpack_from(data)
+        n = head[-1]
+        assert n == 263 and len(data) == LIDAR.size + 2 * n
+        ranges = struct.unpack_from(f"<{n}H", data, LIDAR.size)
+        assert abs(ranges[n // 2] - 5000) < 100         # 5 m to the wall ahead
+
+
+def test_video_waits_for_the_answer(client):
+    with client.websocket_connect(f"/ws/video?token={TOKEN}") as ws:
+        numbers = []
+        for _ in range(5):
+            data = ws.receive_bytes()
+            assert data[4:8] == b"\x89PNG"
+            numbers.append(struct.unpack_from("<I", data)[0])
+            ws.send_text("k")
+        assert numbers == sorted(set(numbers))          # every one newer than the last
+
+
+def test_state_stream_sends_only_what_changed(client):
+    with client.websocket_connect(f"/ws/state?token={TOKEN}") as ws:
+        first = ws.receive_json()
+        assert first["estop"] is False and first["mission"]["state"] == "IDLE" and first["padding"] == 0.05
+        call(client, "padding", distance=0.12)
+        changed = ws.receive_json()
+        assert changed["padding"] == 0.12 and "map_version" not in changed
+
+
+def test_padding_reaches_nav2_and_has_a_limit(client, robot):
+    r = call(client, "padding", distance=0.2).json()["result"]
+    assert r["distance"] == 0.2 and all(v == 0.2 for v in r["nav2"].values())
+    assert robot.adapter.params[("/global_costmap/global_costmap", "inflation_layer.inflation_radius")] == 0.6
+    assert robot.adapter.padding == 0.2
+    assert call(client, "padding", distance=9).json()["result"]["distance"] == 0.3
+
+
+def test_find_and_go(client, robot):
+    r = call(client, "command", text="find the red backpack").json()["result"]
+    assert (r["class"], r["color"], r["starting"]) == ("backpack", "red", False)
+    key, text = robot.adapter.sent[-1]
+    assert key == "find" and json.loads(text) == {"class": "backpack", "color": "red", "home": True, "vla": False}
+    assert call(client, "find", target="cup").status_code == 422        # busy
+    call(client, "cancel")
+    assert call(client, "command", text="go to the red chair").status_code == 200
+    assert robot.adapter.sent[-1][0] == "goto"
+    call(client, "cancel")
+    assert call(client, "go_to", target="backpack").status_code == 422  # not on the map
+
+
+def test_free_words_need_the_vla(client, robot):
+    assert call(client, "find", target="fire extinguisher").status_code == 422
+    assert call(client, "vla", url="not an address").status_code == 422
+    call(client, "vla", url="ws://10.0.0.5:8051")
+    r = call(client, "find", target="fire extinguisher").json()["result"]
+    assert r["class"] == "fire extinguisher" and r["vla"] is True
+
+
+def test_estop_blocks(client):
+    call(client, "estop", on=True)
+    assert call(client, "drive", linear=0.2).status_code == 422
+    assert call(client, "find", target="chair").status_code == 422
+    call(client, "estop", on=False)
+    assert call(client, "drive", linear=0.2).status_code == 200
+
+
+def test_settings_survive_a_restart(tmp_path):
+    path = str(tmp_path / "settings.json")
+    Settings(path, **DEFAULTS).set("padding", 0.15)
+    again = Settings(path, padding=0.05, lightnav_url="ws://from-env:1")
+    assert again.get("padding") == 0.15 and again.get("lightnav_url") == "ws://from-env:1"
+
+
+def test_words():
+    assert intent("find the red chair and come back") == "find"
+    assert intent("Go to the chair") == "goto"
+    assert intent("stop") == "stop" and intent("stop sign") == "find"
+    d = describe("find the red backpack and return to start")
+    assert (d["class"], d["color"], d["known"]) == ("backpack", "red", True)
+    assert describe("the orange bag")["color"] == "orange" and describe("find the orange")["class"] == "orange"
+    with pytest.raises(ValueError, match="chair"):
+        target_class("chiar")

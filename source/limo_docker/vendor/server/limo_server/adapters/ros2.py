@@ -10,8 +10,9 @@ cancel every Nav2 motion goal and the mission (``/mission/cancel``).
 Pause: true on ``pause`` (a twist_mux lock below teleop): Nav2, the VLA and recoveries are held, the
 teleop input (``drive``) still works. Tests and the mission read it too and wait.
 
-The map (``/map_live`` whenever it runs, else ``/map``), the robot pose in it (TF map -> base_link)
-and ``/detections`` and ``/objects`` are kept for the client's live view while a stack provides them.
+The map (``/map/clean``, the room without furniture, whenever it runs, else ``/map``), the robot pose
+in it (TF map -> base_link) and ``/detections`` and ``/objects`` are kept for the clients' live view
+while a stack provides them. Every new message is announced to the listeners (RobotAdapter.listen).
 """
 import base64
 import math
@@ -30,11 +31,12 @@ from nav_msgs.msg import OccupancyGrid
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import CompressedImage, LaserScan
-from std_msgs.msg import Bool, Empty, String
+from std_msgs.msg import Bool, Empty, Float32, String
+from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from ..registry import Unavailable
-from .base import Backend
+from .base import RobotAdapter
 
 DEFAULT_TOPICS = {
     "cmd_vel": "/cmd_vel",
@@ -47,27 +49,36 @@ DEFAULT_TOPICS = {
 }
 MAX_AGE = 1.0  # s; older sensor data counts as unavailable
 DETECTIONS_MAX_AGE = 2.0
-MAP_TOPICS = ("/map_live", "/map")    # limo_nav2's live map (moved objects, virtual walls), slam_toolbox's
+MAP_TOPICS = ("/map/clean", "/map")   # limo_nav2's map without furniture; everything the LiDAR saw
+MOVED_SERVICES = ("/sessions/moved", "/relocalize/now")       # mapping; localization on a saved map
+COLOR = "color:"                      # object_detection sends an object's colour as a hypothesis "color:red"
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
 # text topics kept for text(): key -> (topic, latched)
 TEXT_IN = {
     "walls": ("/map/walls", True),                     # limo_nav2 live_map: straight walls, JSON
     "localization": ("/localization/status", True),    # limo_mapping relocalize, JSON
+    "sessions": ("/map/sessions", True),               # limo_mapping sessions, JSON
+    "vla_status": ("/vln/status", True),               # vln_client: IDLE, RUNNING or ERROR
+    "vla_url": ("/vln/server_url_status", True),
     "mission_state": ("/mission/state", True),
     "mission_result": ("/mission/result", True),       # JSON {"target", "result"[, "object"]}
     "heard": ("/speech/heard", False),                 # speech_command, JSON
 }
 # text topics send_text() publishes on
-TEXT_OUT = {"goto": "/mission/goto", "find": "/mission/target_class", "speech": "/speech/text"}
+TEXT_OUT = {"goto": ("/mission/goto", False), "find": ("/mission/find", False),
+            "target_class": ("/mission/target_class", False), "speech": ("/speech/text", False),
+            "vla_url": ("/vln/server_url", True)}
 # Nav2 actions that move the robot: the e-stop cancels their goals
 MOTION_ACTIONS = ("navigate_to_pose", "navigate_through_poses", "follow_path", "spin", "drive_on_heading",
                   "backup", "assisted_teleop", "wait")
 
 
-class Ros2Backend(Backend):
+class Ros2Adapter(RobotAdapter):
     name = "ros2"
 
     def __init__(self, topics: dict = None):
+        super().__init__()
+        self._images = 0
         unknown = set(topics or {}) - set(DEFAULT_TOPICS)
         if unknown:
             raise ValueError(f"unknown topic key(s) {', '.join(sorted(unknown))}; use {', '.join(DEFAULT_TOPICS)}")
@@ -104,7 +115,10 @@ class Ros2Backend(Backend):
             pass
         for key, (topic, latched) in TEXT_IN.items():
             self._node.create_subscription(String, topic, self._keeper("text:" + key), LATCHED if latched else 10)
-        self._text_out = {k: self._node.create_publisher(String, t, 10) for k, t in TEXT_OUT.items()}
+        self._text_out = {k: self._node.create_publisher(String, t, LATCHED if latched else 10)
+                          for k, (t, latched) in TEXT_OUT.items()}
+        self._padding_pub = self._node.create_publisher(Float32, "/nav/padding", LATCHED)
+        self._moved = [self._node.create_client(Trigger, name) for name in MOVED_SERVICES]
         self._param_clients = {}   # (service type, node) -> client
         self._tf = Buffer()
         self._tf_listener = TransformListener(self._tf, self._node)
@@ -114,14 +128,23 @@ class Ros2Backend(Backend):
         self._thread.start()
 
     def _keeper(self, key: str):
+        kind = key.removeprefix("text:")
+
         def keep(msg):
             self._last[key] = (time.monotonic(), msg)
+            if key == "image":
+                self._images += 1
+            self._emit(kind)
         return keep
+
+    def image_version(self) -> int:
+        return self._images
 
     def _map_keeper(self, topic: str):
         def keep(msg):
             self._map_count += 1
             self._maps[topic] = (self._map_count, msg)
+            self._emit("map")
         return keep
 
     def _republish_locks(self) -> None:
@@ -180,8 +203,8 @@ class Ros2Backend(Backend):
     def grid(self) -> dict:
         if not self._maps:
             raise Unavailable("no map: start mapping or localization")
-        # /map_live is /map with its corrections, rebuilt from every /map: whenever it runs it is the
-        # map (taking whichever came last made the view jump to slam_toolbox's raw map and back)
+        # /map/clean is rebuilt from every /map: whenever it runs it is the map (taking whichever came
+        # last made the view jump to the raw map and back)
         topic = next(t for t in MAP_TOPICS if t in self._maps)
         version, m = self._maps[topic]
         if self._grid_cache is None or self._grid_cache[0] != version:
@@ -220,6 +243,8 @@ class Ros2Backend(Backend):
             best = max(d.results, key=lambda r: r.hypothesis.score, default=None)
             c = d.bbox.center.position
             out.append({"id": d.id, "class_id": best.hypothesis.class_id if best else d.id,
+                        "color": next((r.hypothesis.class_id[len(COLOR):] for r in d.results
+                                       if r.hypothesis.class_id.startswith(COLOR)), ""),
                         "score": round(best.hypothesis.score, 3) if best else None,
                         "x": round(c.x, 3), "y": round(c.y, 3), "z": round(c.z, 3),
                         "size": round(d.bbox.size.x, 3)})
@@ -294,12 +319,24 @@ class Ros2Backend(Backend):
     def cancel_mission(self) -> None:
         self._mission_cancel.publish(Empty())
 
-    def text(self, key: str) -> str:
+    def set_padding(self, distance: float) -> None:
+        self._padding_pub.publish(Float32(data=float(distance)))
+
+    def moved_by_hand(self) -> str:
+        for client in self._moved:
+            if client.service_is_ready():
+                client.call_async(Trigger.Request())
+                return "looking up where the robot is now"
+        raise Unavailable("neither mapping nor localization runs")
+
+    def text(self, key: str, max_age: float = None) -> str:
         if key not in TEXT_IN:
             raise ValueError(f"unknown text topic {key!r}")
         got = self._last.get("text:" + key)
         if got is None:
             raise Unavailable(f"nothing on {TEXT_IN[key][0]} yet")
+        if max_age is not None and time.monotonic() - got[0] > max_age:
+            raise Unavailable(f"nothing on {TEXT_IN[key][0]} for {max_age:.0f} s: what sends it has stopped")
         return got[1].data
 
     def send_text(self, key: str, text: str) -> None:

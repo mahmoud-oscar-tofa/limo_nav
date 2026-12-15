@@ -1,7 +1,8 @@
-"""What the user typed ("find the black box") -> the detector class to look for ("suitcase").
+"""What the user typed ("find the black box") -> what to look for (class "suitcase", color "black").
 
-The detector (YOLO26, COCO) only knows the 80 COCO classes, so anything else would be searched for
-in vain: such a word is refused with the closest classes instead.
+The detector (YOLO26, COCO) only knows the 80 COCO classes. target_class() refuses anything else with
+the closest classes as suggestions; describe() passes it on as it is, for the VLA (LightNav-0), which
+understands free text.
 """
 import difflib
 import re
@@ -30,21 +31,58 @@ SYNONYMS = {
     'human': 'person', 'man': 'person', 'woman': 'person', 'people': 'person',
 }
 
-FILLER = re.compile(r'\b(please|can you|could you|go and|go to|drive to|navigate to|find|search for|search|'
-                    r'look for|where is|where are|show me|bring me to|the|a|an|my|some|me)\b')
+# the colours object_detection/color.py tells apart, and other words for them
+COLORS = {c: c for c in ('red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'brown', 'black', 'grey',
+                         'white')} | {'gray': 'grey', 'silver': 'grey', 'violet': 'purple', 'beige': 'brown'}
+
+GOTO = r'go to|go back to|drive to|navigate to|move to|take me to|bring me to'
+FILLER = re.compile(r'\b(and (come|go|drive) back|and return( to (the )?start)?|please|can you|could you|go and|'
+                    + GOTO + r'|find|search for|search|look for|where is|where are|show me|the|a|an|my|some|me)\b')
 
 
-def target_class(text: str) -> str:
-    """The COCO class meant by text. ValueError (with suggestions) when it names none."""
+def intent(text: str) -> str:
+    """'stop', 'goto' (something on the map) or 'find'."""
+    t = ' '.join(text.lower().split())
+    if re.match(r'(please )?(stop|cancel|halt)\b(?! sign)', t):
+        return 'stop'
+    return 'goto' if re.search(rf'\b({GOTO})\b', t) and not re.search(r'\b(find|search|look for)\b', t) else 'find'
+
+
+def _words(text: str) -> str:
     t = re.sub(r'[^a-z ]+', ' ', text.lower())
     t = re.sub(r'\s+', ' ', FILLER.sub(' ', t)).strip()
     if not t:
         raise ValueError('say what to look for, e.g. chair, bottle or suitcase')
-    names = {c: c for c in COCO} | SYNONYMS
-    padded = f' {t} '
-    hits = [w for w in names if f' {w} ' in padded or f' {w}s ' in padded]
-    if hits:
-        return names[max(hits, key=len)]
+    return t
+
+
+def _named(t: str, extra=()):
+    """The class of the longest name in t, or None."""
+    names = {c: c for c in (*COCO, *extra)} | SYNONYMS
+    hits = [w for w in names if f' {w} ' in f' {t} ' or f' {w}s ' in f' {t} ']
+    return names[max(hits, key=len)] if hits else None
+
+
+def describe(text: str, extra=()) -> dict:
+    """{"class", "color" ('' = any), "name" (both, to show), "known" (the detector, or extra, has that
+    class)}. The colour is left out of the class: "the orange bag" is an orange backpack, "the orange"
+    a fruit."""
+    t = _words(text)
+    colors = [w for w in t.split() if w in COLORS]
+    rest = ' '.join(w for w in t.split() if w not in COLORS)
+    if not rest:                            # only a colour was named, or the fruit
+        rest, colors = t, []
+    cls = _named(rest, extra)
+    color = COLORS[colors[0]] if colors else ''
+    return {'class': cls or rest, 'color': color, 'name': f'{color} {cls or rest}'.strip(), 'known': cls is not None}
+
+
+def target_class(text: str) -> str:
+    """The COCO class meant by text. ValueError (with suggestions) when it names none."""
+    d = describe(text)
+    if d['known']:
+        return d['class']
+    t, names = d['class'], {c: c for c in COCO} | SYNONYMS
     close = difflib.get_close_matches(t, list(names), n=3, cutoff=0.6)
     hint = ', '.join(dict.fromkeys(names[c] for c in close)) or 'chair, bottle, cup, backpack, laptop, suitcase'
     raise ValueError(f'"{text.strip()}" is not something the detector knows; try: {hint}')

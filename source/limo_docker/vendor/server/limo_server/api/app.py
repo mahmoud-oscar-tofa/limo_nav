@@ -5,25 +5,43 @@ GET  /stop               a page with a big STOP button (phone or laptop browser)
 GET  /funcs              every function: name, category, doc, params, readonly
 POST /call/{name}        JSON body = keyword arguments, returns {"result": ...}
 WS   /stream/{name}      ?rate=Hz&args=<json>; readonly functions only, sends {"t", "result"|"error"}
+GET  /map                ?since=<version>: the map, cells zlib-compressed, the rest as JSON in the
+                         header X-Map; 204 while it is still that version
+WS   /ws/video, /ws/lidar, /ws/state    pushed streams, see streams.py; ?token=<token>
 GET  /docs               interactive API page (FastAPI)
-GET  /app/               the LIMO app (Flutter web build) when app_dir is given; / redirects there
+GET  /ui/                the operator's web page when ui_dir is given; / redirects there
+GET  /app/               the Flutter app's web build when app_dir is given
 """
 import asyncio
 import json
 import math
+import mimetypes
 import os
 import secrets
 import time
 from contextlib import asynccontextmanager
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__
-from .registry import BadArgs, Registry, Unavailable
+from .. import __version__
+from ..registry import BadArgs, Registry, Unavailable
+from . import streams
+from .stop_page import STOP_PAGE
 
 MAX_RATE = 30.0
+mimetypes.add_type("text/javascript", ".js")        # browsers refuse modules of any other type
+
+
+class Page(StaticFiles):
+    """Static files the browser asks for again every time (304 when unchanged): an updated robot
+    never shows yesterday's page."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 def jsonable(value):
@@ -37,10 +55,11 @@ def jsonable(value):
     return value
 
 
-def create_app(registry: Registry, on_shutdown=None, token: str = None, public=None, app_dir: str = None) -> FastAPI:
-    """public(): what /health shows without a token (name, backend, e-stop, ...). app_dir: a folder
-    with the app's web build (index.html), served at /app/ on the same port; the app itself asks
-    for the token, so the files need none."""
+def create_app(registry: Registry, robot, on_shutdown=None, token: str = None, public=None,
+               app_dir: str = None, ui_dir: str = None) -> FastAPI:
+    """robot: the Controllers. public(): what /health shows without a token (name, backend, e-stop,
+    ...). ui_dir, app_dir: folders with web pages (index.html), served at /ui/ and /app/ on the same
+    port; the pages themselves ask for the token, so the files need none."""
     @asynccontextmanager
     async def lifespan(app):
         yield
@@ -86,13 +105,43 @@ def create_app(registry: Registry, on_shutdown=None, token: str = None, public=N
         except Unavailable as e:
             raise HTTPException(503, str(e))
 
-    @app.websocket("/stream/{name}")
-    async def stream(ws: WebSocket, name: str, rate: float = 5.0, args: str = "{}"):
+    @app.get("/map", dependencies=[Depends(check_token)])
+    def map_cells(since: int = 0):
+        try:
+            got = robot.maps.packed(since)
+        except Unavailable as e:
+            raise HTTPException(503, str(e))
+        if got is None:
+            return Response(status_code=204)
+        return Response(got[1], media_type="application/octet-stream", headers={"X-Map": json.dumps(got[0])})
+
+    async def let_in(ws: WebSocket) -> bool:
         auth = ws.headers.get("authorization", "")
         if not token_ok(auth[7:] if auth.startswith("Bearer ") else ws.query_params.get("token")):
             await ws.close(code=1008)
-            return
+            return False
         await ws.accept()
+        return True
+
+    @app.websocket("/ws/video")
+    async def video(ws: WebSocket):
+        if await let_in(ws):
+            await streams.video(ws, robot.adapter)
+
+    @app.websocket("/ws/lidar")
+    async def lidar(ws: WebSocket):
+        if await let_in(ws):
+            await streams.lidar(ws, robot.adapter)
+
+    @app.websocket("/ws/state")
+    async def state(ws: WebSocket):
+        if await let_in(ws):
+            await streams.state(ws, robot, jsonable)
+
+    @app.websocket("/stream/{name}")
+    async def stream(ws: WebSocket, name: str, rate: float = 5.0, args: str = "{}"):
+        if not await let_in(ws):
+            return
         func = registry.funcs.get(name)
         try:
             kwargs = json.loads(args)
@@ -124,55 +173,14 @@ def create_app(registry: Registry, on_shutdown=None, token: str = None, public=N
         except WebSocketDisconnect:
             pass
 
-    if app_dir and os.path.isfile(os.path.join(app_dir, "index.html")):
-        app.mount("/app", StaticFiles(directory=app_dir, html=True), name="app")
-
+    home = None
+    for path, folder in (("/app", app_dir), ("/ui", ui_dir)):       # the last one there is the home page
+        if folder and os.path.isfile(os.path.join(folder, "index.html")):
+            app.mount(path, Page(directory=folder, html=True), name=path[1:])
+            home = path + "/"
+    if home:
         @app.get("/", include_in_schema=False)
         def root():
-            return RedirectResponse("/app/")
+            return RedirectResponse(home)
 
     return app
-
-
-# The token is asked once and kept in the browser (localStorage); the page polls /health for the state.
-STOP_PAGE = """<!DOCTYPE html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LIMO STOP</title>
-<style>
-body { margin: 0; font-family: sans-serif; background: #111; color: #eee; text-align: center; }
-#stop { width: 90vw; height: 60vh; margin: 4vh auto 2vh; display: block; border: 0; border-radius: 3vh;
-        background: #d00; color: #fff; font-size: 14vmin; font-weight: bold; }
-#stop:active { background: #900; }
-#release { font-size: 5vmin; padding: 1vh 4vw; border-radius: 1vh; }
-#state { font-size: 5vmin; margin: 2vh; }
-</style></head><body>
-<button id="stop">STOP</button>
-<div id="state">...</div>
-<button id="release">release e-stop</button>
-<script>
-function token() {
-  let t = localStorage.getItem("limo_token");
-  if (t === null) { t = prompt("LIMO token (empty if the server has none)") || ""; localStorage.setItem("limo_token", t); }
-  return t;
-}
-async function estop(on) {
-  const t = token();
-  const r = await fetch("/call/estop", {method: "POST", body: JSON.stringify({on: on}),
-    headers: Object.assign({"Content-Type": "application/json"}, t ? {"Authorization": "Bearer " + t} : {})});
-  if (r.status === 401) { localStorage.removeItem("limo_token"); alert("wrong token, try again"); }
-  else if (!r.ok) alert("failed: " + r.status + " " + await r.text());
-  poll();
-}
-async function poll() {
-  const el = document.getElementById("state");
-  try {
-    const h = await (await fetch("/health", {cache: "no-store"})).json();
-    el.textContent = (h.name || "LIMO") + ": " + (h.estop ? "E-STOP ON" : "e-stop off");
-    el.style.color = h.estop ? "#f55" : "#5d5";
-  } catch (e) { el.textContent = "robot not reachable"; el.style.color = "#fa0"; }
-}
-document.getElementById("stop").onclick = () => estop(true);
-document.getElementById("release").onclick = () => { if (confirm("Release the e-stop? The robot can move again.")) estop(false); };
-setInterval(poll, 1000); poll();
-</script></body></html>
-"""

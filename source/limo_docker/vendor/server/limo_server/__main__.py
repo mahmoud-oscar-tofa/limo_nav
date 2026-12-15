@@ -7,10 +7,11 @@ import sys
 import uvicorn
 
 from . import __version__, discovery
+from .adapters import NAMES, make_adapter
 from .api import create_app
-from .backends import NAMES, make_backend
-from .funcs import LimoFuncs
+from .controllers import DEFAULTS, Controllers
 from .registry import Registry
+from .settings import Settings
 
 
 def main(argv=None) -> int:
@@ -30,6 +31,10 @@ def main(argv=None) -> int:
                    "stopped and the e-stop goes on (default: from the jobs file, 3); 0 = off")
     p.add_argument("--app", default=os.environ.get("LIMO_APP_DIR"), metavar="DIR",
                    help="serve the app's web build from DIR at /app/ (env LIMO_APP_DIR)")
+    p.add_argument("--ui", default=os.environ.get("LIMO_UI_DIR"), metavar="DIR",
+                   help="serve the operator's web page from DIR at /ui/ (env LIMO_UI_DIR)")
+    p.add_argument("--settings", default=os.environ.get("LIMO_SETTINGS"), metavar="FILE",
+                   help="remember the padding and the VLA address in FILE (env LIMO_SETTINGS)")
     p.add_argument("--discovery-port", type=int, default=discovery.PORT, help="UDP port that answers 'limo?'")
     p.add_argument("--no-discovery", action="store_true", help="do not answer discovery probes")
     a = p.parse_args(argv)
@@ -39,7 +44,7 @@ def main(argv=None) -> int:
     except ValueError:
         p.error("--topic must look like KEY=NAME")
     try:
-        backend = make_backend(a.backend, topics)
+        adapter = make_adapter(a.backend, topics)
     except ValueError as e:
         p.error(str(e))
     if a.host not in ("127.0.0.1", "localhost") and not a.token:
@@ -52,14 +57,16 @@ def main(argv=None) -> int:
             specs, watchdog = load_jobs(a.jobs)
         except (OSError, ValueError) as e:
             p.error(f"--jobs {a.jobs}: {e}")
-    funcs = LimoFuncs(backend, a.max_linear, a.max_angular)
+    defaults = {**DEFAULTS, "lightnav_url": os.environ.get("LIGHTNAV_URL", "")}
+    robot = Controllers(adapter, Settings(a.settings, **defaults), a.max_linear, a.max_angular)
     if a.jobs:
-        jobs = Jobs(specs, state=funcs.state, on_lost=lambda: funcs.estop(True),
+        jobs = Jobs(specs, state=robot.state, on_lost=lambda: robot.motion.estop(True),
                     watchdog=watchdog if a.watchdog is None else a.watchdog)
+        robot.use_jobs(jobs)
 
     def public() -> dict:
-        return {"name": a.name, "port": a.port, "version": __version__, "backend": backend.name,
-                "auth": bool(a.token), "jobs": jobs is not None, **funcs.state()}
+        return {"name": a.name, "port": a.port, "version": __version__, "backend": adapter.name,
+                "auth": bool(a.token), "jobs": jobs is not None, **robot.state()}
 
     responder = None
     if not a.no_discovery:
@@ -73,12 +80,13 @@ def main(argv=None) -> int:
             responder.close()
         if jobs:
             jobs.close()
-        funcs.close()
+        robot.close()
 
-    providers = (funcs, jobs) if jobs else (funcs,)
-    uvicorn.run(create_app(Registry(*providers), on_shutdown=shutdown, token=a.token, public=public,
-                           app_dir=a.app),
-                host=a.host, port=a.port)
+    uvicorn.run(create_app(Registry(*robot.providers()), robot, on_shutdown=shutdown, token=a.token, public=public,
+                           app_dir=a.app, ui_dir=a.ui),
+                host=a.host, port=a.port,
+                access_log=False,               # a stream's URL holds the token
+                ws_per_message_deflate=False)   # JPEG and ranges do not get smaller, only later
     return 0
 
 

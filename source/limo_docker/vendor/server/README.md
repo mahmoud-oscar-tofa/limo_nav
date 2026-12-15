@@ -1,7 +1,7 @@
 # limo_server
 Runs on the LIMO Pro. Exposes the robot's functions (drive, stop, odometry, LiDAR, camera, any ROS 2 topic) over HTTP and WebSocket, so the [client](../client/) can list them and call them from a laptop.
 
-Two backends:
+Two robot adapters (`--backend`):
 - **`mock`**: no robot needed. A simulated LIMO in an empty 6 × 4 m room; driving moves it, the scan sees the walls, the camera returns a generated image.
 - **`ros2`**: the real robot. Publishes `/cmd_vel`, subscribes `/odom`, `/scan` and the compressed color image, and can read any topic.
 
@@ -35,6 +35,9 @@ python -m limo_server --backend ros2 --host 0.0.0.0 --token <secret>
 | `--max-linear`, `--max-angular` | `0.5` m/s, `1.0` rad/s | commands are clamped to these |
 | `--topic KEY=NAME` | see above | ros2 only, repeatable |
 | `--name` | `$LIMO_NAME` or the hostname | what laptops see when they look for robots |
+| `--ui DIR` | `$LIMO_UI_DIR` | the operator's web page, served at `/ui/` |
+| `--app DIR` | `$LIMO_APP_DIR` | the Flutter app's web build, served at `/app/` |
+| `--settings FILE` | `$LIMO_SETTINGS` | remembers the padding and the VLA address |
 | `--jobs FILE` | none | jobs clients may start (below) |
 | `--watchdog` | from the jobs file, 3 s | 0 = off |
 | `--discovery-port`, `--no-discovery` | UDP `8001` | answers `limo?` broadcasts |
@@ -47,7 +50,14 @@ python -m limo_server --backend ros2 --host 0.0.0.0 --token <secret>
 | system | `echo(topic, timeout=2.0)` | one message from any topic as a dict |
 | motion | `drive(linear=0.0, angular=0.0, duration=0.5)` | drive for `duration` s (max 5), then stop |
 | motion | `stop()` | stop now |
-| navigation | `clearance(distance=-1)` | smallest gap Nav2 keeps to obstacles, 0 to 0.3 m (both costmaps' `footprint_padding`); kept and given to Nav2 again after every restart; without `distance` only reports it |
+| navigation | `padding(distance=-1)` | extra distance Nav2 keeps to walls and everything else, 0 to 0.3 m (both costmaps' `footprint_padding`); kept and given to Nav2 again after every restart; without `distance` only reports it. `clearance` is its old name |
+| navigation | `vla(url="")` | where LightNav-0 runs (`ws://<gpu host>:8051`, `off` forgets it) and its status |
+| mission | `command(text, vla=false)` | in words: "find the red backpack", "go to the red backpack", "stop" |
+| mission | `find(target, vla=false, home=true)` | find the first that fits, tag it, come back; starts what it needs, no map needed |
+| mission | `go_to(target)`, `goto(object_id)`, `goto_point(x, y)` | drive to something on the map |
+| mission | `cancel()`, `mission()` | stop it; its state and how the last one ended |
+| map | `maps()`, `map(since=0)`, `walls()` | saved maps; the current map; its walls as lines |
+| map | `localization()`, `moved()` | does the robot know where it is; "I have just carried it elsewhere" |
 | safety | `estop(on=true)` | e-stop: blocks every velocity source, cancels Nav2 goals and the mission, zero to the base; `on=false` releases |
 | jobs | `jobs()` | the jobs this robot can run and their state (with `--jobs`) |
 | jobs | `run(name, params="")` | start a job; `params` e.g. `"runs=3 map=lab"` |
@@ -75,23 +85,36 @@ Readonly functions (system, sensors) can also be streamed over WebSocket.
 | `GET /stop` | a page with a big STOP button (phone); asks the token once |
 | `GET /funcs` | every function: `name`, `category`, `doc`, `params` (`name`, `type`, `default`, `required`), `readonly` |
 | `POST /call/{name}` | JSON body = keyword arguments → `{"result": ...}`; 404 unknown, 422 bad arguments, 503 data not available yet |
+| `GET /map?since=<version>` | the map: cells zlib-compressed, the rest as JSON in the header `X-Map`; 204 when unchanged |
+| `WS /ws/video` | every new camera image, as the camera compressed it (4 bytes frame number in front) |
+| `WS /ws/lidar` | every new scan, binary: where the LiDAR and the robot were on the map, then 2 bytes per beam (mm) |
+| `WS /ws/state` | JSON, only what changed: pose, objects, detections, mission, localization, jobs, log, ... |
 | `WS /stream/{name}?rate=5&args={...}` | readonly functions; sends `{"t", "result"}` or `{"t", "error"}` at `rate` Hz (max 30) |
+
+Video and LiDAR are never queued: the client answers each message with a short one, and with two
+unanswered the server waits and then sends the newest there is. On `/ws/state` the client sends
+something every second, which is also the jobs' watchdog heartbeat. The exact layout is in
+[limo_server/api/streams.py](limo_server/api/streams.py).
 
 Token: header `Authorization: Bearer <token>` (WebSocket also accepts `?token=`).
 
 # Add a function
-Write a method on `LimoFuncs` in [limo_server/funcs.py](limo_server/funcs.py) with type-hinted parameters (`float`, `int`, `bool`, `str`) and a docstring, and mark it `@expose("<category>")` (`readonly=True` if it only reads). It appears in `/funcs` and as a client method without changing the client. If it needs robot data, add a method to [backends/base.py](limo_server/backends/base.py) and implement it in both `mock.py` and `ros2.py`.
+Write a method on the controller it belongs to in [limo_server/controllers/](limo_server/controllers/) with type-hinted parameters (`float`, `int`, `bool`, `str`) and a docstring, and mark it `@expose("<category>")` (`readonly=True` if it only reads). It appears in `/funcs` and as a client method without changing the client. If it needs robot data, add a method to [adapters/base.py](limo_server/adapters/base.py) and implement it in both `mock.py` and `ros2.py`.
+
+`api` only calls controllers, controllers only call an adapter, and only `adapters/ros2.py` knows ROS 2. Another robot is another adapter.
 
 ```
 limo_server/
 ├── __main__.py       command line, starts uvicorn
-├── api.py            HTTP + WebSocket endpoints
-├── funcs.py          the exposed functions + MotionGuard (command timeout, e-stop hold)
+├── api/              HTTP + WebSocket endpoints (app.py), pushed streams (streams.py), STOP page
+├── controllers/      the exposed functions: motion (drive, e-stop), navigation (padding, VLA), missions, maps, sensors, system
+├── settings.py       what is remembered across restarts
+├── targets.py        "find the red bag" -> find, backpack, red
 ├── jobs.py           jobs file, start / halt / log, watchdog
 ├── discovery.py      answers "limo?" on UDP 8001
 ├── registry.py       @expose, argument checking and conversion
-└── backends/
-    ├── base.py       what a backend must provide
+└── adapters/
+    ├── base.py       what a robot adapter must provide
     ├── mock.py       simulated LIMO
     └── ros2.py       real LIMO via rclpy
 ```

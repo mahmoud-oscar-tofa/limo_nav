@@ -1,11 +1,36 @@
-"""What every backend (mock or real robot) has to provide."""
+"""What every robot adapter (mock or the real robot) has to provide."""
+import threading
 from abc import ABC, abstractmethod
 
 from ..registry import Unavailable
 
 
-class Backend(ABC):
+class RobotAdapter(ABC):
     name = "base"
+
+    def __init__(self):
+        self._listeners = []
+        self._listeners_lock = threading.Lock()
+
+    # New data is pushed instead of asked for: the video and LiDAR streams wake up on it.
+
+    def listen(self, listener) -> None:
+        """listener(kind) is called, on the adapter's own thread, whenever new data came in: kind is
+        "image", "scan", "odom", "map", "objects", "detections" or a text key. It must return at once."""
+        with self._listeners_lock:
+            self._listeners = self._listeners + [listener]
+
+    def unlisten(self, listener) -> None:
+        with self._listeners_lock:
+            self._listeners = [x for x in self._listeners if x is not listener]
+
+    def _emit(self, kind: str) -> None:
+        for listener in self._listeners:
+            listener(kind)
+
+    def image_version(self) -> int:
+        """Changes with every new camera image."""
+        return 0
 
     @property
     @abstractmethod
@@ -59,30 +84,38 @@ class Backend(ABC):
         raise Unavailable("no detector running")
 
     def objects(self) -> dict:
-        """Objects on the map: stamp, frame_id and objects [{id, class_id, score, x, y, z, size}] in
-        the map frame. Unavailable while no object localization publishes."""
+        """Objects on the map: stamp, frame_id and objects [{id, class_id, color, score, x, y, z, size}]
+        in the map frame. Unavailable while no object localization publishes."""
         raise Unavailable("no object map")
 
     # Text topics (std_msgs/String, mostly JSON) of the stack, by key (see TEXT_IN / TEXT_OUT).
 
-    def text(self, key: str) -> str:
-        """Latest message of the text topic key (walls, localization, mission_state, mission_result,
-        heard). Unavailable while nothing publishes it."""
+    def text(self, key: str, max_age: float = None) -> str:
+        """Latest message of the text topic key (walls, localization, sessions, mission_state,
+        mission_result, vla_status, vla_url, heard). Unavailable while nothing publishes it, or when
+        the last one is older than max_age s: the node that sent it is gone."""
         raise Unavailable(f"no {key}: the stack that publishes it does not run")
 
     def send_text(self, key: str, text: str) -> None:
-        """Publish text on the text topic key (goto, find, speech)."""
+        """Publish text on the text topic key (goto, find, target_class, speech, vla_url)."""
         raise Unavailable(f"cannot send {key} without ROS 2")
 
     def cancel_mission(self) -> None:
         """Cancel the running mission."""
+
+    def set_padding(self, distance: float) -> None:
+        """Tell explore and the missions which distance to obstacles (m) Nav2 keeps."""
+
+    def moved_by_hand(self) -> str:
+        """Someone has just put the robot down elsewhere: look up where it is now."""
+        raise Unavailable("no localization running")
 
     def set_pause(self, on: bool) -> None:
         """on: hold the autonomous velocity sources (Nav2, VLA, recovery) but not teleop; off: release."""
 
     def set_estop(self, on: bool) -> None:
         """on: block every other velocity source and cancel goals; off: release. Default: nothing
-        beyond the zero commands that LimoFuncs sends while the e-stop is on."""
+        beyond the zero commands that the motion controller sends while the e-stop is on."""
 
     def hold_zero(self) -> None:
         """Called at 20 Hz while the e-stop is on: zero velocity straight to the base."""

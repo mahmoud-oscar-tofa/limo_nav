@@ -11,6 +11,7 @@ import yaml
 from rclpy.node import Node
 from vision_msgs.msg import Detection3DArray
 
+from object_detection.color import of_detection
 from object_localization.node import LATCHED
 
 
@@ -20,6 +21,7 @@ def to_dicts(msg):
         h = max(d.results, key=lambda r: r.hypothesis.score, default=None)
         c = d.bbox.center.position
         out.append({'id': d.id, 'class': h.hypothesis.class_id if h else d.id, 'score': round(h.hypothesis.score, 3) if h else None,
+                    'color': of_detection(d), 'pinned': any(r.hypothesis.class_id == 'pinned' for r in d.results),
                     'x': round(c.x, 3), 'y': round(c.y, 3), 'z': round(c.z, 3), 'size': round(d.bbox.size.x, 3)})
     return out
 

@@ -109,3 +109,31 @@ def test_saved_objects_are_known_at_start_and_new_ids_follow_on():
     assert new.id == 'chair_5'
     again = m.add('chair', 1.1, 2.0, 0.4, 0.5, 0.9, now=0.0)        # seen again: refines the saved one
     assert again.id == 'chair_4' and again.hits == 4
+
+
+def test_colour_is_what_most_sightings_say():
+    m = ObjectMap(min_hits=3)
+    for i, color in enumerate(('red', 'brown', 'red', '')):
+        o = m.add('chair', 1.0, 1.0, 0.4, 0.5, 0.8, now=i, color=color)
+    assert o.color == 'red' and o.hits == 4
+
+
+def test_tagged_object_is_there_at_once_and_stays():
+    m = ObjectMap(min_hits=3, max_misses=2)
+    o = m.tag('fire extinguisher', 2.0, 1.0, color='red')
+    assert m.confirmed() == [o] and o.id == 'fire extinguisher_1'
+    for _ in range(50):
+        m.missed(o)
+    assert m.objects == [o]
+
+
+def test_a_joined_piece_brings_its_objects_along():
+    m = ObjectMap(min_hits=1)
+    m.add('chair', 1.0, 1.0, 0.4, 0.5, 0.8, now=0)
+    m.add('chair', 1000.0, 0.0, 0.4, 0.5, 0.8, now=0)           # the same chair, seen on the separate piece
+    m.add('cup', 1002.0, 0.0, 0.4, 0.1, 0.8, now=0)
+    m.move((-999.0, 1.0, 0.0), lambda x: x > 500)
+    assert [(o.id, round(o.x, 6), round(o.y, 6)) for o in m.objects] == [('chair_1', 1.0, 1.0), ('cup_1', 3.0, 1.0)]
+    assert m.objects[0].hits == 2
+    m.drop(lambda x: x > 2)
+    assert [o.id for o in m.objects] == ['chair_1']

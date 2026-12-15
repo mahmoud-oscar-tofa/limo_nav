@@ -1,12 +1,14 @@
 """YOLO26 on the colour camera: /detections (vision_msgs/Detection2DArray) and /detections/image.
 
-Detects the demo classes, person, and whatever is on /mission/target_class. That target class is
+Detects everything the model knows (COCO: 80 classes; parameter `classes` narrows it down), each with
+its colour (color.py). The class on /mission/target_class is
 looked for more sensitively (target_conf instead of conf) until the mission ends (/mission/state
 back to IDLE): a find searches harder for exactly the object asked for, without more false
 detections of everything else. Each detection keeps the
 image's stamp and frame, so object_localization can look up the camera pose at that moment. Only the
 newest image is processed: when inference is slower than the camera, old frames are skipped, not queued.
 """
+import json
 import os
 import threading
 import time
@@ -15,18 +17,12 @@ import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage, Image
 from std_msgs.msg import String
 from vision_msgs.msg import Detection2D, Detection2DArray, ObjectHypothesisWithPose
 
-from object_detection import yolo
-
-# The things found in a room (COCO names the YOLO model knows) and people (user_tracking).
-DEMO_CLASSES = ['bottle', 'cup', 'backpack', 'laptop', 'chair', 'suitcase',
-                'handbag', 'umbrella', 'couch', 'potted plant', 'bed', 'dining table', 'tv', 'keyboard',
-                'cell phone', 'book', 'clock', 'vase', 'teddy bear', 'sports ball', 'bowl', 'bench',
-                'refrigerator', 'microwave', 'sink', 'toilet', 'person']
+from object_detection import color, yolo
 
 
 def to_bgr(msg):
@@ -54,13 +50,13 @@ def model_file(path):
 
 
 def keep(boxes, classes, conf, target='', target_conf=None):
-    """The boxes worth publishing: the usual classes from conf up, the target class from target_conf."""
+    """The boxes worth publishing: the classes (empty: all) from conf up, the target class from target_conf."""
     out = []
     for b in boxes:
         if target and b.cls == target:
             if b.score >= (conf if target_conf is None else target_conf):
                 out.append(b)
-        elif b.cls in classes and b.score >= conf:
+        elif (not classes or b.cls in classes) and b.score >= conf:
             out.append(b)
     return out
 
@@ -70,10 +66,10 @@ class ObjectDetection(Node):
         super().__init__('object_detection')
         p = self.declare_parameter
         self.model_path = model_file(p('model_path', 'yolo26n.onnx').value)
-        self.conf = p('conf', 0.5).value
+        self.conf = p('conf', 0.4).value
         self.target_conf = p('target_conf', 0.25).value   # the class a mission looks for
         imgsz = p('imgsz', 640).value
-        self.classes = set(p('classes', DEMO_CLASSES).value)
+        self.classes = {c for c in p('classes', ['']).value if c}      # none: every class of the model
         self.max_rate = p('max_rate', 10.0).value
         threads = p('threads', 2).value
         image_topic = p('image_topic', '/camera/color/image_raw/compressed').value
@@ -83,6 +79,9 @@ class ObjectDetection(Node):
                              '"yolo export model=yolo26n.pt format=onnx imgsz=640" (README)')
         self.model = yolo.load(self.model_path, imgsz, threads)
         self.target = ''
+        self.names_pub = self.create_publisher(String, '/detections/classes', QoSProfile(
+            depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE))
+        self.names_pub.publish(String(data=json.dumps(sorted(self.classes or set(self.model.names)))))
         self.pub = self.create_publisher(Detection2DArray, '/detections', 10)
         self.image_pub = self.create_publisher(Image, '/detections/image', 1)
         self.create_subscription(String, '/mission/target_class', self.on_target, 10)
@@ -97,7 +96,7 @@ class ObjectDetection(Node):
         threading.Thread(target=self.work, daemon=True).start()
         self.create_timer(30.0, self.report)
         self.get_logger().info(f'{self.model_path} (imgsz {self.model.imgsz}), conf {self.conf}, '
-                               f'classes {sorted(self.classes)}, images from {image_topic}')
+                               f'classes {sorted(self.classes) or "all"}, images from {image_topic}')
 
     def on_target(self, msg):
         target = msg.data.strip()
@@ -152,6 +151,11 @@ class ObjectDetection(Node):
             h = ObjectHypothesisWithPose()
             h.hypothesis.class_id, h.hypothesis.score = b.cls, b.score
             d.results.append(h)
+            hue = color.name_of(bgr, (b.x1, b.y1, b.x2, b.y2))
+            if hue:
+                c = ObjectHypothesisWithPose()
+                c.hypothesis.class_id = color.PREFIX + hue
+                d.results.append(c)
             out.detections.append(d)
         self.pub.publish(out)
         if self.image_pub.get_subscription_count():

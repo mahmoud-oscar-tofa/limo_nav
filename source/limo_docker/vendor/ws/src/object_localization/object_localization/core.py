@@ -83,8 +83,15 @@ class MappedObject:
     score: float
     hits: int = 1
     misses: int = 0
+    colors: dict = field(default_factory=dict)      # colour name -> times seen so
+    pinned: bool = False                            # tagged by a mission: no detector can confirm or miss it
     first_seen: float = field(default_factory=time.monotonic)
     last_seen: float = field(default_factory=time.monotonic)
+
+    @property
+    def color(self):
+        """The colour most sightings agree on, or ''."""
+        return max(self.colors, key=self.colors.get) if self.colors else ''
 
 
 class ObjectMap:
@@ -106,7 +113,7 @@ class ObjectMap:
     def confirmed(self):
         return [o for o in self.objects if o.hits >= self.min_hits]
 
-    def add(self, cls, x, y, z, size, score, now=None):
+    def add(self, cls, x, y, z, size, score, now=None, color=''):
         now = time.monotonic() if now is None else now
         near = [o for o in self.objects if o.cls == cls and math.hypot(o.x - x, o.y - y) <= max(self.merge_dist, o.size)]
         if near:
@@ -117,16 +124,48 @@ class ObjectMap:
             o.score = (w * o.score + score) / (w + 1)
             o.hits += 1
             o.misses = 0
+            if color:
+                o.colors[color] = o.colors.get(color, 0) + 1
             o.last_seen = now
             if o.hits >= self.min_hits:
                 self.version += 1
             return o
         n = self.counter[cls] = self.counter.get(cls, 0) + 1
-        o = MappedObject(f'{cls}_{n}', cls, x, y, z, size, score, first_seen=now, last_seen=now)
+        o = MappedObject(f'{cls}_{n}', cls, x, y, z, size, score, first_seen=now, last_seen=now,
+                         colors={color: 1} if color else {})
         self.objects.append(o)
         return o
 
+    def tag(self, cls, x, y, size=0.2, color='', now=None):
+        """An object a mission found (also one the detector has no class for): on the map at once."""
+        o = self.add(cls, x, y, 0.2, size, 1.0, now, color)
+        o.hits = max(o.hits, self.min_hits)
+        o.pinned = True
+        self.version += 1
+        return o
+
+    def move(self, transform, which):
+        """The objects with which(x) lie at transform (dx, dy, dyaw) from where they were; one that
+        is now at the place of another of its class is that one."""
+        c, s = math.cos(transform[2]), math.sin(transform[2])
+        there = [o for o in self.objects if not which(o.x)]
+        for o in [o for o in self.objects if which(o.x)]:
+            o.x, o.y = transform[0] + c * o.x - s * o.y, transform[1] + s * o.x + c * o.y
+            twin = next((k for k in there if k.cls == o.cls and
+                         math.hypot(k.x - o.x, k.y - o.y) <= max(self.merge_dist, k.size)), None)
+            if twin:
+                twin.hits += o.hits
+                twin.pinned = twin.pinned or o.pinned
+                self.objects.remove(o)
+        self.version += 1
+
+    def drop(self, which):
+        self.objects = [o for o in self.objects if not which(o.x)]
+        self.version += 1
+
     def missed(self, o):
+        if o.pinned:
+            return
         o.misses += 1
         if o.misses >= (max(self.max_misses, min(o.hits, 30)) if o.hits >= self.min_hits else 2):
             self.objects.remove(o)
@@ -153,7 +192,9 @@ class ObjectMap:
             oid = str(e.get('id') or f'{cls}_{self.counter.get(cls, 0) + 1}')
             self.objects.append(MappedObject(oid, cls, float(e['x']), float(e['y']), float(e.get('z') or 0.0),
                                              float(e.get('size') or 0.2), float(e.get('score') or 0.5),
-                                             hits=self.min_hits, first_seen=now, last_seen=now))
+                                             hits=self.min_hits, first_seen=now, last_seen=now,
+                                             colors={e['color']: self.min_hits} if e.get('color') else {},
+                                             pinned=bool(e.get('pinned'))))
             tail = oid.rsplit('_', 1)[-1]
             n = int(tail) if tail.isdigit() else 0          # new ones of this class get the next number
             self.counter[cls] = max(self.counter.get(cls, 0), n)

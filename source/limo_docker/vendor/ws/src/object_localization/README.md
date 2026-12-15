@@ -22,7 +22,12 @@ and field of view (on the Orbbec Dabai the depth image is not registered to the 
 | `/objects/markers` | `visualization_msgs/MarkerArray` | the same for RViz2 |
 | `/mission/target_pose` | `geometry_msgs/PoseStamped` | the target, once 5 sightings in a row agree within 0.2 m; facing it from the robot |
 | `/target/distance` | `std_msgs/Float32` | target distance from the robot; NaN after 1 s unseen |
+| `/mission/target_color` (in) | `std_msgs/String` | only a target of about this colour counts; empty: any |
+| `/objects/tag` (in) | `std_msgs/String` | JSON `{"class", "color", "x", "y"}`: put this on the map at once and keep it (a mission found it) |
+| `/map/event` (in) | `std_msgs/String` | a separate part of the map was joined: its objects move along, doubles become one |
 | `/objects/clear` | `std_srvs/Empty` | start the object map again |
+
+An object's colour is what most sightings said; it travels as a second hypothesis `color:red` with score 0.
 
 How the object map stays clean:
 - A sighting within `merge_dist` (0.5 m, or the object's size) of an object of the same class refines it; anything else is a new object.

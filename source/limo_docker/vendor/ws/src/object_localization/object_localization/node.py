@@ -3,13 +3,20 @@
 For every box: median depth over its inner 50 %, back-projected with the camera intrinsics, moved to
 the map with TF at the image's own time. Then:
 - /objects (vision_msgs/Detection3DArray, map frame, latched): every object seen at least min_hits
-  times, so the map knows where the chairs, bottles, ... are. Also /objects/markers for RViz2.
+  times, so the map knows where the chairs, bottles, ... are, with its colour as a second hypothesis
+  ("color:red"). Everything the detector knows except people, they move. Also /objects/markers.
 - /mission/target_pose: the object of /mission/target_class, once 5 sightings agree within 0.2 m,
   facing it from the robot. /target/distance: its distance from the robot (NaN after 1 s unseen).
+  With /mission/target_color set only objects of about that colour count.
+- /objects/tag (String, JSON {"class", "x", "y", "size", "color"}): a mission puts what it found on the
+  map itself; such an object stays until /objects/clear.
+- /localization/status, /map/event (limo_mapping sessions): nothing is mapped while the robot does not
+  know where it is, and objects move along when a separate piece of map is joined.
 The object map starts with the objects saved with the map (parameter objects_file, written by
 save_objects), or empty; it is cleared when the map goes away for 5 s after there was one (a new
 map), or on /objects/clear.
 """
+import json
 import math
 import os
 import time
@@ -31,15 +38,13 @@ from tf2_ros import Buffer, TransformException, TransformListener
 from vision_msgs.msg import Detection2DArray, Detection3D, Detection3DArray, ObjectHypothesisWithPose
 from visualization_msgs.msg import Marker, MarkerArray
 
+from limo_mapping.sessions_core import is_far
+from object_detection import color as colors
 from object_localization.core import (ObjectMap, TargetTrack, back_project, box_depth, box_to_depth,
                                       depth_in_m, to_centre)
 
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
-# Things in a room to put on the map (not people: they move)
-MAPPED_CLASSES = ['bottle', 'cup', 'backpack', 'laptop', 'chair', 'suitcase',
-                  'handbag', 'umbrella', 'couch', 'potted plant', 'bed', 'dining table', 'tv', 'keyboard',
-                  'cell phone', 'book', 'clock', 'vase', 'teddy bear', 'sports ball', 'bowl', 'bench',
-                  'refrigerator', 'microwave', 'sink', 'toilet']
+
 COLORS = {'bottle': (0.2, 0.6, 1.0), 'cup': (1.0, 0.6, 0.1), 'backpack': (0.6, 0.3, 0.9),
           'laptop': (0.1, 0.8, 0.5), 'chair': (0.9, 0.2, 0.3), 'suitcase': (0.3, 0.3, 0.3),
           'couch': (0.6, 0.4, 0.2), 'dining table': (0.8, 0.7, 0.3), 'tv': (0.1, 0.1, 0.6),
@@ -79,7 +84,8 @@ class ObjectLocalization(Node):
         self.max_depth = p('max_depth', 4.0).value
         self.view_depth = p('view_depth', 2.5).value      # objects closer than this must be seen when in view
         self.max_object_depth = p('max_object_depth', 0.5).value   # front-to-centre correction at most half this
-        self.classes = set(p('classes', MAPPED_CLASSES).value)
+        self.classes = {c for c in p('classes', ['']).value if c}       # none: whatever is detected ...
+        self.ignored = set(p('ignored', ['person', 'cat', 'dog', 'bird']).value)     # ... but what walks around
         self.objects = ObjectMap(merge_dist=p('merge_dist', 0.5).value, min_hits=p('min_hits', 3).value,
                                  max_misses=p('max_misses', 10).value)
         objects_file = p('objects_file', '').value
@@ -90,8 +96,9 @@ class ObjectLocalization(Node):
             self.get_logger().info(f'{len(saved)} objects from {objects_file}')
         self.had_map = False          # the map-lost clear is for a map that went away, not for the start
         self.target = TargetTrack(n=p('target_frames', 5).value, max_spread=p('target_spread', 0.2).value)
-        self.target_class = ''
+        self.target_class = self.target_color = ''
         self.target_seen = 0.0
+        self.placed = True            # the robot knows where it is (always so without relocalize / sessions)
 
         self.color_k = self.depth_k = None
         self.depth_size = None
@@ -106,6 +113,10 @@ class ObjectLocalization(Node):
                                  self.on_depth, qos_profile_sensor_data)
         self.create_subscription(Detection2DArray, '/detections', self.on_detections, 10)
         self.create_subscription(String, '/mission/target_class', self.on_target_class, 10)
+        self.create_subscription(String, '/mission/target_color', self.on_target_color, 10)
+        self.create_subscription(String, '/objects/tag', self.on_tag, 10)
+        self.create_subscription(String, '/localization/status', self.on_localization, LATCHED)
+        self.create_subscription(String, '/map/event', self.on_map_event, 10)
         self.objects_pub = self.create_publisher(Detection3DArray, '/objects', LATCHED)
         self.markers_pub = self.create_publisher(MarkerArray, '/objects/markers', LATCHED)
         self.pose_pub = self.create_publisher(PoseStamped, '/mission/target_pose', 10)
@@ -114,7 +125,10 @@ class ObjectLocalization(Node):
         self.published_version = -1
         self.map_lost_since = None
         self.create_timer(0.5, self.tick)
-        self.get_logger().info(f'mapping {sorted(self.classes)} in {self.map_frame}')
+        self.get_logger().info(f'mapping {sorted(self.classes) or "everything"} in {self.map_frame}')
+
+    def mapped(self, cls):
+        return cls in self.classes if self.classes else cls not in self.ignored
 
     # --- inputs -----------------------------------------------------------------------------------
     def on_color_info(self, msg):
@@ -133,6 +147,35 @@ class ObjectLocalization(Node):
         if msg.data.strip() != self.target_class:
             self.target_class = msg.data.strip()
             self.target.reset()
+
+    def on_target_color(self, msg):
+        if msg.data.strip() != self.target_color:
+            self.target_color = msg.data.strip()
+            self.target.reset()
+
+    def on_tag(self, msg):
+        try:
+            t = json.loads(msg.data)
+            o = self.objects.tag(str(t['class']), float(t['x']), float(t['y']), float(t.get('size') or 0.2),
+                                 str(t.get('color') or ''))
+        except (ValueError, KeyError, TypeError) as e:
+            self.get_logger().warn(f'/objects/tag ignored: {e!r}')
+            return
+        self.get_logger().info(f'{o.id} tagged at ({o.x:.2f}, {o.y:.2f})')
+
+    def on_localization(self, msg):
+        placed = json.loads(msg.data).get('state') in ('localized', 'separate')
+        if placed != self.placed:
+            self.target.reset()
+        self.placed = placed
+
+    def on_map_event(self, msg):
+        e = json.loads(msg.data)
+        if e['event'] == 'joined':
+            self.objects.move(e['transform'], is_far)
+            self.target.reset()
+        elif e['event'] == 'dropped':
+            self.objects.drop(is_far)
 
     def on_clear(self, request, response):
         self.objects.clear()
@@ -155,7 +198,7 @@ class ObjectLocalization(Node):
         return None
 
     def on_detections(self, msg):
-        if self.color_k is None:
+        if self.color_k is None or not self.placed:
             return
         stamp = Time.from_msg(msg.header.stamp)
         got = self.nearest_depth(stamp)
@@ -171,8 +214,10 @@ class ObjectLocalization(Node):
             best = max(det.results, key=lambda r: r.hypothesis.score, default=None)
             cls = best.hypothesis.class_id if best else det.id
             score = best.hypothesis.score if best else 0.0
-            if cls not in self.classes and cls != self.target_class:
+            if not self.mapped(cls) and cls != self.target_class:
                 continue
+            color = colors.of_detection(det)
+            wanted = cls == self.target_class and (not self.target_color or colors.same(color, self.target_color))
             c = det.bbox.center.position
             box = (c.x - det.bbox.size_x / 2, c.y - det.bbox.size_y / 2,
                    c.x + det.bbox.size_x / 2, c.y + det.bbox.size_y / 2)
@@ -183,7 +228,7 @@ class ObjectLocalization(Node):
             u, v = (dbox[0] + dbox[2]) / 2, (dbox[1] + dbox[3]) / 2
             size = det.bbox.size_x / self.color_k[0] * z
             p_cam = to_centre(back_project(u, v, z, depth_k), min(size, self.max_object_depth))
-            if cls == self.target_class and to_base is not None:
+            if wanted and to_base is not None:
                 bx, by, _ = transform_point(to_base, p_cam)
                 self.dist_pub.publish(Float32(data=float(math.hypot(bx, by))))
                 self.target_seen = now
@@ -193,9 +238,9 @@ class ObjectLocalization(Node):
             if not -0.2 <= p_map[2] <= 2.0:   # under the floor or in the ceiling: a bad depth
                 continue
             seen.append((cls, p_map))
-            if cls in self.classes:
-                self.objects.add(cls, p_map[0], p_map[1], p_map[2], size, score, now)
-            if cls == self.target_class:
+            if self.mapped(cls):
+                self.objects.add(cls, p_map[0], p_map[1], p_map[2], size, score, now, color)
+            if wanted:
                 self.publish_target(self.target.add(p_map[0], p_map[1], now), to_map, msg.header.stamp)
         if to_map is not None:
             self.check_missing(to_map, depth, depth_k, seen)
@@ -273,6 +318,13 @@ class ObjectLocalization(Node):
             h.pose.pose.position.x, h.pose.pose.position.y, h.pose.pose.position.z = o.x, o.y, o.z
             h.pose.pose.orientation.w = 1.0
             d.results.append(h)
+            if o.color:
+                c = ObjectHypothesisWithPose()
+                c.hypothesis.class_id = colors.PREFIX + o.color
+                d.results.append(c)
+            if o.pinned:
+                d.results.append(ObjectHypothesisWithPose())
+                d.results[-1].hypothesis.class_id = 'pinned'
             d.bbox.center.position = h.pose.pose.position
             d.bbox.center.orientation.w = 1.0
             d.bbox.size.x = d.bbox.size.y = d.bbox.size.z = float(o.size)
@@ -288,7 +340,7 @@ class ObjectLocalization(Node):
                 m.scale.z = 0.2 if kind == Marker.CYLINDER else 0.15
                 m.color.r, m.color.g, m.color.b, m.color.a = r, g, b, 0.8
                 if kind == Marker.TEXT_VIEW_FACING:
-                    m.text = o.id
+                    m.text = f'{o.color} {o.id}'.strip()
                 markers.markers.append(m)
         self.objects_pub.publish(arr)
         self.markers_pub.publish(markers)

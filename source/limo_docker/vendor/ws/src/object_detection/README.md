@@ -8,7 +8,11 @@ control and `object_localization`.
 | `/camera/color/image_raw/compressed` (in) | `sensor_msgs/CompressedImage` | `image_topic`; a topic without `/compressed` is read as a raw `Image` |
 | `/mission/target_class` (in) | `std_msgs/String` | also detected, even if it is not in `classes` |
 | `/detections` | `vision_msgs/Detection2DArray` | boxes in image pixels; class name as `id` and as hypothesis `class_id`; the image's stamp and frame |
+| `/detections/classes` | `std_msgs/String` | JSON list of the classes the model knows, latched |
 | `/detections/image` | `sensor_msgs/Image` | the image with the boxes, only while something subscribes |
+
+Every detection carries the object's colour as a second hypothesis, `color:red` with score 0 (`color.py`: the most
+frequent colour in the middle of the box; red, orange, yellow, green, blue, purple, pink, brown, black, grey, white).
 
 Only the newest image is processed: when inference is slower than the camera, frames are skipped,
 never queued, so `/detections` is never late.
@@ -18,9 +22,9 @@ never queued, so `/detections` is never late.
 | Name | Default | |
 | --- | --- | --- |
 | `model_path` | `yolo26n.onnx` | a bare name is looked for in `$LIMO_MODELS` (robot image: `/opt/limo/models`); `.onnx` runs on ONNX Runtime (CPU), `.pt` / `.engine` on Ultralytics (M5's TensorRT engine) |
-| `conf` | `0.5` | minimum score |
+| `conf` | `0.4` | minimum score |
 | `imgsz` | `640` | network input size (an ONNX export with a fixed size uses its own) |
-| `classes` | bottle, cup, backpack, laptop, chair, suitcase, handbag, umbrella, couch, potted plant, bed, dining table, tv, keyboard, cell phone, book, clock, vase, teddy bear, sports ball, bowl, bench, refrigerator, microwave, sink, toilet, person | COCO names to publish |
+| `classes` | empty: all the model knows (80 COCO classes) | names to publish |
 | `max_rate` | `10.0` | Hz at most (the robot's `objects` job uses 5) |
 | `threads` | `2` | CPU threads for ONNX Runtime; the rest stays free for SLAM and Nav2 |
 

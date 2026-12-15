@@ -49,11 +49,12 @@ def letterbox(image, size):
 def decode(output, conf, r, left, top, width, height, names=COCO, iou=0.5):
     """The network output -> boxes in original pixels.
 
-    YOLO26 is end-to-end (no NMS needed): (1, N, 6) rows of x1 y1 x2 y2 score class.
+    YOLO26 is end-to-end (no NMS needed): (1, N, 6) rows of x1 y1 x2 y2 score class; a segmentation
+    model adds 32 mask numbers to each row, which are not used here.
     Older YOLO exports give (1, 4 + classes, N) with cx cy w h and one score per class; those get NMS.
     """
     out = np.asarray(output)[0]
-    if out.ndim == 2 and out.shape[1] == 6:
+    if out.ndim == 2 and out.shape[1] in (6, 38):
         rows = out[out[:, 4] >= conf]
         xyxy, scores, ids = rows[:, :4], rows[:, 4], rows[:, 5].astype(int)
     else:
@@ -119,6 +120,7 @@ class UltralyticsYolo:
         from ultralytics import YOLO
         self.model = YOLO(path)
         self.imgsz = imgsz
+        self.names = tuple(self.model.names.values())
 
     def __call__(self, bgr, conf):
         res = self.model.predict(bgr, conf=conf, imgsz=self.imgsz, verbose=False)[0]

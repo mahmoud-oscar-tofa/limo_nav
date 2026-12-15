@@ -36,8 +36,10 @@ when the robot is so close that the camera no longer sees them.
 
 Straight walls (`straighten`, limo_mapping.walls): before anything else, slam_toolbox's map is
 redrawn with its walls as straight lines of even thickness (scattered wall pixels, specks and the
-doubled walls of a few cm of drift go). The wall segments go out on /map/walls (std_msgs/String,
-JSON: {"frame": "map", "walls": [[x1, y1, x2, y2], ...]}) for the UI.
+doubled walls of a few cm of drift go). Tables, chairs and boxes stay in /map_live, the robot must
+not drive into them. /map/clean (OccupancyGrid, latched) is the same room without them, its walls
+meeting in corners (limo_mapping.walls.room_walls), and /map/walls (std_msgs/String, JSON:
+{"frame": "map", "walls": [[x1, y1, x2, y2], ...]}) those walls as lines: both for the UI.
 
 Kept across restarts (`edits_file`): the cells the LiDAR sees through (a wall that is not there) and
 the new obstacles are written to a JSON file every `edits_period` s and when the node stops, and
@@ -72,7 +74,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from live_map_core import Grid, LiveGrid, clearing_ranges  # noqa: E402
 
 try:
-    from limo_mapping.walls import straighten
+    from limo_mapping.walls import room_walls, straighten
 except ImportError:                 # limo_mapping not built: the map stays as slam_toolbox draws it
     straighten = None
 
@@ -120,6 +122,7 @@ class LiveMap(Node):
         self.create_subscription(PointCloud2, '/depth/low_obstacles', self.on_low, 5)
         self.create_service(Trigger, '~/clear_virtual', self.on_clear)
         self.walls_pub = self.create_publisher(String, '/map/walls', LATCHED)
+        self.clean_pub = self.create_publisher(OccupancyGrid, '/map/clean', LATCHED)
         self.create_timer(self.publish_period, self.publish_if_changed)
         if self.edits_file:
             self.create_timer(p('edits_period', 30.0).value, self.save_edits)
@@ -132,6 +135,9 @@ class LiveMap(Node):
         data = np.asarray(msg.data, dtype=np.int8).reshape(i.height, i.width)
         if self.straighten:
             data, segs = straighten(data, i.resolution)
+            clean, segs = room_walls(data, i.resolution, segs)
+            self.clean_pub.publish(OccupancyGrid(header=msg.header, info=i,
+                                                 data=array.array('b', clean.astype(np.int8).tobytes())))
             ox, oy = i.origin.position.x, i.origin.position.y
             walls = [[round(ox + s.x1, 3), round(oy + s.y1, 3), round(ox + s.x2, 3), round(oy + s.y2, 3)] for s in segs]
             self.walls_pub.publish(String(data=json.dumps({'frame': self.map_frame, 'walls': walls})))

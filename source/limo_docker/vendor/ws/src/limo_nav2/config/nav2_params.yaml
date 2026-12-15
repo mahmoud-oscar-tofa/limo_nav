@@ -94,7 +94,9 @@ local_costmap:
       height: 3
       resolution: 0.05
       footprint: "[[0.161, 0.11], [0.161, -0.11], [-0.161, -0.11], [-0.161, 0.11]]"
-      footprint_padding: 0.01
+      # m kept free around the robot on every side: the app's padding slider sets it at runtime (both
+      # costmaps, with inflation_radius) and /nav/padding tells explore and the missions
+      footprint_padding: 0.05
       # virtual_layer: walls lower than the LiDAR that bump_guard ran into (live_map, /nav/virtual_map)
       plugins: ["virtual_layer", "obstacle_layer", "inflation_layer"]
       virtual_layer:
@@ -174,7 +176,7 @@ global_costmap:
       width: 30
       height: 30
       footprint: "[[0.161, 0.11], [0.161, -0.11], [-0.161, -0.11], [-0.161, 0.11]]"
-      footprint_padding: 0.01
+      footprint_padding: 0.05           # as the local costmap
       plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
       # /map_live (live_map): slam_toolbox's map without the objects that have been moved away since,
       # with the virtual walls bump_guard marked

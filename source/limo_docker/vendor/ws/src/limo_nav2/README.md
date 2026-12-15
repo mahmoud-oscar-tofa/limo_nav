@@ -115,6 +115,10 @@ The inflation radius is 0.45 m (T5 said 0.25): with 0.25 the planner passed corn
 the stop zone to catch them (seen in the sim with a box in the way). Doorways of 0.7-0.8 m stay
 passable.
 
+Padding: both costmaps' `footprint_padding` (0.05 m) is set from the operator's page ("Distance to walls"); the
+server raises the inflation radius along with it above 5 cm. `/map/clean` and `/map/walls` hold the room without its
+furniture, for showing it; Nav2 plans on `/map`, with the furniture.
+
 ```bash
 ros2 service call /live_map/clear_virtual std_srvs/srv/Trigger    # forget every virtual wall and low obstacle
 python3 -m pytest test/                                            # the logic, without ROS

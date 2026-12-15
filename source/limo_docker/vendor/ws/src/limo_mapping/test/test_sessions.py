@@ -3,9 +3,9 @@ import math
 import numpy as np
 
 from limo_mapping.join_maps import join_objects
-from limo_mapping.relocalize_core import scan_points
-from limo_mapping.sessions_core import (FAR, JumpDetector, Layer, compose, invert, is_far, match_layers, merge,
-                                        moved, read_map, write_map)
+from limo_mapping.relocalize_core import scan_points, transform
+from limo_mapping.sessions_core import (FAR, FitCheck, JumpDetector, Layer, compose, invert, is_far, match_layers,
+                                        merge, moved, part_of, read_map, same_place, write_map)
 from test_relocalize import RES, l_room, raycast
 
 
@@ -77,3 +77,61 @@ def test_objects_of_both_maps_without_doubles():
          {'id': 'cup_1', 'class': 'cup', 'x': 0.0, 'y': 0.0}]
     got = join_objects(a, b, (1.0, 1.0, 0.0))
     assert [(o['id'], o['x'], o['y']) for o in got] == [('chair_2', 1.0, 1.0), ('chair_3', 5.0, 1.0), ('cup_1', 1.0, 1.0)]
+
+
+def test_a_pose_that_goes_wrong_bit_by_bit_is_noticed():
+    live = Layer(l_room(), RES, 0.0, 0.0)
+    scan = lambda pose, seed: scan_points(*raycast(l_room(), pose, seed=seed), 0.05, 8.0)      # noqa: E731
+    c = FitCheck()
+    for i in range(4):
+        pose = (2.0 + 0.2 * i, 3.5, 0.1 * i)
+        score, lost = c.update(live, scan(pose, i), pose)
+        assert score > 0.5 and not lost
+    believed, got = (2.6, 3.5, 0.3), []
+    for i in range(1, 9):                       # turned by hand, 6 degrees at a time: SLAM did not notice
+        real = (2.6, 3.5, 0.3 + math.radians(6 * i))
+        got.append(c.update(live, scan(real, 10 + i), believed))
+    assert any(lost for _, lost in got) and got[-1][0] < 0.3
+
+
+def test_new_ground_is_not_lost():
+    known = l_room()
+    known[:, 40:] = -1                          # only the left 2 m are mapped, the robot looks to the right
+    pose = (1.9, 3.0, 0.0)
+    pts = scan_points(*raycast(l_room(), pose), 0.05, 8.0)
+    c = FitCheck()
+    assert not any(c.update(Layer(known, RES, 0.0, 0.0), pts, pose)[1] for _ in range(5))
+
+
+def drawn_twice(room, t):
+    """room, and once more at t on top of it: what SLAM makes of a pose that is wrong by t."""
+    twice = Layer(room.grid.copy(), RES, 0.0, 0.0)
+    c, r = np.floor(transform(room.occupied(), *t) / RES).astype(int).T
+    ok = (c >= 0) & (c < 140) & (r >= 0) & (r < 100)
+    twice.grid[r[ok], c[ok]] = 100
+    return twice
+
+
+def test_a_room_drawn_twice_is_noticed_and_the_right_pose_is_found():
+    room, c = Layer(l_room(), RES, 0.0, 0.0), FitCheck()
+    real, believed = (2.6, 3.5, 0.3), (2.6, 3.5, 0.3 + math.radians(10))
+    pts = scan_points(*raycast(l_room(), real), 0.05, 8.0)
+    assert c.update(room, pts, real)[0] > 0.5
+    newest = drawn_twice(room, compose(believed, invert(real)))         # the scan does fit this one
+    assert [c.update(newest, pts, believed)[1] for _ in range(3)] == [False, False, True]
+    assert same_place((c.near.x, c.near.y, c.near.yaw), real, 0.15, math.radians(4))
+
+
+def test_a_map_that_slam_moved_is_not_lost():
+    room, c = Layer(l_room(), RES, 0.0, 0.0), FitCheck()
+    pose = (2.6, 3.5, 0.3)
+    pts = scan_points(*raycast(l_room(), pose), 0.05, 8.0)
+    c.update(room, pts, pose)
+    shifted = moved(room, (0.3, 0.3, 0.0))                              # a loop was closed
+    for _ in range(4):
+        score, lost = c.update(shifted, pts, (2.9, 3.8, 0.3))
+        assert score > 0.5 and not lost
+
+
+def test_parts_are_told_apart():
+    assert [part_of(x) for x in (-20.0, 30.0, FAR - 8.0, FAR + 3.0, 2 * FAR + 40.0)] == [0, 0, 1, 1, 2]

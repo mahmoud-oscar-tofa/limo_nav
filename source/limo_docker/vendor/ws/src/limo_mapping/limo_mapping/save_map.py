@@ -60,6 +60,8 @@ def main():
     if sessions.get('separate'):
         sys.exit('FAIL: the robot is on a part that is not joined to the map yet. Drive it to a place it '
                  'has mapped before, or save again once the app says "joined"')
+    if sessions.get('pieces', 1) > 1:
+        print(f'note: {sessions["pieces"] - 1} part(s) not joined to the map yet are not saved with it')
     m = got['map']
     raw = Layer(np.array(m.data, dtype=np.int8).reshape(m.info.height, m.info.width), m.info.resolution,
                 m.info.origin.position.x, m.info.origin.position.y)

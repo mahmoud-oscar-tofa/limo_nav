@@ -22,7 +22,7 @@ from limo_mapping.relocalize_core import MapModel, global_search, local_search, 
 from limo_mapping.walls import OCC, find_segments, main_direction
 
 IDENTITY = (0.0, 0.0, 0.0)
-FAR = 1000.0        # m: a map piece that is not joined yet lies this far off the map (x >= FAR / 2)
+FAR = 1000.0        # m: the k-th map piece that is not joined yet lies k times this far off the map
 
 
 @dataclass
@@ -52,9 +52,19 @@ def invert(t):
     return -c * t[0] - s * t[1], s * t[0] - c * t[1], -t[2]
 
 
+def same_place(a, b, dist=0.3, ang=math.radians(8)):
+    """Two poses that mean the same."""
+    return math.dist(a[:2], b[:2]) <= dist and abs(math.remainder(a[2] - b[2], 2 * math.pi)) <= ang
+
+
+def part_of(x):
+    """Which piece a map x coordinate belongs to: 0 the map itself, k the k-th one not joined to it yet."""
+    return max(0, int(math.floor(x / FAR + 0.5)))
+
+
 def is_far(x):
     """A map x coordinate that belongs to a piece that is not joined yet."""
-    return x >= FAR / 2
+    return part_of(x) > 0
 
 
 # -------------------------------------------------- carried away?
@@ -102,6 +112,89 @@ class JumpDetector:
     def settled(self, t, seconds=1.0):
         """The robot stands (or drives) on the floor again: scans have agreed for some time."""
         return self.good_since is not None and self.bad_since is None and t - self.good_since >= seconds
+
+
+class FitCheck:
+    """Does the LiDAR still see what the map shows where SLAM thinks the robot is?
+
+    JumpDetector only notices a sudden change. A robot that is turned slowly by hand, or whose wheels
+    slip, gets a wrong pose bit by bit, and SLAM then draws the room a second time, turned. So every
+    scan is compared with the last map it did fit (trusted), not with the newest one: that may have
+    the wrong scans in it already. Points where that map is unknown do not count: new ground.
+
+    A pose close by that fits clearly better (`better`) counts as a misfit as well, however well the
+    current one still does: near is then that pose, where the difference to the map is smallest."""
+
+    def __init__(self, good=0.5, low=0.3, checks=3, min_known=0.3, reach=6.0, better=0.15):
+        self.good, self.low, self.checks, self.min_known, self.reach = good, low, checks, min_known, reach
+        self.better = better
+        self.models = {}            # id of a Layer -> (Layer, MapModel), for the two in use
+        self.reset()
+
+    def reset(self):
+        self.trusted, self.bad, self.near = None, 0, None
+        self.models.clear()
+
+    def model(self, layer):
+        if id(layer) not in self.models:
+            self.models = {k: v for k, v in self.models.items() if v[0] is self.trusted}
+            self.models[id(layer)] = (layer, MapModel(layer.grid, layer.res, layer.ox, layer.oy, partial=True))
+        return self.models[id(layer)][1]
+
+    def fit(self, layer, points, pose):
+        """Score (0-1) over the points where layer is known, or None when those are too few."""
+        m, p = self.model(layer), transform(points, *pose)
+        c = np.floor((p[:, 0] - m.ox) / m.res).astype(np.int64)
+        r = np.floor((p[:, 1] - m.oy) / m.res).astype(np.int64)
+        ok = (c >= 0) & (c < m.w) & (r >= 0) & (r < m.h)
+        ok[ok] = m.known[r[ok], c[ok]]
+        if ok.sum() < self.min_known * len(points):
+            return None
+        return float(m.like[r[ok], c[ok]].mean())
+
+    def closest(self, layer, points, pose):
+        """The pose up to 0.6 m and 12 deg from this one where points fit layer best."""
+        return local_search(self.model(layer), points, pose, xy=0.6, xy_step=0.1,
+                            ang=math.radians(12), ang_step=math.radians(2))
+
+    def map_moved(self, live, pose):
+        """Did SLAM move its map (it closed a loop), so that the robot moved along with it? Not when
+        the walls around the robot are still where they were: then only the robot's pose changed."""
+        walls = subsample(cloud_around(self.trusted, pose, self.reach), 300)
+        if len(walls) < 30:
+            return True
+        stayed = self.model(live).score(walls, pose)
+        return stayed < self.good or self.closest(live, walls, pose).score - stayed >= self.better
+
+    def update(self, live, points, pose):
+        """(score or None: cannot tell, lost). live: SLAM's newest map; points: robot frame."""
+        self.near = None
+        points = points[np.hypot(points[:, 0], points[:, 1]) <= self.reach]
+        if live is None or len(points) < 30:
+            return None, False
+        if self.trusted is None:
+            self.trusted = live
+        score = self.fit(self.trusted, points, pose)
+        if score is not None and score >= self.good:
+            self.trusted, self.bad = live, 0
+            return score, False
+        newest = self.fit(live, points, pose)
+        fits_newest = newest is not None and newest >= self.good
+        if score is None or (fits_newest and self.map_moved(live, pose)):
+            self.bad = 0
+            if fits_newest:
+                self.trusted = live
+            return newest, False
+        near = self.closest(self.trusted, points, pose)
+        if near.score >= self.good and near.score - score >= self.better:
+            self.near = near
+        elif score >= self.low:             # people, moved chairs: no other place fits better
+            self.bad = 0
+            if fits_newest:
+                self.trusted = live
+            return score, False
+        self.bad += 1
+        return score, self.bad >= self.checks
 
 
 # -------------------------------------------------- one map from two

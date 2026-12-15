@@ -33,13 +33,19 @@ slam_toolbox: /map_slam, frame slam_map  →  sessions: /map, frame map  →  Na
 ```
 
 1. **Notice.** Two scans put together with the odometry show the same room. When they do not for 1 s, the robot
-   was moved (or call `/sessions/moved`).
+   was moved (or call `/sessions/moved`). Turned slowly or slipped: every second the scan is compared with the
+   last map it did fit, and three misfits in a row count as moved. A place close by (0.6 m, 12°) that fits clearly
+   better is a misfit too. `score` in `/localization/status` is the fit.
 2. **Look up.** The map from before is frozen, slam_toolbox starts an empty one, and the scan is matched
-   against the frozen map. A clear match lays the new part exactly on it.
+   against the frozen map: first around the place close by that fitted better, then everywhere. A clear match
+   lays the new part exactly on it.
 3. **No match** within 8 s: the robot maps a *separate* part (1000 m off in `map`, so nothing mixes them up)
    and compares the two every 3 s. Walls connect at 90°, so only the four headings that line them up are tried.
-   A clear overlap joins them, and `/map/event` says how far the part moved, so that missions and tagged
-   objects move along.
+   A clear overlap, twice in a row at the same place, joins them, and `/map/event` says which part moved and how
+   far, so that missions and tagged objects move along.
+4. **Moved again** while on a separate part: the part is kept (unless there is next to nothing on it), and the
+   robot is looked up on all of them. Any two that overlap are joined once the robot drives where they do;
+   `pieces` in `/map/sessions` is how many there still are.
 
 Two places that fit about equally well (a square, empty room) are never joined: furniture helps here.
 

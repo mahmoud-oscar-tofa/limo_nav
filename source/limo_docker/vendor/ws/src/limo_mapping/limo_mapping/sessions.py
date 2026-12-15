@@ -10,20 +10,30 @@ and everything else:
 - Carried away: scans that do not fit the ones before (sessions_core.JumpDetector), or a call of
   ~/moved. The map as it was before the jump is frozen, slam_toolbox starts an empty one, and the
   scan is looked up on the frozen map. Found: the new piece is laid exactly where it belongs.
-- Not found (another room, an unmapped corner): the robot maps a piece of its own, "separate", and
-  keeps comparing it with the frozen map. Once the two overlap clearly they are joined. Until then
-  the piece lies FAR metres off in the map frame, so nothing mixes up the two.
+- Turned or slipped bit by bit: every second the scan is compared with the map (sessions_core.FitCheck).
+  Three times in a row it does not fit, or a place close by fits clearly better: the same as carried
+  away, with the last map that did fit. That place close by is tried first, then the whole map.
+- Not found (another room, an unmapped corner): the robot maps a piece of its own, "separate". The
+  k-th piece lies k * FAR metres off in the map frame, so nothing mixes them up. Carried away again:
+  the piece is kept, and the robot is looked up on every piece there is.
+- Every few seconds the surroundings of the robot are compared with all other pieces. Two that overlap
+  clearly, twice in a row at the same place, are joined, whichever of them the robot is on.
 - base_map: start from a saved map (save_map or join_maps) instead of an empty one; the robot first
   finds itself on it, and what it sees from then on is added.
+- /map/open changes the map while everything keeps running: an empty one, or a saved one.
 - While a base map is there the pose is checked against it and small drift is taken out.
 
 Publishes:
   /map (OccupancyGrid, latched): frozen map and current piece as one. Furniture is in it.
   /localization/status (String, JSON, latched): like relocalize; state searching, localized, lost
     (just moved, looking it up) or separate (on a piece of its own, not joined yet)
-  /map/sessions (String, JSON, latched): {"session": n, "separate": bool, "joined": n, "single": bool}
-  /map/event (String, JSON): {"event": "separate"}, {"event": "joined", "transform": [dx, dy, dyaw]}
-    (what was recorded on the separate piece moves by it), {"event": "dropped"}
+  /map/sessions (String, JSON, latched): {"session": n, "separate": bool, "joined": n, "single": bool,
+    "pieces": n} (pieces: the map and everything that is not joined to it yet)
+  /map/event (String, JSON): {"event": "separate", "part": k}, {"event": "joined", "part": k,
+    "transform": [dx, dy, dyaw]} (what was recorded on piece k, sessions_core.part_of, moves by it),
+    {"event": "dropped", "part": k}, {"event": "opened", "map": path} (another map from now on; path
+    '': an empty one)
+Listens to /map/open (String, JSON): {"map": "/data/maps/room"} (no extension), or {"map": ""}
   ~/moved (std_srvs/Trigger): I have just moved the robot by hand
 """
 import array
@@ -51,8 +61,8 @@ from std_srvs.srv import Trigger
 from tf2_ros import Buffer, StaticTransformBroadcaster, TransformException, TransformListener
 
 from limo_mapping.relocalize_core import Verdict, global_search, local_search, scan_points
-from limo_mapping.sessions_core import (FAR, IDENTITY, JumpDetector, Layer, cloud_around, compose, invert,
-                                        match_cloud, merge, model_of, moved, read_map, wall_direction)
+from limo_mapping.sessions_core import (FAR, IDENTITY, FitCheck, JumpDetector, Layer, cloud_around, compose, invert,
+                                        match_cloud, merge, model_of, moved, read_map, same_place, wall_direction)
 
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
 COSTMAPS = ('/global_costmap/clear_entirely_global_costmap', '/local_costmap/clear_entirely_local_costmap')
@@ -60,6 +70,15 @@ COSTMAPS = ('/global_costmap/clear_entirely_global_costmap', '/local_costmap/cle
 
 def yaw_of(q):
     return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+
+
+class Piece:
+    """A frozen piece of map, in the map frame, ready to look the robot up on."""
+
+    def __init__(self, layer):
+        self.layer = layer
+        self.model, self.partial = model_of(layer), model_of(layer, partial=True)
+        self.direction = wall_direction(layer.occupied(), layer.res)
 
 
 class Sessions(Node):
@@ -76,22 +95,25 @@ class Sessions(Node):
         base_map = p('base_map', '')
 
         self.lock = threading.RLock()
-        self.base = read_map(base_map) if base_map else None    # frozen, in the map frame
-        self.base_model = self.base_partial = self.base_direction = None
+        self.pieces = {0: Piece(read_map(base_map))} if base_map else {}    # 0: the map, k: not joined to it yet
+        self.part = 0                       # the piece the robot is on
+        self.overlaps = {}                  # piece -> where it seems to lie, seen once so far
+        self.hint = None                    # lost, but probably here (map frame)
         self.live = None                    # slam_toolbox's map of this session, in slam_map
         self.history = deque(maxlen=4)      # (receive time, Layer): the map before a jump
         self.at = IDENTITY                  # slam_map in map
         self.session, self.joined = 1, 0
-        self.state = 'searching' if self.base else 'localized'
-        self.text = 'looking where the robot is on the saved map' if self.base else 'mapping from here'
+        self.state = 'searching' if self.pieces else 'localized'
+        self.text = 'looking where the robot is on the saved map' if self.pieces else 'mapping from here'
         self.score = 0.0
         self.since = time.monotonic()       # ... this state
-        self.checked = 0.0
+        self.aligned = self.compared = 0.0  # when: align, try_join
         self.ignore_until = 0.0             # maps slam_toolbox still sends from before a reset
         self.jump = None                    # time of the last scan before a jump, not handled yet
         self.detector = JumpDetector()
+        self.check = FitCheck(good=self.verdict.good, low=self.verdict.lost, better=self.verdict.better)
         self.scan = None                    # (points in base_footprint, stamp)
-        self.freeze(self.base)
+        self.opening = None                 # path of the map to change to ('': an empty one)
 
         self.tf = Buffer()
         TransformListener(self.tf, self)
@@ -108,6 +130,7 @@ class Sessions(Node):
                                  callback_group=scans)
         self.create_subscription(LaserScan, '/scan', self.on_scan, qos_profile_sensor_data, callback_group=scans)
         self.create_service(Trigger, '~/moved', self.on_moved, callback_group=calls)
+        self.create_subscription(String, '/map/open', self.on_open, 10, callback_group=calls)
         self.create_timer(1.0, self.tick, callback_group=checks)
         self.send_tf()
         self.publish_map()
@@ -152,9 +175,18 @@ class Sessions(Node):
 
     told = False        # ~/moved: do not ask the map whether the robot really moved
 
+    def on_open(self, msg):
+        try:
+            self.opening = str(json.loads(msg.data)['map'])
+        except (ValueError, KeyError, TypeError) as e:
+            self.get_logger().warn(f'/map/open ignored: {e!r}')
+
     # -------------------------------------------------- every second
 
     def tick(self):
+        if self.opening is not None:
+            path, self.opening = self.opening, None
+            self.open_map(path)
         with self.lock:
             scan, state, jump = self.scan, self.state, self.jump
         if scan is None or len(scan[0]) < 20:
@@ -163,11 +195,46 @@ class Sessions(Node):
             self.on_jump(jump, *scan)
         elif state in ('searching', 'lost'):
             self.look_up(*scan)
-        elif state == 'separate':
-            self.try_join(scan[1])
-        else:
+        elif self.still_fits(*scan) and not self.try_join(scan[1]):
             self.align(*scan)
         self.publish_status()
+
+    def still_fits(self, pts, stamp):
+        """Compare the scan with the map; False once the robot is lost (it is then looked up)."""
+        pose = self.lookup(self.slam_frame, self.base_frame, stamp)
+        if pose is None:
+            return True                     # no pose for this scan (yet): the next one
+        score, lost = self.check.update(self.live, pts, pose)
+        if score is not None:
+            self.score = score
+        if lost:
+            near = self.check.near
+            self.lose(self.check.trusted, f'what the LiDAR sees does not fit the map ({score:.2f}): looking up where it is',
+                      hint=compose(self.at, (near.x, near.y, near.yaw)) if near else None)
+        return not lost
+
+    def open_map(self, path):
+        """Change to the saved map at path, or ('') to an empty one, with everything still running."""
+        try:
+            layer = read_map(path) if path else None
+        except Exception as e:  # noqa: BLE001 - a bad file must not cost the map that is there
+            self.get_logger().error(f'map {path} not opened: {e!r}')
+            return
+        with self.lock:
+            self.pieces = {0: Piece(layer)} if layer else {}
+            self.part, self.hint = 0, None
+            self.overlaps.clear()
+            self.at, self.jump, self.joined, self.told = IDENTITY, None, 0, False
+            # lost: look_up starts the empty map as soon as slam_toolbox has sent its first one
+            self.set_state('searching' if path else 'lost',
+                           'looking where the robot is on the saved map' if path else 'starting an empty map')
+            self.event({'event': 'opened', 'map': path})
+        self.publish_status()
+        self.restart_slam()
+        with self.lock:
+            self.session = 1                # slam_toolbox's pose graph is this map's only one again
+            self.jumped()
+        self.get_logger().info(f'map: {path or "an empty one"}')
 
     def on_jump(self, before, pts, stamp):
         """The scans do not fit the ones before: freeze the map from before and start a new session,
@@ -183,89 +250,136 @@ class Sessions(Node):
                 self.get_logger().info(f'the view changed at once, but the map still fits ({score:.2f})')
                 self.jump = None
                 return
-        self.get_logger().warn('the robot was moved by hand: looking up where it is')
+        self.lose(layer, 'moved by hand: looking up where it is')
+
+    def lose(self, layer, text, hint=None):
+        """Keep layer (SLAM's map from when the pose was still right) and look the robot up on it, first
+        at hint, a pose on the map."""
+        self.get_logger().warn(text)
         with self.lock:
-            separate = self.state == 'separate'
-            if separate:                    # a piece that never found its place: nothing to lay it on
-                self.event({'event': 'dropped'})
+            here = self.pieces.get(self.part)
+            if here is None and self.part and (layer is None or len(layer.occupied()) < 60):
+                self.event({'event': 'dropped', 'part': self.part})     # too little to ever find its place
             elif layer is not None:
-                self.freeze(merge(self.base, layer, self.at) if self.base else moved(layer, self.at))
-            self.set_state('lost', 'moved by hand: looking up where it is')
+                self.pieces[self.part] = Piece(merge(here.layer, layer, self.at) if here else moved(layer, self.at))
+            self.hint = hint
+            self.overlaps.clear()
+            self.score = 0.0
+            self.set_state('lost', text)
         self.publish_status()               # missions and explore stop their goals on it
         self.restart_slam()
         self.jump = None
 
     def look_up(self, pts, stamp):
-        """Where does this scan fit on the frozen map? After give_up s: nowhere, map a separate piece."""
+        """Where does this scan fit on the pieces there are? After give_up s: nowhere, map a new one."""
+        if self.live is None:               # slam_toolbox has not started (over) yet: give_up counts from then
+            self.since = time.monotonic()
+            return
         waited = time.monotonic() - self.since
-        if self.base is not None and self.live is not None and self.detector.settled(time.monotonic()):
-            best, other = global_search(self.base_model, pts)
-            if self.verdict.accept_global(best, other):
-                if self.anchor(best, stamp, 'found on the map'):
+        here = self.pieces.get(self.part)
+        if self.hint is not None and here is not None:
+            near = local_search(here.partial, pts, self.hint, xy=0.4, xy_step=0.05, ang=math.radians(15),
+                                ang_step=math.radians(1))
+            fits = near.score >= self.verdict.good
+            if fits and self.anchor(near, self.part, stamp, 'put back where the LiDAR fits the map'):
+                return
+            if not fits or waited > 3.0:
+                self.hint = None
+        elif self.pieces and self.detector.settled(time.monotonic()):
+            # (match, piece) on every piece, the best first. Two places that fit about as well: not sure
+            found = sorted(((m, k) for k, piece in self.pieces.items() for m in global_search(piece.model, pts) if m),
+                           key=lambda f: -f[0].score)
+            best, part = found[0] if found else (None, 0)
+            if self.verdict.accept_global(best, found[1][0] if len(found) > 1 else None):
+                if self.anchor(best, part, stamp, 'found on the map'):
                     return
             elif best is not None:
                 self.text = f'best place so far fits {best.score:.2f}'
-        if self.live is not None and (self.base is None or waited > self.give_up):
+        if not self.pieces or waited > self.give_up:
             with self.lock:
-                if self.base is None:       # moved before there was any map: start over here
-                    self.at = IDENTITY
+                self.hint = None
+                if not self.pieces:         # moved before there was any map: start over here
+                    self.part, self.at = 0, IDENTITY
                     self.set_state('localized', 'mapping from here')
                 else:
-                    self.at = (FAR, 0.0, 0.0)
+                    self.part = max(self.pieces) + 1
+                    self.at = (FAR * self.part, 0.0, 0.0)
                     self.set_state('separate', 'not on the map: mapping this part until the two overlap')
-                    self.event({'event': 'separate'})
+                    self.event({'event': 'separate', 'part': self.part})
                 self.jumped()
 
     def try_join(self, stamp):
-        if time.monotonic() - self.checked < self.join_period:
-            return
-        self.checked = time.monotonic()
+        """Do the robot's surroundings overlap another piece, twice in a row at the same place? Join them."""
+        others = sorted(k for k in self.pieces if k != self.part)
+        if not others or time.monotonic() - self.compared < self.join_period:
+            return False
+        self.compared = time.monotonic()
         live, pose = self.live, self.lookup(self.slam_frame, self.base_frame, stamp)
         if live is None or pose is None:
-            return
+            return False
         cloud = cloud_around(live, pose)
         if len(cloud) < 60:
-            return
-        best, other = match_cloud(self.base_partial, self.base_direction, cloud)
-        self.score = best.score if best else 0.0
-        if self.verdict.accept_global(best, other):
-            self.anchor(best, stamp, 'this part overlaps the map: joined')
+            return False
+        robot = compose(self.at, pose)
+        for k in others:
+            best, other = match_cloud(self.pieces[k].partial, self.pieces[k].direction, cloud)
+            before = self.overlaps.pop(k, None)
+            if not self.verdict.accept_global(best, other):
+                continue
+            t = self.overlaps[k] = compose((best.x, best.y, best.yaw), invert(robot))   # this piece -> piece k
+            if before is not None and same_place(compose(before, robot), compose(t, robot)):
+                self.join(k, t)
+                return True
+        return False
+
+    def join(self, k, t):
+        """The piece the robot is on lies at t on piece k: one piece from now on, the one with the lower number."""
+        with self.lock:
+            gone, keep = max(self.part, k), min(self.part, k)
+            if gone == k:                   # the other one comes to the robot
+                t = invert(t)
+            else:
+                self.at, self.part = compose(t, self.at), keep
+            old = self.pieces.pop(gone, None)       # None: all of it is still in SLAM's map
+            if old is not None and keep in self.pieces:
+                self.pieces[keep] = Piece(merge(self.pieces[keep].layer, old.layer, t))
+            elif old is not None:
+                self.pieces[keep] = Piece(merge(Layer(np.full((1, 1), -1, np.int8), old.layer.res, t[0], t[1]),
+                                                old.layer, t))
+            self.joined += 1
+            self.overlaps.clear()
+            self.set_state('separate' if self.part else 'localized', 'two parts overlap: joined')
+            self.event({'event': 'joined', 'part': gone, 'transform': list(t)})
+            self.jumped()
+        self.get_logger().info(f'piece {gone} joined to piece {keep}')
 
     def align(self, pts, stamp):
-        """Take out drift between this session and the frozen map below it."""
-        if self.base is None or time.monotonic() - self.checked < self.align_period:
-            self.score = self.score if self.base else 1.0
+        """Take out drift between this session and the frozen piece below it."""
+        here = self.pieces.get(self.part)
+        if here is None or time.monotonic() - self.aligned < self.align_period:
             return
-        self.checked = time.monotonic()
+        self.aligned = time.monotonic()
         pose = self.lookup(self.map_frame, self.base_frame, stamp)
         if pose is None:
             return
-        self.score = self.base_partial.score(pts, pose)
-        near = local_search(self.base_partial, pts, pose, xy=0.4, xy_step=0.05, ang=math.radians(10),
+        score = here.partial.score(pts, pose)
+        near = local_search(here.partial, pts, pose, xy=0.4, xy_step=0.05, ang=math.radians(10),
                             ang_step=math.radians(1))
-        if self.verdict.correct(self.score, near):
-            self.anchor(near, stamp, f'drift of {math.dist(pose[:2], (near.x, near.y)):.2f} m taken out')
+        if self.verdict.correct(score, near):
+            self.anchor(near, self.part, stamp, f'drift of {math.dist(pose[:2], (near.x, near.y)):.2f} m taken out')
 
     # -------------------------------------------------- changes
 
-    def freeze(self, layer):
-        self.base = layer
-        if layer is not None:
-            self.base_model, self.base_partial = model_of(layer), model_of(layer, partial=True)
-            self.base_direction = wall_direction(layer.occupied(), layer.res)
-
-    def anchor(self, match, stamp, text):
-        """The robot stands at match on the map: lay slam_map so that it does."""
+    def anchor(self, match, part, stamp, text):
+        """The robot stands at match on piece part: lay slam_map so that it does."""
         slam = self.lookup(self.slam_frame, self.base_frame, stamp)
         if slam is None:
             return False
         with self.lock:
-            old, self.at = self.at, compose((match.x, match.y, match.yaw), invert(slam))
-            if self.state == 'separate':
-                self.joined += 1
-                self.event({'event': 'joined', 'transform': list(compose(self.at, invert(old)))})
+            self.at, self.part, self.hint = compose((match.x, match.y, match.yaw), invert(slam)), part, None
             self.score = match.score
-            self.set_state('localized', text)
+            self.overlaps.clear()
+            self.set_state('separate' if part else 'localized', text)
             self.jumped()
         self.get_logger().info(f'{text}: ({match.x:.2f}, {match.y:.2f}, {math.degrees(match.yaw):.0f} deg), '
                                f'fits {match.score:.2f}')
@@ -275,6 +389,7 @@ class Sessions(Node):
         """An empty map in slam_toolbox; its first scan then starts a new slam_map."""
         with self.lock:
             self.live = None
+            self.check.reset()
             self.history.clear()
             self.session += 1
             self.ignore_until = math.inf
@@ -316,12 +431,11 @@ class Sessions(Node):
 
     def publish_map(self):
         with self.lock:
-            if self.state == 'separate' or self.base is None:
-                layer = moved(self.live, self.at) if self.live else None
-            elif self.state == 'localized' and self.live is not None:
-                layer = merge(self.base, self.live, self.at)
+            here = self.pieces.get(self.part) or (self.pieces.get(0) if self.state == 'lost' else None)
+            if self.live is not None and self.state in ('localized', 'separate'):
+                layer = merge(here.layer, self.live, self.at) if here else moved(self.live, self.at)
             else:
-                layer = self.base
+                layer = here.layer if here else None
         if layer is None:
             return
         msg = OccupancyGrid()
@@ -344,7 +458,7 @@ class Sessions(Node):
             'pose': [round(v, 3) for v in pose] if pose else None, 'corrections': self.session - 1})))
         self.sessions_pub.publish(String(data=json.dumps({
             'session': self.session, 'separate': self.state == 'separate', 'joined': self.joined,
-            'single': self.session == 1 and self.base is None})))
+            'single': self.session == 1 and not self.pieces, 'pieces': len({self.part, *self.pieces})})))
 
 
 def main():

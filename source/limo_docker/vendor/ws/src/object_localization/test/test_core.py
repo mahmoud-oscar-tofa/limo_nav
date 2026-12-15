@@ -2,7 +2,8 @@ import math
 
 import numpy as np
 
-from object_localization.core import ObjectMap, TargetTrack, back_project, box_depth, box_to_depth
+from object_localization.core import (ObjectMap, TargetTrack, back_project, box_depth, box_to_depth, photo_box,
+                                      photo_folder, view_quality)
 
 
 def test_box_depth_uses_inner_half_and_ignores_bad_pixels():
@@ -125,6 +126,19 @@ def test_tagged_object_is_there_at_once_and_stays():
     for _ in range(50):
         m.missed(o)
     assert m.objects == [o]
+
+
+def test_the_best_view_is_large_sure_and_whole():
+    size = (640, 480)
+    near, far = view_quality((200, 100, 440, 400), size, 0.8), view_quality((300, 200, 340, 250), size, 0.8)
+    assert near > far and near > view_quality((200, 100, 440, 400), size, 0.5)
+    assert near > view_quality((0, 100, 240, 400), size, 0.8)           # cut off by the edge
+
+
+def test_a_photo_has_room_around_the_object_but_stays_in_the_image():
+    assert photo_box((100, 100, 200, 300), (640, 480), margin=0.25) == (75, 50, 225, 350)
+    assert photo_box((0, 0, 640, 480), (640, 480)) == (0, 0, 640, 480)
+    assert photo_folder('/data/maps/lab.objects.yaml') == '/data/maps/lab.photos'
 
 
 def test_a_joined_piece_brings_its_objects_along():

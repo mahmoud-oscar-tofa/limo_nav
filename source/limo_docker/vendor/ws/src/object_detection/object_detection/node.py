@@ -5,7 +5,8 @@ its colour (color.py). The class on /mission/target_class is
 looked for more sensitively (target_conf instead of conf) until the mission ends (/mission/state
 back to IDLE): a find searches harder for exactly the object asked for, without more false
 detections of everything else. Each detection keeps the
-image's stamp and frame, so object_localization can look up the camera pose at that moment. Only the
+image's stamp and frame, so object_localization can look up the camera pose at that moment; the image
+itself goes out on /detections/frame (CompressedImage), for the pictures of the objects. Only the
 newest image is processed: when inference is slower than the camera, old frames are skipped, not queued.
 """
 import json
@@ -84,6 +85,7 @@ class ObjectDetection(Node):
         self.names_pub.publish(String(data=json.dumps(sorted(self.classes or set(self.model.names)))))
         self.pub = self.create_publisher(Detection2DArray, '/detections', 10)
         self.image_pub = self.create_publisher(Image, '/detections/image', 1)
+        self.frame_pub = self.create_publisher(CompressedImage, '/detections/frame', 5)
         self.create_subscription(String, '/mission/target_class', self.on_target, 10)
         self.mission_state = None
         self.create_subscription(String, '/mission/state', self.on_mission_state, 10)
@@ -158,8 +160,15 @@ class ObjectDetection(Node):
                 d.results.append(c)
             out.detections.append(d)
         self.pub.publish(out)
+        if self.frame_pub.get_subscription_count():
+            self.frame_pub.publish(msg if isinstance(msg, CompressedImage) else self.compressed(bgr, msg.header))
         if self.image_pub.get_subscription_count():
             self.image_pub.publish(self.annotated(bgr, boxes, msg.header))
+
+    @staticmethod
+    def compressed(bgr, header):
+        import cv2
+        return CompressedImage(header=header, format='jpeg', data=cv2.imencode('.jpg', bgr)[1].tobytes())
 
     def annotated(self, bgr, boxes, header):
         import cv2

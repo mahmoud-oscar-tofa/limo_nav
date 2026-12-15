@@ -5,6 +5,9 @@ the map with TF at the image's own time. Then:
 - /objects (vision_msgs/Detection3DArray, map frame, latched): every object seen at least min_hits (2)
   times, so the map knows where the chairs, bottles, ... are, with its colour as a second hypothesis
   ("color:red"). Everything the detector knows except people, they move. Also /objects/markers.
+- /objects/photos (sensor_msgs/CompressedImage, the last 200 latched): a picture of each object, cut out
+  of the detector's image (/detections/frame), again when there is a clearly better view. frame_id is
+  its key; the object names it with a hypothesis "photo:<key>".
 - /mission/target_pose: the object of /mission/target_class, once 5 sightings agree within 0.2 m,
   facing it from the robot. /target/distance: its distance from the robot (NaN after 1 s unseen).
   With /mission/target_color set only objects of about that colour count.
@@ -16,12 +19,14 @@ The object map starts with the objects saved with the map (parameter objects_fil
 save_objects), or empty; it is cleared when the map goes away for 5 s after there was one (a new
 map), or on /objects/clear.
 """
+import hashlib
 import json
 import math
 import os
 import time
 from collections import deque
 
+import cv2
 import numpy as np
 import rclpy
 import yaml
@@ -31,7 +36,7 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
-from sensor_msgs.msg import CameraInfo, Image
+from sensor_msgs.msg import CameraInfo, CompressedImage, Image
 from std_msgs.msg import Float32, String
 from std_srvs.srv import Empty
 from tf2_ros import Buffer, TransformException, TransformListener
@@ -40,12 +45,14 @@ from visualization_msgs.msg import Marker, MarkerArray
 
 from limo_mapping.sessions_core import part_of
 from object_detection import color as colors
-from object_localization.core import (ObjectMap, TargetTrack, back_project, box_depth, box_to_depth,
-                                      depth_in_m, to_centre)
+from object_localization.core import (PHOTO, ObjectMap, TargetTrack, back_project, box_depth, box_to_depth,
+                                      depth_in_m, photo_box, photo_folder, to_centre, view_quality)
 
 # The detections of an image come 1-2 s after it, and need the depth image of that moment
 DEPTH_KEPT, DEPTH_EVERY = 4.0, 0.1      # s
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
+PHOTOS = QoSProfile(depth=200, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
+PHOTO_SIZE = 320        # pixels, its longer side
 
 COLORS = {'bottle': (0.2, 0.6, 1.0), 'cup': (1.0, 0.6, 0.1), 'backpack': (0.6, 0.3, 0.9),
           'laptop': (0.1, 0.8, 0.5), 'chair': (0.9, 0.2, 0.3), 'suitcase': (0.3, 0.3, 0.3),
@@ -92,6 +99,8 @@ class ObjectLocalization(Node):
         self.objects = ObjectMap(merge_dist=p('merge_dist', 0.5).value, min_hits=p('min_hits', 2).value,
                                  max_misses=p('max_misses', 10).value,
                                  forget_unconfirmed=p('forget_unconfirmed', 30.0).value)
+        self.photos_pub = self.create_publisher(CompressedImage, '/objects/photos', PHOTOS)
+        self.frames, self.views = {}, {}        # image stamp -> the image; -> [(object, box, quality)] seen in it
         self.load(p('objects_file', '').value)
         self.had_map = False          # the map-lost clear is for a map that went away, not for the start
         self.target = TargetTrack(n=p('target_frames', 5).value, max_spread=p('target_spread', 0.2).value)
@@ -99,7 +108,7 @@ class ObjectLocalization(Node):
         self.target_seen = 0.0
         self.placed = True            # the robot knows where it is (always so without relocalize / sessions)
 
-        self.color_k = self.depth_k = None
+        self.color_k = self.depth_k = self.color_size = None
         self.depth_size = None
         self.depths = deque()         # (stamp, frame, depth in m) of the last DEPTH_KEPT s
         self.tf = Buffer(cache_time=Duration(seconds=10.0))
@@ -111,6 +120,7 @@ class ObjectLocalization(Node):
         self.create_subscription(Image, p('depth_topic', '/camera/depth/image_raw').value,
                                  self.on_depth, qos_profile_sensor_data)
         self.create_subscription(Detection2DArray, '/detections', self.on_detections, 10)
+        self.create_subscription(CompressedImage, '/detections/frame', self.on_frame, 5)
         self.create_subscription(String, '/mission/target_class', self.on_target_class, 10)
         self.create_subscription(String, '/mission/target_color', self.on_target_color, 10)
         self.create_subscription(String, '/objects/tag', self.on_tag, 10)
@@ -131,6 +141,12 @@ class ObjectLocalization(Node):
             with open(path, encoding='utf-8') as f:
                 saved = (yaml.safe_load(f) or {}).get('objects') or []
             self.objects.load(saved)
+            for e, o in zip(saved, self.objects.objects[-len(saved):]):
+                try:
+                    with open(os.path.join(photo_folder(path), f'{e["photo"]}.jpg'), 'rb') as f:
+                        self.set_photo(o, f.read(), 0.2)        # a good view of today replaces it
+                except (KeyError, OSError):                     # saved without one
+                    pass
             self.get_logger().info(f'{len(saved)} objects from {path}')
 
     def mapped(self, cls):
@@ -138,7 +154,7 @@ class ObjectLocalization(Node):
 
     # --- inputs -----------------------------------------------------------------------------------
     def on_color_info(self, msg):
-        self.color_k = intrinsics(msg)
+        self.color_k, self.color_size = intrinsics(msg), (msg.width, msg.height)
 
     def on_depth_info(self, msg):
         self.depth_k = intrinsics(msg)
@@ -176,6 +192,10 @@ class ObjectLocalization(Node):
         except (ValueError, KeyError, TypeError) as e:
             self.get_logger().warn(f'/objects/tag ignored: {e!r}')
             return
+        if not o.photo and self.frames:         # no box to cut out: the whole view, the robot looks at it
+            image = self.decode(next(reversed(self.frames.values())))
+            if image is not None:
+                self.cut_out(o, image, (0, 0, image.shape[1], image.shape[0]), 0.05)
         self.get_logger().info(f'{o.id} tagged at ({o.x:.2f}, {o.y:.2f})')
 
     def on_localization(self, msg):
@@ -202,6 +222,46 @@ class ObjectLocalization(Node):
         self.objects.clear()
         self.get_logger().info('object map cleared')
         return response
+
+    # --- pictures of the objects ------------------------------------------------------------------
+    def on_frame(self, msg):
+        self.frames[(msg.header.stamp.sec, msg.header.stamp.nanosec)] = msg
+        self.take_photos()
+
+    def take_photos(self):
+        """Cut the objects out of the images that are there by now: an image and what was detected in it
+        come as two messages, in either order."""
+        for key in [k for k in self.views if k in self.frames]:
+            views, image = self.views.pop(key), self.decode(self.frames[key])
+            for o, box, quality in views if image is not None else ():
+                self.cut_out(o, image, box, quality)
+        for waiting in (self.frames, self.views):
+            while len(waiting) > 5:
+                waiting.pop(next(iter(waiting)))        # the oldest
+
+    @staticmethod
+    def decode(msg):
+        return cv2.imdecode(np.frombuffer(msg.data, np.uint8), cv2.IMREAD_COLOR)
+
+    def cut_out(self, o, image, box, quality):
+        x1, y1, x2, y2 = photo_box(box, (image.shape[1], image.shape[0]))
+        if x2 <= x1 or y2 <= y1:
+            return
+        photo = image[y1:y2, x1:x2]
+        scale = PHOTO_SIZE / max(photo.shape[:2])
+        if scale < 1:
+            photo = cv2.resize(photo, (max(1, round(scale * photo.shape[1])), max(1, round(scale * photo.shape[0]))),
+                               interpolation=cv2.INTER_AREA)
+        ok, jpeg = cv2.imencode('.jpg', photo, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        if ok:
+            self.set_photo(o, jpeg.tobytes(), quality)
+
+    def set_photo(self, o, jpeg, quality):
+        o.photo, o.photo_quality, o.photo_key = jpeg, quality, hashlib.md5(jpeg).hexdigest()
+        msg = CompressedImage(format='jpeg', data=jpeg)
+        msg.header.stamp, msg.header.frame_id = self.get_clock().now().to_msg(), o.photo_key
+        self.photos_pub.publish(msg)
+        self.objects.version += 1
 
     # --- per detection message --------------------------------------------------------------------
     def nearest_depth(self, stamp):
@@ -231,6 +291,7 @@ class ObjectLocalization(Node):
         to_base = self.lookup(self.base_frame, d_frame, d_stamp)
         now = time.monotonic()
         seen = []                              # (cls, map point) of this frame
+        views = []                             # (object, box, quality): better pictures than there were
         for det in msg.detections:
             best = max(det.results, key=lambda r: r.hypothesis.score, default=None)
             cls = best.hypothesis.class_id if best else det.id
@@ -260,9 +321,15 @@ class ObjectLocalization(Node):
                 continue
             seen.append((cls, p_map))
             if self.mapped(cls):
-                self.objects.add(cls, p_map[0], p_map[1], p_map[2], size, score, now, color)
+                o = self.objects.add(cls, p_map[0], p_map[1], p_map[2], size, score, now, color)
+                quality = view_quality(box, self.color_size, score)
+                if quality > 1.2 * o.photo_quality:
+                    views.append((o, box, quality))
             if wanted:
                 self.publish_target(self.target.add(p_map[0], p_map[1], now), to_map, msg.header.stamp)
+        if views:
+            self.views[(msg.header.stamp.sec, msg.header.stamp.nanosec)] = views
+            self.take_photos()
         if to_map is not None:
             self.check_missing(to_map, depth, depth_k, seen)
 
@@ -346,6 +413,9 @@ class ObjectLocalization(Node):
             if o.pinned:
                 d.results.append(ObjectHypothesisWithPose())
                 d.results[-1].hypothesis.class_id = 'pinned'
+            if o.photo_key:
+                d.results.append(ObjectHypothesisWithPose())
+                d.results[-1].hypothesis.class_id = PHOTO + o.photo_key
             d.bbox.center.position = h.pose.pose.position
             d.bbox.center.orientation.w = 1.0
             d.bbox.size.x = d.bbox.size.y = d.bbox.size.z = float(o.size)

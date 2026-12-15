@@ -19,6 +19,8 @@ and field of view (on the Orbbec Dabai the depth image is not registered to the 
 | `/detections`, `/camera/depth/image_raw`, `/camera/color/camera_info`, `/camera/depth/camera_info` (in) | | depth `16UC1` in mm (Orbbec) or `32FC1` in m (Gazebo) |
 | `/mission/target_class` (in) | `std_msgs/String` | the class to localize for the mission |
 | `/objects` | `vision_msgs/Detection3DArray` | latched, `map` frame: each object seen at least `min_hits` times; `id` like `chair_2`, hypothesis `class_id`, `score`, position and size |
+| `/detections/frame` (in) | `sensor_msgs/CompressedImage` | the image the detections were made on |
+| `/objects/photos` | `sensor_msgs/CompressedImage` | a picture of each object (320 px, the last 200 latched), again when there is a clearly better view; `frame_id` is its key, which the object names with a hypothesis `photo:<key>` |
 | `/objects/markers` | `visualization_msgs/MarkerArray` | the same for RViz2 |
 | `/mission/target_pose` | `geometry_msgs/PoseStamped` | the target, once 5 sightings in a row agree within 0.2 m; facing it from the robot |
 | `/target/distance` | `std_msgs/Float32` | target distance from the robot; NaN after 1 s unseen |
@@ -48,7 +50,7 @@ and `live()` give the object map to the laptop, which draws it on the live view 
 
 `save_objects <file.yaml>` writes the object map to a file (the robot's `save_map` job saves it as
 `maps/<map>.objects.yaml`), so the navigation test can drive to the objects when localizing on that
-map later, before the camera has seen them again.
+map later, before the camera has seen them again. Their pictures go to `maps/<map>.photos/`.
 
 ## Tests
 

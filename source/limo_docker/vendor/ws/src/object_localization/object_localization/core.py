@@ -7,6 +7,30 @@ from dataclasses import dataclass, field
 import numpy as np
 
 
+PHOTO = 'photo:'        # an object's picture travels as a hypothesis "photo:<key>" with score 0
+
+
+def photo_folder(objects_file):
+    """Where the pictures of the objects in <map>.objects.yaml are: <map>.photos/<key>.jpg."""
+    return objects_file.removesuffix('.yaml').removesuffix('.objects') + '.photos'
+
+
+def view_quality(box, size, score):
+    """How good a picture of the object this box would be (0-1): sure, large, and not cut off by the
+    edge of the image (size: its width and height)."""
+    (x1, y1, x2, y2), (w, h) = box, size
+    large = min(1.0, (x2 - x1) * (y2 - y1) / (0.15 * w * h))
+    cut = x1 < 4 or y1 < 4 or x2 > w - 4 or y2 > h - 4
+    return score * large * (0.4 if cut else 1.0)
+
+
+def photo_box(box, size, margin=0.15):
+    """The part of the image to cut out (x1, y1, x2, y2 in whole pixels): the box and some room around it."""
+    (x1, y1, x2, y2), (w, h) = box, size
+    dx, dy = margin * (x2 - x1), margin * (y2 - y1)
+    return max(0, int(x1 - dx)), max(0, int(y1 - dy)), min(w, math.ceil(x2 + dx)), min(h, math.ceil(y2 + dy))
+
+
 def depth_in_m(msg_encoding, data):
     """Depth image as float metres: 16UC1 is millimetres (the Orbbec driver), 32FC1 metres (Gazebo)."""
     if msg_encoding in ('16UC1', 'mono16'):
@@ -87,6 +111,9 @@ class MappedObject:
     pinned: bool = False                            # tagged by a mission: no detector can confirm or miss it
     first_seen: float = field(default_factory=time.monotonic)
     last_seen: float = field(default_factory=time.monotonic)
+    photo: bytes = b''                              # the best view so far, as a JPEG
+    photo_key: str = ''
+    photo_quality: float = 0.0
 
     @property
     def color(self):
@@ -156,6 +183,8 @@ class ObjectMap:
             if twin:
                 twin.hits += o.hits
                 twin.pinned = twin.pinned or o.pinned
+                if o.photo_quality > twin.photo_quality:
+                    twin.photo, twin.photo_key, twin.photo_quality = o.photo, o.photo_key, o.photo_quality
                 self.objects.remove(o)
         self.version += 1
 

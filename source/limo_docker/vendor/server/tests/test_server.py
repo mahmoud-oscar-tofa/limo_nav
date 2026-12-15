@@ -109,6 +109,16 @@ def test_padding_reaches_nav2_and_has_a_limit(client, robot):
     assert call(client, "padding", distance=9).json()["result"]["distance"] == 0.3
 
 
+def test_no_padding_lets_the_robot_push_things(client, robot):
+    guards = [("/collision_monitor", "stop_zone.enabled"), ("/collision_monitor", "low_stop_zone.enabled"),
+              ("/local_costmap/local_costmap", "obstacle_layer.enabled"),
+              ("/global_costmap/global_costmap", "obstacle_layer.enabled")]
+    assert call(client, "padding", distance=0).json()["result"]["push"] is True
+    assert all(robot.adapter.params[g] is False for g in guards)
+    assert call(client, "padding", distance=0.05).json()["result"]["push"] is False
+    assert all(robot.adapter.params[g] is True for g in guards)
+
+
 def test_narrowest_gap_is_passed_on_and_leaves_doors_open(client, robot):
     assert robot.adapter.min_gap == 0.5
     assert call(client, "min_gap", width=0.6).json()["result"] == {"width": 0.6} and robot.adapter.min_gap == 0.6

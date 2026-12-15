@@ -263,7 +263,7 @@ function drawBoxes(g) {
 
 function showPadding(cm) {
   $("padding").value = cm;
-  $("padding-value").textContent = `${cm} cm`;
+  $("padding-value").textContent = Number(cm) ? `${cm} cm` : "0 cm, pushes";
 }
 
 function showMinGap(cm) {

@@ -17,6 +17,10 @@ turn at least `min_turn` rad and the scans show less than `ratio` of it, it is s
 Only judged when the scans can show that kind of motion (stall_core.observable): driving along a bare
 corridor changes nothing in a scan and is never called a stall. Nothing is judged while the gamepad
 drives (/nav/teleop_cmd_vel in the last second): the person sees what is going on.
+
+Pushing (/nav/padding is 0, the page's "Distance to walls"): what is within `push_near` m of the LiDAR is
+left out of the scans, as long as enough of the room is seen past it. A box that is pushed along stays
+at the same place in front of the robot and would look like standing still.
 """
 import json
 import math
@@ -27,7 +31,7 @@ from geometry_msgs.msg import Twist
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
-from std_msgs.msg import Bool, String
+from std_msgs.msg import Bool, Float32, String
 
 from limo_safety.run import spin
 from limo_safety.stall_core import StallCheck, best_icp, observable
@@ -50,6 +54,8 @@ class StallGuard(Node):
         self.repeat_window = p('repeat_window', 30.0).value
         self.min_cmd_v = p('min_cmd_speed', 0.03).value
         self.min_cmd_w = p('min_cmd_turn', 0.15).value
+        self.push_near = p('push_near', 0.4).value
+        self.push = False
         self.check = StallCheck(min_dist=p('min_dist', 0.08).value, min_turn=p('min_turn', 0.25).value,
                                 ratio=p('ratio', 0.25).value)
         self.cmds = deque(maxlen=400)       # (t, v, w)
@@ -64,6 +70,7 @@ class StallGuard(Node):
         self.create_subscription(Twist, '/cmd_vel', self.on_cmd, 10)
         self.create_subscription(Twist, '/nav/teleop_cmd_vel', self.on_teleop, 10)
         self.create_subscription(LaserScan, '/scan', self.on_scan, qos_profile_sensor_data)
+        self.create_subscription(Float32, '/nav/padding', self.on_padding, LATCHED)
         self.create_timer(self.period, self.tick)
         self.lock_pub.publish(Bool(data=False))
 
@@ -77,10 +84,20 @@ class StallGuard(Node):
         if abs(msg.linear.x) > 1e-3 or abs(msg.angular.z) > 1e-3:
             self.teleop_at = self.now()
 
+    def on_padding(self, msg):
+        push = msg.data <= 0
+        if push != self.push:
+            self.push = push
+            self.scans.clear()          # with and without the near points: not to be compared
+
     def on_scan(self, msg):
         r = np.asarray(msg.ranges, dtype=float)
         a = msg.angle_min + msg.angle_increment * np.arange(len(r))
         ok = np.isfinite(r) & (r > max(msg.range_min, 0.05)) & (r < min(msg.range_max, 8.0))
+        if self.push:
+            room = ok & (r > self.push_near)
+            if room.sum() >= 40:
+                ok = room
         pts = np.stack([r[ok] * np.cos(a[ok]), r[ok] * np.sin(a[ok])], 1)
         if len(pts) > 180:
             pts = pts[np.linspace(0, len(pts) - 1, 180).astype(int)]

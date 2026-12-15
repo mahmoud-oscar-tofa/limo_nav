@@ -137,12 +137,12 @@ class RobotAdapter(ABC):
         """Called at 20 Hz while the e-stop is on: zero velocity straight to the base."""
         self.set_velocity(0.0, 0.0)
 
-    def get_param(self, node: str, name: str) -> float:
-        """A number parameter of a running ROS 2 node. Unavailable while the node does not run."""
+    def get_param(self, node: str, name: str) -> float | bool:
+        """A number or on/off parameter of a running ROS 2 node. Unavailable while the node does not run."""
         raise Unavailable(f"{node} does not run")
 
-    def set_param(self, node: str, name: str, value: float) -> None:
-        """Set a number parameter of a running ROS 2 node. Unavailable while the node does not run."""
+    def set_param(self, node: str, name: str, value: float | bool) -> None:
+        """Set a number or on/off parameter of a running ROS 2 node. Unavailable while the node does not run."""
         raise Unavailable(f"{node} does not run")
 
     def close(self) -> None:

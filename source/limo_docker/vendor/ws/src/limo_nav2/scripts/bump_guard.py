@@ -35,6 +35,10 @@ the robot drove forward just before: it backs along its own track, which it has 
 LiDAR does not see behind the robot, so this is the only reversing in the stack. Nav2 then has room
 to turn and plan again. Nothing happens while the gamepad drives (/nav/teleop_cmd_vel in the last
 second): the person steering sees what the robot cannot.
+
+Pushing (/nav/padding is 0): a box the robot pushes stays just as far ahead, which 1. would take for
+standing still. Only stall_guard (3.) decides then, it compares the rest of the room. What does not
+move when pushed becomes a virtual wall like any other.
 """
 import json
 import math
@@ -50,14 +54,17 @@ from nav_msgs.msg import Odometry
 from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
-from std_msgs.msg import String
+from std_msgs.msg import Float32, String
 from tf2_ros import Buffer, TransformException, TransformListener
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from live_map_core import front_points, scan_progress  # noqa: E402
+
+
+LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
 
 
 def yaw_of(q):
@@ -97,6 +104,7 @@ class BumpGuard(Node):
         self.yaw = 0.0          # heading from /odom (the gyro on the real robot)
         self.held_since = None  # since when the collision monitor stops the robot
         self.teleop_at = -1e9
+        self.push = False       # the distance to walls is 0: it may push things
         self.backing = None     # (start x, start y, distance, end time) while backing up
         self.quiet_until = 0.0
         self.bumps = 0
@@ -113,6 +121,7 @@ class BumpGuard(Node):
         self.create_subscription(LaserScan, '/scan', self.on_scan, qos_profile_sensor_data)
         self.create_subscription(Odometry, '/odom', self.on_odom, qos_profile_sensor_data)
         self.create_subscription(String, '/safety/stall_event', self.on_stall, 10)
+        self.create_subscription(Float32, '/nav/padding', self.on_padding, LATCHED)
         self.create_timer(0.05, self.tick)
 
     def now(self):
@@ -134,6 +143,9 @@ class BumpGuard(Node):
 
     def on_teleop(self, msg):
         self.teleop_at = self.now()
+
+    def on_padding(self, msg):
+        self.push = msg.data <= 0
 
     def on_monitor(self, msg):
         if msg.action_type == CollisionMonitorState.STOP:
@@ -185,7 +197,7 @@ class BumpGuard(Node):
             return
         elif self.held(t):
             self.free(t, mark=False)
-        elif self.stuck(t):
+        elif not self.push and self.stuck(t):
             self.free(t, mark=True)
 
     def commanded(self, t, window):

@@ -114,11 +114,11 @@ class MockAdapter(RobotAdapter):
     def set_estop(self, on: bool) -> None:
         self.estop = on
 
-    def get_param(self, node: str, name: str) -> float:
+    def get_param(self, node: str, name: str) -> float | bool:
         return self.params.get((node, name), 0.01)
 
-    def set_param(self, node: str, name: str, value: float) -> None:
-        self.params[(node, name)] = float(value)
+    def set_param(self, node: str, name: str, value: float | bool) -> None:
+        self.params[(node, name)] = value
 
     def set_pause(self, on: bool) -> None:
         self.paused = on

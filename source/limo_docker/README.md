@@ -75,6 +75,11 @@ metres in common. In a room that looks the same from two sides it says so and do
 `data/settings.json`). Above about 20 cm it no longer gets between chairs. LightNav-0 does not know the padding;
 only the collision monitor stops it in front of obstacles.
 
+**Pushing things.** With *Distance to walls* at 0 the robot may push what is in its way. Only walls block it; around
+everything else it drives when the way around is short, otherwise straight through, at 40 % speed (0.2 m/s). What does not
+move counts as a wall from then on, and it backs off. **It does not stop for people, pets or low things either**, with
+Nav2, the VLA and by hand: keep the e-stop at hand. Any other distance switches the stop zones on again.
+
 **Driving by hand.** Hold W, A, S or D (two at once for a curve), or the buttons under *Driving*; let go to stop. Not
 while you type in a text field.
 

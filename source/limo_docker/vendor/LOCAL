@@ -1,6 +1,7 @@
 # Changed on this branch, not (yet) on the package's own branch: sync.sh keeps these folders.
 ws/src/limo_mapping
 ws/src/limo_nav2
+ws/src/limo_safety
 ws/src/object_detection
 ws/src/object_localization
 ws/src/target_search

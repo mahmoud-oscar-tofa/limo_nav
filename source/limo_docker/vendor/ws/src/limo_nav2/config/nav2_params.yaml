@@ -168,6 +168,9 @@ global_costmap:
       robot_base_frame: base_link
       resolution: 0.05
       track_unknown_space: true
+      # false: /map_live's values between free (0) and lethal (100) count as a cost. live_map uses 99 for
+      # what the robot may push (distance to walls 0): a path avoids it, unless the way around is long
+      trinary_costmap: false
       # A 30 x 30 m window around the robot instead of the size of the SLAM map: while mapping, the
       # map only covers what the front-only LiDAR has seen, so the robot itself and goals in unseen
       # rooms were outside it and Nav2 refused to plan. Unseen cells are unknown, which NavFn may

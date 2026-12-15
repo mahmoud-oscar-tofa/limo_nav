@@ -341,14 +341,20 @@ class Ros2Adapter(RobotAdapter):
             raise Unavailable(f"{node} did not answer")
         return future.result()
 
-    def get_param(self, node: str, name: str) -> float:
+    def get_param(self, node: str, name: str) -> float | bool:
         values = self._param_call(GetParameters, node, GetParameters.Request(names=[name])).values
+        if values and values[0].type == ParameterType.PARAMETER_BOOL:
+            return values[0].bool_value
         if not values or values[0].type != ParameterType.PARAMETER_DOUBLE:
-            raise Unavailable(f"{node} has no number parameter {name}")
+            raise Unavailable(f"{node} has no number or on/off parameter {name}")
         return values[0].double_value
 
-    def set_param(self, node: str, name: str, value: float) -> None:
-        p = Parameter(name=name, value=ParameterValue(type=ParameterType.PARAMETER_DOUBLE, double_value=float(value)))
+    def set_param(self, node: str, name: str, value: float | bool) -> None:
+        if isinstance(value, bool):
+            v = ParameterValue(type=ParameterType.PARAMETER_BOOL, bool_value=value)
+        else:
+            v = ParameterValue(type=ParameterType.PARAMETER_DOUBLE, double_value=float(value))
+        p = Parameter(name=name, value=v)
         result = self._param_call(SetParameters, node, SetParameters.Request(parameters=[p])).results[0]
         if not result.successful:
             raise ValueError(f"{node} refused {name}={value}: {result.reason}")

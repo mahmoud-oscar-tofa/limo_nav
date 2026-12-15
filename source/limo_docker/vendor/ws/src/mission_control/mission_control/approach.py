@@ -10,7 +10,7 @@ Candidates go from the smallest gap up, all around the object.
 """
 import math
 
-from mission_control.logic import cost_at
+from mission_control.logic import PUSHABLE, cost_at
 
 FRONT = 0.161            # base_link -> front edge (m), limo_nav2's footprint
 HALF_WIDTH = 0.11
@@ -33,7 +33,8 @@ def footprint_points(x, y, yaw, step=0.04, padding=0.0):
 def pose_is_safe(costmap, x, y, yaw, padding=0.0):
     if cost_at(costmap, x, y) >= INSCRIBED:
         return False
-    return all(cost_at(costmap, px, py) < LETHAL for px, py in footprint_points(x, y, yaw, padding=padding))
+    costs = (cost_at(costmap, px, py) for px, py in footprint_points(x, y, yaw, padding=padding))
+    return all(c < LETHAL and c != PUSHABLE for c in costs)
 
 
 def gap_needed(obj, min_gap=0.25, low_gap=0.45):

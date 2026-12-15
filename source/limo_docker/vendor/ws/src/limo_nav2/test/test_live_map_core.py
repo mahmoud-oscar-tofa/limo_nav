@@ -290,6 +290,21 @@ def test_chairs_the_camera_saw_are_obstacles():
     assert live.live(robot=(3.2, 2.0))[g.cell(3.1, 2.0)] == 0   # the robot stands next to it: it can leave
 
 
+def test_pushing_leaves_only_walls_and_what_did_not_move_lethal():
+    g, data = room(box=True)
+    walls = data >= 65
+    walls[30:50, 60] = False                                    # the box is not a wall
+    live = LiveGrid()
+    live.set_map(g, data, walls=walls)
+    assert live.live()[40, 60] == 100
+    out = live.live(push=True)
+    assert out[40, 60] == 99 and out[0, 60] == 100
+    near = live.virtual_only(push=True)
+    assert near[40, 60] == -1 and near[0, 60] == 100
+    live.add_virtual([(3.02, 2.02)])                            # pushed, and it did not move
+    assert live.live(push=True)[40, 60] == 100 and live.virtual_only(push=True)[40, 60] == 100
+
+
 def test_gaps_between_poles_are_closed_doors_are_not():
     g, data = room(box=False)
     for r, c in ((30, 30), (30, 38), (38, 30), (38, 38)):       # the legs of a chair, 0.4 m apart

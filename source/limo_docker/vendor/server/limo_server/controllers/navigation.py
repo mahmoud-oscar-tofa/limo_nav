@@ -7,6 +7,9 @@ from ..registry import Unavailable, expose
 from ..settings import Settings
 
 COSTMAPS = ("/local_costmap/local_costmap", "/global_costmap/global_costmap")
+# Off while the padding is 0, so the robot can touch things and push them. The slowdown zone stays on.
+CONTACT_GUARDS = (("/collision_monitor", "stop_zone.enabled"), ("/collision_monitor", "low_stop_zone.enabled"),
+                  *((node, "obstacle_layer.enabled") for node in COSTMAPS))
 MAX_PADDING = 0.3       # m: more and the LIMO no longer fits through a 1 m door
 MAX_MIN_GAP = 0.65      # m: more and doorways (0.7 m) close as well
 CHECK_PERIOD = 3.0      # s between checks that Nav2 (restarted since) still has the padding
@@ -47,6 +50,12 @@ class Navigation:
                 out[node] = round(now, 3)
             except (Unavailable, ValueError):
                 out[node] = None
+        for node, name in CONTACT_GUARDS:
+            try:
+                if self._adapter.get_param(node, name) is not (chosen > 0):
+                    self._adapter.set_param(node, name, chosen > 0)
+            except (Unavailable, ValueError):
+                pass                        # it does not run (yet): _keep_padding tries again
         return out
 
     def _keep_padding(self) -> None:
@@ -62,12 +71,17 @@ class Navigation:
         Nav2 plans and drives as if the robot were this much bigger on every side; explore and the
         missions choose their goals accordingly. It is remembered across restarts. Without distance (or
         negative) it only reports. LightNav-0 does not know it; the collision monitor's stop zone
-        (0.20 m ahead) is separate and always on.
+        (0.20 m ahead) is separate.
+
+        0 = the robot may push things: both stop zones are off, only walls block the way, and it drives
+        at 40 % speed near anything. What does not move when pushed counts as a wall from then on. It
+        does not stop for people either.
         """
         if distance >= 0:
             self._settings.set("padding", round(min(distance, MAX_PADDING), 3))
             self._adapter.set_padding(self._settings.get("padding"))
-        return {"distance": self._settings.get("padding"), "nav2": self._apply()}
+        return {"distance": self._settings.get("padding"), "push": self._settings.get("padding") <= 0,
+                "nav2": self._apply()}
 
     @expose("navigation")
     def min_gap(self, width: float = -1.0) -> dict:

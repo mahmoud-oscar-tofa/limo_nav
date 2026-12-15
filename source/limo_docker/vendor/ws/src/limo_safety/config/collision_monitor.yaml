@@ -1,6 +1,8 @@
 # Last check before the wheels: /cmd_vel_mux in, /cmd_vel out, using /scan and the depth camera.
 # Footprint 0.322 x 0.22 m, base_link in its centre, so the front edge is at x = 0.161.
 # The LiDAR only sees the front 180°: the zones are ahead of the robot only.
+# Distance to walls 0 on the page = the robot may push things: limo_server switches stop_zone and
+# low_stop_zone off (`enabled`) and on again. slowdown_zone stays on, so it pushes at 40 % speed.
 collision_monitor:
   ros__parameters:
     base_frame_id: base_link

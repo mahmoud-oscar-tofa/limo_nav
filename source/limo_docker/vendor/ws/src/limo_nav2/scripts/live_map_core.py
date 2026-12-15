@@ -7,7 +7,8 @@ import math
 
 import numpy as np
 
-OCCUPIED = 65          # like Nav2's static layer: from this value up a cell is an obstacle
+OCCUPIED = 65          # from this value up a cell is an obstacle
+PUSHABLE = 99          # it may be pushed: Nav2's static layer makes this cost 251 (lethal: 254, only from 100)
 
 
 def neighbours(mask):
@@ -137,14 +138,16 @@ class LiveGrid:
         self.hits = None              # new
         self.low = None               # low, from the depth camera
         self.near_wall = None         # cells of the map's walls and next to them: never "new"
+        self.walls = None             # cells of the room's walls, the only ones that cannot be pushed
         self.virtual = []             # (x, y) of virtual wall points, map frame
         self.things = []              # (x, y, radius) of furniture the camera recognised, map frame
 
     # -------------------------------------------------- input
 
-    def set_map(self, grid, data, raw=None):
+    def set_map(self, grid, data, raw=None, walls=None):
         """raw: the map before it was tidied up. Its poles that are gone from data come back, unless they
-        are the ragged edge of a wall (2 cells). Was it only a stray return, beams free it (add_scan)."""
+        are the ragged edge of a wall (2 cells). Was it only a stray return, beams free it (add_scan).
+        walls: which cells are the room's walls (bool array); None: every occupied one."""
         data = clean(np.asarray(data, dtype=np.int8).reshape(grid.height, grid.width))
         if raw is not None:
             data[poles(raw) & ~widen(data >= OCCUPIED, 2)] = 100
@@ -153,6 +156,7 @@ class LiveGrid:
         elif not grid.same(self.grid):
             self.votes, self.hits, self.low = (move_into(a, self.grid, grid) for a in (self.votes, self.hits, self.low))
         self.grid, self.base = grid, data
+        self.walls = data >= OCCUPIED if walls is None else walls & (data >= OCCUPIED)
         self.near_wall = widen(data >= OCCUPIED, 2)     # 10 cm: the localization is a few cm off at times
 
     def add_virtual(self, points):
@@ -327,19 +331,33 @@ class LiveGrid:
                     n += 1
         return n
 
-    def live(self, robot=None, robot_radius=0.2):
+    def fixed(self):
+        """What cannot be pushed (bool array): the walls, and what did not move when the robot tried."""
+        out = self.walls & ~self.freed()
+        for r, c in self.virtual_cells():
+            out[r, c] = True
+        return out
+
+    def live(self, robot=None, robot_radius=0.2, push=False):
         """The map to plan on (int8 array). robot: its (x, y), never inside a gap that is closed (the
-        planner would not get it out again)."""
+        planner would not get it out again). push: everything that is not fixed() is PUSHABLE, so a
+        path may lead through it where the way around is much longer."""
         out = self.base.copy()
         out[self.freed()] = 0
         out[self.added() | self.low_cells()] = 100
         for r, c in self.virtual_cells():
             out[r, c] = 100
         out[self.thing_cells(robot)] = 100
+        fixed = self.fixed() if push else None
         if self.min_gap > 0:
             here = self.grid.cell(*robot) if robot else None
-            out[close_gaps(out >= OCCUPIED, self.min_gap / self.grid.res,
-                           (*here, robot_radius / self.grid.res) if here else None)] = 100
+            gap = self.min_gap / self.grid.res
+            spare = (*here, robot_radius / self.grid.res) if here else None
+            out[close_gaps(out >= OCCUPIED, gap, spare)] = 100
+            if push:
+                fixed |= close_gaps(fixed, gap, spare)
+        if push:
+            out[(out >= OCCUPIED) & ~fixed] = PUSHABLE
         return out
 
     def thing_cells(self, robot=None, keep_off=0.3):
@@ -361,10 +379,14 @@ class LiveGrid:
             mask[rows, cols] |= disc
         return mask
 
-    def virtual_only(self):
+    def virtual_only(self, push=False):
         """Unknown everywhere except what the LiDAR cannot see, the virtual walls and the low obstacles
-        (for the local costmap's static layer)."""
+        (for the local costmap's static layer). push: fixed() instead; the local costmap's obstacle
+        layer is off then, so this is all the controller brakes for."""
         out = np.full((self.grid.height, self.grid.width), -1, dtype=np.int8)
+        if push:
+            out[self.fixed()] = 100
+            return out
         out[self.low_cells()] = 100
         for r, c in self.virtual_cells():
             out[r, c] = 100

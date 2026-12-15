@@ -16,6 +16,9 @@ def keep_up_wait(distance, waiting, stop_at=1.5, resume_at=1.0):
     return is_lost(distance) or distance > stop_at
 
 
+PUSHABLE = 251      # limo_nav2 live_map's 99: something the robot may push on its way (distance to walls 0)
+
+
 def cost_at(costmap, x, y):
     """Cost of the cell at map point (x, y) of a nav2_msgs/Costmap; 255 outside the map."""
     m = costmap.metadata
@@ -32,7 +35,8 @@ def ray_free(costmap, a, b, stop_short=0.3, step=0.05):
     n = max(1, int(length / step))
     for k in range(n + 1):
         f = k * step / math.dist(a, b)
-        if cost_at(costmap, a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])) >= 253:
+        cost = cost_at(costmap, a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]))
+        if cost >= 253 or cost == PUSHABLE:
             return False
     return True
 
@@ -73,7 +77,7 @@ def ahead(costmap, pose, front=0.161, default=0.6, reach=1.5, step=0.05):
     if costmap is not None:
         for k in range(1, int(reach / step) + 1):
             r = front + k * step
-            if cost_at(costmap, pose[0] + r * math.cos(pose[2]), pose[1] + r * math.sin(pose[2])) == 254:
+            if cost_at(costmap, pose[0] + r * math.cos(pose[2]), pose[1] + r * math.sin(pose[2])) in (PUSHABLE, 254):
                 d = r
                 break
     return pose[0] + d * math.cos(pose[2]), pose[1] + d * math.sin(pose[2])

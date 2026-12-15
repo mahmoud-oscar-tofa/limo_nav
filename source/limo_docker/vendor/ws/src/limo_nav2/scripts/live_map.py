@@ -46,6 +46,10 @@ the legs of a chair or a table for example, /map_live is occupied, so no path le
 would fit between many of them, but with a few cm of error in its position it touches them, and it
 cannot turn round in there. Doorways (0.7 m and more) stay open.
 
+Pushing (/nav/padding is 0, "Distance to walls" on the page): only the walls (wall_points) and the virtual
+walls stay lethal. Everything else in /map_live gets PUSHABLE, a high cost that a path may cross, and
+/nav/virtual_map has the walls too, because the costmaps' obstacle layers are off then (limo_server).
+
 Kept across restarts (`edits_file`): the cells the LiDAR sees through (a wall that is not there) and
 the new obstacles are written to a JSON file every `edits_period` s and when the node stops, and
 read back when the map comes in. They correct themselves as at runtime: a beam ending on a freed
@@ -76,7 +80,7 @@ from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from live_map_core import Grid, LiveGrid, clearing_ranges  # noqa: E402
+from live_map_core import OCCUPIED, Grid, LiveGrid, clearing_ranges  # noqa: E402
 
 try:
     from limo_mapping.walls import fill_holes, wall_points
@@ -109,6 +113,7 @@ class LiveMap(Node):
         self.robot_at = (0.0, 0.0)
         self.robot_radius = p('robot_radius', 0.22).value     # m: half the LIMO's diagonal, + 2 cm
         self.header = None
+        self.push = False                   # the distance to walls is 0: it may push things
         self.dirty = False
         self.scans = 0
         self.freed_count = 0
@@ -129,6 +134,7 @@ class LiveMap(Node):
         self.create_service(Trigger, '~/clear_virtual', self.on_clear)
         self.create_subscription(String, '/map/event', self.on_map_event, 10)
         self.create_subscription(Float32, '/nav/min_gap', self.on_min_gap, LATCHED)
+        self.create_subscription(Float32, '/nav/padding', self.on_padding, LATCHED)
         try:
             from vision_msgs.msg import Detection3DArray
             self.create_subscription(Detection3DArray, '/objects', self.on_objects, LATCHED)
@@ -144,11 +150,14 @@ class LiveMap(Node):
         i = msg.info
         grid = Grid(i.resolution, i.origin.position.x, i.origin.position.y, i.width, i.height)
         data = np.asarray(msg.data, dtype=np.int8).reshape(i.height, i.width)
+        walls = None
         if wall_points is not None:
             data = fill_holes(data)
+            points = wall_points(data, i.resolution)
+            walls = points >= OCCUPIED
             self.clean_pub.publish(OccupancyGrid(header=msg.header, info=i, data=array.array(
-                'b', wall_points(data, i.resolution).tobytes())))
-        self.live.set_map(grid, data, raw=data)
+                'b', points.tobytes())))
+        self.live.set_map(grid, data, raw=data, walls=walls)
         self.header = msg.header
         if self.edits_file and not self.edits_loaded:
             self.edits_loaded = True
@@ -177,6 +186,13 @@ class LiveMap(Node):
         if msg.data != self.live.min_gap:
             self.live.min_gap = msg.data
             self.dirty = True
+
+    def on_padding(self, msg):
+        push = msg.data <= 0
+        if push != self.push:
+            self.push = push
+            self.dirty = True
+            self.get_logger().warn('pushing: only walls block the way now' if push else 'not pushing any more')
 
     def on_map_event(self, msg):
         """Another map was opened (limo_mapping sessions): what was learnt about the old one is void."""
@@ -309,8 +325,8 @@ class LiveMap(Node):
             robot = (t.x, t.y)
         except TransformException:
             robot = None
-        self.live_pub.publish(self.grid_msg(self.live.live(robot)))
-        self.virtual_pub.publish(self.grid_msg(self.live.virtual_only()))
+        self.live_pub.publish(self.grid_msg(self.live.live(robot, push=self.push)))
+        self.virtual_pub.publish(self.grid_msg(self.live.virtual_only(self.push)))
         freed = int(self.live.freed().sum())
         added = int(self.live.added().sum())
         if abs(freed + added - self.freed_count) >= 5 or (freed + added == 0) != (self.freed_count == 0):

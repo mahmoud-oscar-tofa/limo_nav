@@ -44,11 +44,16 @@ class Maps:
         the map frame, for a clean vector map. Furniture is left out."""
         return json.loads(self._adapter.text("walls"))
 
+    @staticmethod
+    def path(name: str = "") -> str:
+        """The folder of the saved maps, or the map name in it (no extension)."""
+        return os.path.join(os.environ.get("LIMO_DATA", "/data"), "maps", name)
+
     @expose("map", readonly=True)
     def maps(self) -> dict:
         """Saved maps (save_map, join_maps): maps [{name, saved (unix time), objects (count), kind}],
         newest first. kind graph: made in one go; grid: joined from several."""
-        folder = os.path.join(os.environ.get("LIMO_DATA", "/data"), "maps")
+        folder = self.path()
         found = {}
         for f in os.listdir(folder) if os.path.isdir(folder) else []:
             for ending in MAP_FILES:

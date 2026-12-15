@@ -27,7 +27,7 @@ class Controllers:
         self.sensors = Sensors(adapter)
         self.maps = Maps(adapter)
         self.navigation = Navigation(adapter, settings)
-        self.missions = Missions(adapter, self.motion, self.navigation)
+        self.missions = Missions(adapter, self.motion, self.navigation, self.maps)
         self.motion.on_estop = self.missions.forget_pending
         self.jobs = None
 
@@ -48,7 +48,7 @@ class Controllers:
         """Everything that changes slowly, for the state stream; None for what does not run."""
         out = {**self.motion.state(), "pose": self.sensors.pose_or_none(), "speed": self.sensors.speed(),
                "objects": self.sensors.objects_or_none(), "detections": self.sensors.boxes(),
-               "mission": self.missions.mission(), **self.maps.status(), **self.navigation.status()}
+               "mission": self.missions.mission(), "route": self.missions.route(), **self.maps.status(), **self.navigation.status()}
         if self.jobs:
             out["jobs"] = self.jobs.states()
         return out

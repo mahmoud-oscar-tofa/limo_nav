@@ -88,16 +88,20 @@ class RobotAdapter(ABC):
         in the map frame. Unavailable while no object localization publishes."""
         raise Unavailable("no object map")
 
+    def route(self) -> dict:
+        """The last path Nav2 planned: points [[x, y]] in m in the map frame, and received (time.monotonic())."""
+        raise Unavailable("no path planned")
+
     # Text topics (std_msgs/String, mostly JSON) of the stack, by key (see TEXT_IN / TEXT_OUT).
 
     def text(self, key: str, max_age: float = None) -> str:
         """Latest message of the text topic key (walls, localization, sessions, mission_state,
-        mission_result, vla_status, vla_url, heard). Unavailable while nothing publishes it, or when
-        the last one is older than max_age s: the node that sent it is gone."""
+        mission_result, objective, path, vla_status, vla_url, heard). Unavailable while nothing publishes
+        it, or when the last one is older than max_age s: the node that sent it is gone."""
         raise Unavailable(f"no {key}: the stack that publishes it does not run")
 
     def send_text(self, key: str, text: str) -> None:
-        """Publish text on the text topic key (goto, find, target_class, speech, vla_url)."""
+        """Publish text on the text topic key (goto, preview, find, target_class, speech, vla_url)."""
         raise Unavailable(f"cannot send {key} without ROS 2")
 
     def cancel_mission(self) -> None:
@@ -109,6 +113,10 @@ class RobotAdapter(ABC):
     def moved_by_hand(self) -> str:
         """Someone has just put the robot down elsewhere: look up where it is now."""
         raise Unavailable("no localization running")
+
+    def open_map(self, path: str) -> None:
+        """Change to the saved map at path (no extension; "": an empty one) with everything running."""
+        raise Unavailable("no mapping running")
 
     def set_pause(self, on: bool) -> None:
         """on: hold the autonomous velocity sources (Nav2, VLA, recovery) but not teleop; off: release."""

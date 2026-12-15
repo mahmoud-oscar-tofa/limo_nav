@@ -15,6 +15,7 @@ in it (TF map -> base_link) and ``/detections`` and ``/objects`` are kept for th
 while a stack provides them. Every new message is announced to the listeners (RobotAdapter.listen).
 """
 import base64
+import json
 import math
 import threading
 import time
@@ -22,7 +23,7 @@ import time
 import rclpy
 from action_msgs.srv import CancelGoal
 from geometry_msgs.msg import Twist
-from nav_msgs.msg import Odometry
+from nav_msgs.msg import Odometry, Path
 from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
 from rcl_interfaces.srv import GetParameters, SetParameters
 from rclpy.executors import SingleThreadedExecutor
@@ -62,12 +63,14 @@ TEXT_IN = {
     "vla_url": ("/vln/server_url_status", True),
     "mission_state": ("/mission/state", True),
     "mission_result": ("/mission/result", True),       # JSON {"target", "result"[, "object"]}
+    "objective": ("/mission/objective", True),         # JSON {"kind", "target", "color"}
+    "path": ("/mission/path", True),                   # the answer to preview: {"key", "points", "length"} or {"key", "error"}
     "heard": ("/speech/heard", False),                 # speech_command, JSON
 }
 # text topics send_text() publishes on
-TEXT_OUT = {"goto": ("/mission/goto", False), "find": ("/mission/find", False),
+TEXT_OUT = {"goto": ("/mission/goto", False), "preview": ("/mission/preview", False), "find": ("/mission/find", False),
             "target_class": ("/mission/target_class", False), "speech": ("/speech/text", False),
-            "vla_url": ("/vln/server_url", True)}
+            "vla_url": ("/vln/server_url", True), "open_map": ("/map/open", False)}
 # Nav2 actions that move the robot: the e-stop cancels their goals
 MOTION_ACTIONS = ("navigate_to_pose", "navigate_through_poses", "follow_path", "spin", "drive_on_heading",
                   "backup", "assisted_teleop", "wait")
@@ -105,6 +108,8 @@ class Ros2Adapter(RobotAdapter):
         self._maps = {}            # topic -> (receive order, OccupancyGrid)
         self._map_count = 0
         self._grid_cache = None    # (version, dict)
+        self._route = None
+        self._node.create_subscription(Path, "/plan", self._keep_route, 1)      # Nav2's planner
         for topic in MAP_TOPICS:
             self._node.create_subscription(OccupancyGrid, topic, self._map_keeper(topic), LATCHED)
         try:
@@ -146,6 +151,16 @@ class Ros2Adapter(RobotAdapter):
             self._maps[topic] = (self._map_count, msg)
             self._emit("map")
         return keep
+
+    def _keep_route(self, msg) -> None:
+        poses = [*msg.poses[:-1:3], *msg.poses[-1:]]            # every 15 cm is enough to draw it
+        self._route = {"received": time.monotonic(),
+                       "points": [[round(p.pose.position.x, 2), round(p.pose.position.y, 2)] for p in poses]}
+
+    def route(self) -> dict:
+        if self._route is None:
+            raise Unavailable("no path planned yet")
+        return self._route
 
     def _republish_locks(self) -> None:
         """Their state every second, for nodes that (re)start later: this is the only publisher."""
@@ -321,6 +336,11 @@ class Ros2Adapter(RobotAdapter):
 
     def set_padding(self, distance: float) -> None:
         self._padding_pub.publish(Float32(data=float(distance)))
+
+    def open_map(self, path: str) -> None:
+        if not self._text_out["open_map"].get_subscription_count():
+            raise Unavailable("the running stack cannot change its map")
+        self.send_text("open_map", json.dumps({"map": path}))
 
     def moved_by_hand(self) -> str:
         for client in self._moved:

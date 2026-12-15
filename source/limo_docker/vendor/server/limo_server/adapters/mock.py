@@ -54,6 +54,8 @@ class MockAdapter(RobotAdapter):
         self._grid = None
         self.sent = []             # (key, text) of send_text, for tests
         self.mission_state = "IDLE"
+        self._answers = {}         # text key -> what mission control would publish
+        self._route = None
         self.padding = None
         self._images = 0
         self._closed = threading.Event()
@@ -78,6 +80,9 @@ class MockAdapter(RobotAdapter):
 
     def moved_by_hand(self) -> str:
         return "looking up where the robot is now"
+
+    def open_map(self, path: str) -> None:
+        self.opened = path
 
     def close(self) -> None:
         self._closed.set()
@@ -164,13 +169,30 @@ class MockAdapter(RobotAdapter):
             return json.dumps({"state": "localized", "score": 0.9, "corrections": 0, "text": "mock: map = odom"})
         if key == "mission_state":
             return self.mission_state
+        if key in self._answers:
+            return json.dumps(self._answers[key])
         raise Unavailable(f"the mock robot has no {key}")
 
     def send_text(self, key: str, text: str) -> None:
         self.sent.append((key, text))
+        if key in ("goto", "preview"):                          # a straight line: the room is empty
+            goal, here = json.loads(text), self.pose()
+        if key == "preview":
+            self._answers["path"] = {"key": goal["key"], "points": [[here["x"], here["y"]], [goal["x"], goal["y"]]],
+                                     "length": round(math.dist((here["x"], here["y"]), (goal["x"], goal["y"])), 2)}
+        if key in ("goto", "find"):
+            said = json.loads(text)
+            self._answers["objective"] = {"kind": key, "target": said.get("class") or "", "color": said.get("color") or ""}
         if key in ("goto", "find", "target_class"):
-            self.mission_state = "COMMAND"
+            self.mission_state = "DRIVE" if key == "goto" else "COMMAND"
+        if key == "goto" and "x" in goal:
+            self._route = {"received": time.monotonic(), "points": [[here["x"], here["y"]], [goal["x"], goal["y"]]]}
         self._emit("mission_state")
+
+    def route(self) -> dict:
+        if self._route is None:
+            raise Unavailable("no path planned yet")
+        return self._route
 
     def cancel_mission(self) -> None:
         self.mission_state = "IDLE"

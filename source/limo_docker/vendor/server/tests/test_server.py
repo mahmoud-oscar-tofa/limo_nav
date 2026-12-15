@@ -134,3 +134,43 @@ def test_words():
     assert describe("the orange bag")["color"] == "orange" and describe("find the orange")["class"] == "orange"
     with pytest.raises(ValueError, match="chair"):
         target_class("chiar")
+
+
+def test_open_map_without_a_restart(client, robot, tmp_path, monkeypatch):
+    (tmp_path / "maps").mkdir()
+    (tmp_path / "maps" / "room.raw.npz").write_bytes(b"")
+    monkeypatch.setenv("LIMO_DATA", str(tmp_path))
+    assert call(client, "open_map", name="room").status_code == 200
+    assert robot.adapter.opened == str(tmp_path / "maps" / "room")
+    assert call(client, "open_map", name="nowhere").status_code == 422
+    call(client, "open_map", name="new")
+    assert robot.adapter.opened == ""
+
+
+def test_a_command_waits_while_the_robot_starts(client, robot):
+    robot.adapter.mission_state = "STARTING"
+    assert call(client, "find", target="chair").status_code == 503      # no jobs here: nothing to wait for
+    robot.adapter.mission_state = "IDLE"
+    assert call(client, "find", target="chair").status_code == 200
+
+
+def test_the_path_to_an_object_is_shown_before_driving(client, robot):
+    assert call(client, "route").json()["result"] is None
+    key = call(client, "plan", object_id="chair_1").json()["result"]["key"]
+    assert robot.adapter.mission_state == "IDLE"                        # only asked, nothing moves
+    route = call(client, "route").json()["result"]
+    assert (route["live"], route["key"], route["points"][-1]) == (False, key, [1.0, 0.5])
+    assert abs(route["length"] - 1.12) < 0.01
+    call(client, "goto", object_id="chair_1")
+    assert call(client, "route").json()["result"]["live"] is True       # now the one it drives
+    assert call(client, "mission").json()["result"]["objective"] == {"kind": "goto", "target": "chair", "color": "red"}
+    assert call(client, "plan", object_id="bottle_1").status_code == 422        # busy
+    call(client, "cancel")
+    assert call(client, "route").json()["result"] is None
+    assert call(client, "plan", object_id="sofa_9").status_code == 422
+
+
+def test_a_path_that_is_not_there_yet_is_pending(client, robot):
+    key = call(client, "plan_point", x=2.0, y=1.0).json()["result"]["key"]
+    robot.adapter._answers["path"]["key"] = "an older one"
+    assert call(client, "route").json()["result"] == {"live": False, "key": key, "pending": True}

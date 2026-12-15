@@ -55,6 +55,7 @@ python -m limo_server --backend ros2 --host 0.0.0.0 --token <secret>
 | mission | `command(text, vla=false)` | in words: "find the red backpack", "go to the red backpack", "stop" |
 | mission | `find(target, vla=false, home=true)` | find the first that fits, tag it, come back; starts what it needs, no map needed |
 | mission | `go_to(target)`, `goto(object_id)`, `goto_point(x, y)` | drive to something on the map |
+| mission | `plan(object_id)`, `plan_point(x, y)`, `route()` | the path `goto` would take, without driving; while it drives, the one it is on |
 | mission | `cancel()`, `mission()` | stop it; its state and how the last one ended |
 | map | `maps()`, `map(since=0)`, `walls()` | saved maps; the current map; its walls as lines |
 | map | `localization()`, `moved()` | does the robot know where it is; "I have just carried it elsewhere" |
@@ -88,7 +89,7 @@ Readonly functions (system, sensors) can also be streamed over WebSocket.
 | `GET /map?since=<version>` | the map: cells zlib-compressed, the rest as JSON in the header `X-Map`; 204 when unchanged |
 | `WS /ws/video` | every new camera image, as the camera compressed it (4 bytes frame number in front) |
 | `WS /ws/lidar` | every new scan, binary: where the LiDAR and the robot were on the map, then 2 bytes per beam (mm) |
-| `WS /ws/state` | JSON, only what changed: pose, objects, detections, mission, localization, jobs, log, ... |
+| `WS /ws/state` | JSON, only what changed: pose, objects, detections, mission, route, localization, jobs, log, ... |
 | `WS /stream/{name}?rate=5&args={...}` | readonly functions; sends `{"t", "result"}` or `{"t", "error"}` at `rate` Hz (max 30) |
 
 Video and LiDAR are never queued: the client answers each message with a short one, and with two

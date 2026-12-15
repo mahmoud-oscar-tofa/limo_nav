@@ -3,24 +3,29 @@ import json
 import math
 import threading
 import time
+import uuid
 
 from ..adapters.base import RobotAdapter
 from ..registry import Unavailable, expose
 from ..targets import describe, intent, target_class
 
 OPEN = ("IDLE", "ARRIVED", "FAILED")        # mission control takes a new command
-START_TIMEOUT = 120.0                       # s for SLAM, Nav2 and mission control to come up
+STARTING = (None, "STARTING")               # not there yet: a command waits until it is
+START_TIMEOUT = 240.0                       # s for SLAM, Nav2 and mission control to come up
 
 
 class Missions:
-    def __init__(self, adapter: RobotAdapter, motion, navigation):
+    def __init__(self, adapter: RobotAdapter, motion, navigation, maps):
         self._adapter = adapter
         self._motion = motion
         self._navigation = navigation
+        self._maps = maps
         self.jobs = None                    # jobs.Jobs, or None: then nothing can be started from here
         self._lock = threading.Lock()
         self._pending = None                # {"text"}: the command waiting for the robot to start up
         self._problem = None                # why the last one was never sent
+        self._asked = None                  # key of the path asked for with plan()
+        self._driving_since = None          # the robot drives on its own since then; paths from before are old
 
     # -------------------------------------------------- what runs
 
@@ -39,9 +44,9 @@ class Missions:
         """Give mission control a command; when it does not run yet, start what is missing and send the
         command once it is there."""
         self._motion.check_free()
-        self._problem = None
+        self._problem = self._asked = None
         state = self._state()
-        if state is not None:
+        if state not in STARTING:
             if state not in OPEN:
                 raise ValueError(f"busy ({state}): cancel that first")
             self._halt_explore()
@@ -94,13 +99,14 @@ class Missions:
 
     @expose("mission", readonly=True)
     def mission(self) -> dict:
-        """Mission state (IDLE, COMMAND, SEARCH, ..., ARRIVED, FAILED), how the last mission ended
+        """Mission state (STARTING, IDLE: ready, COMMAND, SEARCH, ..., ARRIVED, FAILED), what the last command
+        was about (objective: {kind: find or goto, target, color}), how the last mission ended
         (result; FOUND: tagged on the map and back at the start), the last spoken command (heard), the
         command that waits for the robot to start up (starting) and why one was not sent (problem).
         None for what is not running."""
         pending = self._pending
         out = {"state": self._state(), "starting": pending["text"] if pending else None, "problem": self._problem}
-        for key, name in (("result", "mission_result"), ("heard", "heard")):
+        for key, name in (("objective", "objective"), ("result", "mission_result"), ("heard", "heard")):
             try:
                 out[key] = json.loads(self._adapter.text(name))
             except (Unavailable, ValueError):
@@ -149,20 +155,89 @@ class Missions:
     def goto(self, object_id: str) -> dict:
         """Drive next to an object of objects(), as close as is safe, facing it. LightNav-0 drives the
         last metres; Nav2 when it does not answer."""
-        found = [o for o in self._adapter.objects()["objects"] if str(o["id"]) == str(object_id)]
-        if not found:
-            raise ValueError(f"no object {object_id!r} on the map")
-        o = found[0]
-        goal = {"id": str(o["id"]), "class": o["class_id"], "color": o.get("color") or "", "x": o["x"], "y": o["y"],
-                "z": o.get("z"), "size": o.get("size") or 0.2}
-        return self._send("goto", json.dumps(goal), f"go to {o['id']}")
+        goal = self._object_goal(object_id)
+        return self._send("goto", json.dumps(goal), f"go to {goal['id']}")
 
     @expose("mission")
     def goto_point(self, x: float, y: float) -> dict:
         """Drive next to the point x, y (m, map frame), as close as is safe, facing it."""
+        return self._send("goto", json.dumps(self._point_goal(x, y)), f"go to ({x:.2f}, {y:.2f})")
+
+    def _object_goal(self, object_id: str) -> dict:
+        found = [o for o in self._adapter.objects()["objects"] if str(o["id"]) == str(object_id)]
+        if not found:
+            raise ValueError(f"no object {object_id!r} on the map")
+        o = found[0]
+        return {"id": str(o["id"]), "class": o["class_id"], "color": o.get("color") or "", "x": o["x"], "y": o["y"],
+                "z": o.get("z"), "size": o.get("size") or 0.2}
+
+    @staticmethod
+    def _point_goal(x: float, y: float) -> dict:
         if not (math.isfinite(x) and math.isfinite(y)):
             raise ValueError("x and y must be numbers")
-        return self._send("goto", json.dumps({"x": x, "y": y}), f"go to ({x:.2f}, {y:.2f})")
+        return {"x": x, "y": y}
+
+    # -------------------------------------------------- the path
+
+    @expose("mission")
+    def plan(self, object_id: str) -> dict:
+        """The path goto(object_id) would take from where the robot is now; nothing moves. Returns its key;
+        the path follows in the state stream as route, or ask route()."""
+        return self._plan(self._object_goal(object_id))
+
+    @expose("mission")
+    def plan_point(self, x: float, y: float) -> dict:
+        """The path goto_point(x, y) would take from where the robot is now. See plan."""
+        return self._plan(self._point_goal(x, y))
+
+    def _plan(self, goal: dict) -> dict:
+        state = self._state()
+        if state in STARTING:
+            raise Unavailable("the robot is still starting up")
+        if state not in OPEN:
+            raise ValueError("it is busy: the path can be worked out when it is done, or cancel that first")
+        self._asked = key = uuid.uuid4().hex
+        self._adapter.send_text("preview", json.dumps({**goal, "key": key}))
+        return {"key": key}
+
+    @expose("mission", readonly=True)
+    def route(self) -> dict:
+        """The path on the map. While the robot drives on its own: live true and points [[x, y]] (m, map frame)
+        of the way it is taking. Else the one asked for with plan: key, and points and length (m), or
+        error, or pending true until it is there. None for no path."""
+        state = self._state()
+        driving = (state not in STARTING and state not in OPEN) or \
+            bool(self.jobs and self.jobs.states().get("explore") == "running")
+        if driving:
+            self._driving_since = self._driving_since or time.monotonic()
+            try:
+                r = self._adapter.route()
+            except Unavailable:
+                return None
+            return {"live": True, "points": r["points"]} if r["received"] >= self._driving_since - 1.0 else None
+        self._driving_since = None
+        asked = self._asked
+        if asked is None:
+            return None
+        try:
+            answer = json.loads(self._adapter.text("path"))
+        except (Unavailable, ValueError):
+            answer = {}
+        return {"live": False, **answer} if answer.get("key") == asked else {"live": False, "key": asked, "pending": True}
+
+    @expose("map")
+    def open_map(self, name: str = "new") -> dict:
+        """Change to the saved map name (with its objects), or "new": an empty one. Nothing restarts.
+        What was mapped and not saved is gone. 503 when the running stack cannot do it (the job
+        localization, or nothing runs): start the job robot with map=<name> instead."""
+        if name != "new" and name not in {m["name"] for m in self._maps.maps()["maps"]}:
+            raise ValueError(f"no map {name!r}")
+        state = self._state()
+        if state not in STARTING and state not in OPEN:
+            raise ValueError(f"busy ({state}): cancel that first")
+        self._halt_explore()
+        self._adapter.open_map("" if name == "new" else self._maps.path(name))
+        return {"map": name}
 
     @expose("mission", readonly=True)
     def target(self, text: str) -> dict:

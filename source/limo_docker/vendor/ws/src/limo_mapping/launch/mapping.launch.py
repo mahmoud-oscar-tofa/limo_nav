@@ -1,5 +1,8 @@
 """Build a map with slam_toolbox (online_async). Drive the area slowly (<= 0.3 m/s), then save it
 with: ros2 run limo_mapping save_map <name>
+
+sessions (limo_mapping/sessions.py) keeps it one map when the robot is carried around meanwhile, and
+publishes /map. base_map:=/path/to/test_area goes on from a saved map instead of an empty one.
 """
 import os
 
@@ -33,6 +36,10 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('use_sim_time', default_value='false'),
         DeclareLaunchArgument('imu_topic', default_value='/imu'),
+        DeclareLaunchArgument('base_map', default_value='', description='Saved map to go on from (no extension)'),
+        Node(package='limo_mapping', executable='sessions', name='sessions', output='screen',
+             parameters=[{'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool),
+                          'base_map': ParameterValue(LaunchConfiguration('base_map'), value_type=str)}]),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(slam),
             launch_arguments={'slam_params_file': params, 'use_lifecycle_manager': 'true',

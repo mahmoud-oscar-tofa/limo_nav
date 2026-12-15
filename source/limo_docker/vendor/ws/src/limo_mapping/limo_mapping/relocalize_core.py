@@ -28,8 +28,10 @@ class Match:
 
 
 class MapModel:
-    def __init__(self, grid, res, ox, oy, sigma=0.08, hit_dist=0.12):
-        """grid: int array (rows = y), -1 unknown, 0..100."""
+    def __init__(self, grid, res, ox, oy, sigma=0.08, hit_dist=0.12, partial=False, min_share=0.4):
+        """grid: int array (rows = y), -1 unknown, 0..100. partial: the points may reach beyond the
+        map (joining two maps that only overlap): points in unknown space are left out of the score,
+        as long as min_share of them are on the map."""
         self.grid = np.asarray(grid)
         self.res, self.ox, self.oy = float(res), float(ox), float(oy)
         self.h, self.w = self.grid.shape
@@ -37,7 +39,11 @@ class MapModel:
         self.dist = distance_cells(occ, cap=int(math.ceil(0.6 / self.res))) * self.res
         like = np.exp(-self.dist ** 2 / (2 * sigma ** 2))
         like[self.dist > hit_dist] = 0.0
-        like[self.grid < 0] = 0.0                     # a point in unknown space does not fit
+        self.partial, self.min_share = partial, min_share
+        if partial:
+            self.known = (self.grid >= 0) | (like > 0)
+        else:
+            like[self.grid < 0] = 0.0                 # a point in unknown space does not fit
         self.like = like
         self.free = (self.grid >= 0) & (self.grid < OCC)
 
@@ -48,7 +54,11 @@ class MapModel:
         inside = (c >= 0) & (c < self.w) & (r >= 0) & (r < self.h)
         val = np.zeros(xs.shape)
         val[inside] = self.like[r[inside], c[inside]]
-        return val.mean(axis=-1)
+        if not self.partial:
+            return val.mean(axis=-1)
+        known = np.zeros(xs.shape, bool)
+        known[inside] = self.known[r[inside], c[inside]]
+        return val.sum(axis=-1) / np.maximum(known.sum(axis=-1), self.min_share * xs.shape[-1])
 
     def score(self, points, pose):
         x, y, yaw = pose
@@ -112,14 +122,15 @@ def distinct(a, b, dist=0.5, ang=math.radians(20)):
     return math.hypot(a.x - b.x, a.y - b.y) > dist or da > ang
 
 
-def global_search(model, points, step=0.2, headings=72, coarse_beams=60, keep=12, clearance=0.15):
-    """Returns (best Match, best Match of a distinct pose or None), refined."""
+def global_search(model, points, step=0.2, headings=72, coarse_beams=60, keep=12, clearance=0.15, angles=None):
+    """Returns (best Match, best Match of a distinct pose or None), refined. angles: only these
+    headings (rad) instead of `headings` all around."""
     cands = model.candidates(step, clearance)
     if len(cands) == 0 or len(points) < 10:
         return None, None
     coarse = subsample(points, coarse_beams)
     rows = []                                     # (score, x, y, yaw)
-    for a in np.arange(headings) * 2 * math.pi / headings:
+    for a in (np.arange(headings) * 2 * math.pi / headings if angles is None else angles):
         c, s = math.cos(a), math.sin(a)
         px = c * coarse[:, 0] - s * coarse[:, 1]
         py = s * coarse[:, 0] + c * coarse[:, 1]

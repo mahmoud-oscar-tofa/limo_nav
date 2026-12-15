@@ -316,3 +316,99 @@ def straighten(grid, res, tol=0.06, min_len=0.3, max_gap=0.15, density=0.6, snap
     out[keep | walls] = 100
     out = fill_holes(out, max_hole)
     return out.astype(np.int8), segs
+
+
+# -------------------------------------------------- walls or furniture
+
+def close_corners(segments, reach=0.35):
+    """Walls that meet at 90 deg get a real corner: where two perpendicular segments almost touch
+    (both reach the crossing point within `reach` m, or one ends next to the middle of the other),
+    the ends are moved onto the crossing point. Wider gaps (a door next to a corner) stay open."""
+    segs = [Segment(s.x1, s.y1, s.x2, s.y2) for s in segments]
+
+    def ends(s, p):
+        """(distance from p to the nearest end of s, is that end the second one, p lies on s)"""
+        d1, d2 = math.dist((s.x1, s.y1), p), math.dist((s.x2, s.y2), p)
+        ux, uy = math.cos(math.atan2(s.y2 - s.y1, s.x2 - s.x1)), math.sin(math.atan2(s.y2 - s.y1, s.x2 - s.x1))
+        t = (p[0] - s.x1) * ux + (p[1] - s.y1) * uy
+        return min(d1, d2), d2 < d1, 0.0 <= t <= s.length
+
+    def move(s, second, p):
+        if second:
+            s.x2, s.y2 = p
+        else:
+            s.x1, s.y1 = p
+
+    for i, a in enumerate(segs):
+        for b in segs[i + 1:]:
+            if a.length == 0 or b.length == 0 or abs(math.cos(a.angle - b.angle)) > 0.1:
+                continue
+            ax, ay, bx, by = a.x2 - a.x1, a.y2 - a.y1, b.x2 - b.x1, b.y2 - b.y1
+            t = ((b.x1 - a.x1) * by - (b.y1 - a.y1) * bx) / (ax * by - ay * bx)
+            p = (a.x1 + t * ax, a.y1 + t * ay)
+            (da, a2, on_a), (db, b2, on_b) = ends(a, p), ends(b, p)
+            if (da <= reach or on_a) and (db <= reach or on_b):
+                if da <= reach:
+                    move(a, a2, p)
+                if db <= reach:
+                    move(b, b2, p)
+    return segs
+
+
+def island(solid, seg, res, reach=2.5):
+    """The cells of the thing seg belongs to when it stands free in the room, else None.
+
+    solid: cells that are not free (occupied or unknown). From the segment's own cells the connected
+    solid cells are followed. A wall is connected to the unknown space behind it, so that runs to the
+    edge of the map or gets larger than `reach` m; a table, a box or a cupboard in the room is closed
+    in by free floor."""
+    h, w = solid.shape
+    n = max(1, int(seg.length / res))
+    todo, seen = [], set()
+    for k in range(n + 1):
+        r = int((seg.y1 + (seg.y2 - seg.y1) * k / n) / res)
+        c = int((seg.x1 + (seg.x2 - seg.x1) * k / n) / res)
+        if 0 <= r < h and 0 <= c < w and solid[r, c] and (r, c) not in seen:
+            seen.add((r, c))
+            todo.append((r, c))
+    if not todo:
+        return []
+    limit = int(reach / res)
+    r0, r1 = min(r for r, _ in todo), max(r for r, _ in todo)
+    c0, c1 = min(c for _, c in todo), max(c for _, c in todo)
+    while todo:
+        r, c = todo.pop()
+        if r in (0, h - 1) or c in (0, w - 1):
+            return None
+        r0, r1, c0, c1 = min(r0, r), max(r1, r), min(c0, c), max(c1, c)
+        if r1 - r0 > limit or c1 - c0 > limit:
+            return None
+        for cell in ((r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)):
+            if solid[cell] and cell not in seen:
+                seen.add(cell)
+                todo.append(cell)
+    return list(seen)
+
+
+def room_walls(grid, res, segments, min_wall=0.4, thickness=0.1):
+    """The room without its furniture: (clean grid, wall segments with closed corners).
+
+    grid, segments: what straighten() returned. Table and chair legs are no segments and table edges,
+    boxes and cupboards are islands in free space (see island): both become free floor. Only for
+    showing and saving: planning and localization keep using the grid with the furniture in it."""
+    grid = np.asarray(grid)
+    solid = ~((grid >= 0) & (grid < OCC))
+    out = grid.copy()
+    out[grid >= OCC] = 0
+    walls = []
+    for s in segments:
+        cells = island(solid, s, res)
+        if cells is None:
+            if s.length >= min_wall:
+                walls.append(s)
+        else:
+            for r, c in cells:
+                out[r, c] = 0
+    walls = close_corners(walls)
+    out[draw(grid.shape, res, walls, thickness)] = 100
+    return out, walls

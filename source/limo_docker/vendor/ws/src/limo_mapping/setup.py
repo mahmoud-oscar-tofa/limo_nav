@@ -20,5 +20,7 @@ setup(
                                     'activate = limo_mapping.activate:main',
                                     'gyro_odom = limo_mapping.gyro_odom:main',
                                     'explore = limo_mapping.explore:main',
+                                    'sessions = limo_mapping.sessions:main',
+                                    'join_maps = limo_mapping.join_maps:main',
                                     'relocalize = limo_mapping.relocalize:main']},
 )

@@ -1,5 +1,11 @@
 """Drive around on its own while slam_toolbox maps: to the edges of the known map (frontiers) the
 robot can reach, until none is left (mode full) or only the big open parts, quickly (mode fast).
+Then to the spots that show the camera floor it has not seen yet, so that every object in the room
+gets detected and tagged (views: false leaves that out). limo_mapping/scout.py chooses the goals and
+remembers what was seen and visited, so the robot does not come back to the same spot again and again.
+
+Carried away while it explores (sessions.py): it stops, waits until the robot knows where it is and
+goes on from there.
 
   ros2 run limo_mapping explore --ros-args -p mode:=full     every place it can get to, then back
   ros2 run limo_mapping explore --ros-args -p mode:=fast     big openings first, no turns at the goals,
@@ -31,6 +37,7 @@ Parameters (-1 = the mode's default):
   goal_timeout    s for one goal (90)
   stuck_time      s without getting stuck_distance closer to the goal: stuck (15)
   stuck_distance  m (0.15)
+  views           also look at floor the camera has not seen, after the frontiers (true)
   return_home     drive back to where it started (true)
   turn_in_place   turn on the spot to look around (false)
 """
@@ -49,10 +56,12 @@ from rcl_interfaces.srv import SetParameters
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.signals import SignalHandlerOptions
 from rclpy.time import Time
-from std_msgs.msg import Bool
+from std_msgs.msg import Bool, Float32, String
 from tf2_ros import Buffer, TransformException, TransformListener
 
-from limo_mapping.frontier import Grid, choose, find
+from limo_mapping.frontier import Grid
+from limo_mapping.scout import Scout
+from limo_mapping.sessions_core import is_far
 
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
 DEFAULTS = {'full': {'min_frontier': 0.3, 'time_limit': 1800.0, 'speed': 0.3, 'spin_at_goals': True},
@@ -89,10 +98,14 @@ class Explorer:
         self.map = None
         self.maps = 0               # maps received: "a new map since then"
         self.paused = False
-        self.blacklist = []
-        self.looked = []            # middles of frontiers the robot has stood in front of
+        self.lost = False           # carried away, and the robot does not know where it is yet
+        self.scout = Scout(robot_radius=self.robot_radius, approach=self.approach,
+                           min_frontier=self.min_frontier, views=p('views', True))
+        self.looked_at = 0.0
         n.create_subscription(OccupancyGrid, '/map', self.on_map, LATCHED)
         n.create_subscription(Bool, '/safety/pause', lambda m: setattr(self, 'paused', m.data), LATCHED)
+        n.create_subscription(String, '/localization/status', self.on_localization, LATCHED)
+        n.create_subscription(Float32, '/nav/padding', self.on_padding, LATCHED)
         self.tf = Buffer()
         self.tf_listener = TransformListener(self.tf, n)
         self.param_client = n.create_client(SetParameters, '/controller_server/set_parameters')
@@ -102,6 +115,22 @@ class Explorer:
     def on_map(self, msg):
         self.map = msg
         self.maps += 1
+
+    def on_localization(self, msg):
+        self.lost = json.loads(msg.data).get('state') not in ('localized', 'separate')
+
+    def on_padding(self, msg):
+        """The distance Nav2 keeps (the app's padding): goals closer to a wall cannot be reached."""
+        self.scout.robot_radius = max(self.robot_radius, 0.15 + msg.data)
+
+    def look(self):
+        """Note what the camera sees now, 4 times a second."""
+        if self.map is None or self.lost or time.monotonic() - self.looked_at < 0.25:
+            return
+        self.looked_at = time.monotonic()
+        here = self.pose()
+        if here:
+            self.scout.look(self.grid(), here)
 
     def new_map(self, wall_s=5.0):
         """Wait (at most wall_s) for a map made after now: the one that shows what the robot just saw."""
@@ -114,6 +143,7 @@ class Explorer:
     def spin(self, seconds=0.05):
         rclpy.spin_once(self.nav, timeout_sec=seconds)
         time.sleep(0.01)      # spin_once returns at every /tf message (100+ Hz): no busy loop
+        self.look()
 
     def pose(self):
         try:
@@ -153,11 +183,12 @@ class Explorer:
             rclpy.spin_until_future_complete(self.nav, self.nav.goal_handle.cancel_goal_async(), timeout_sec=5.0)
 
     def wait_unpaused(self):
-        if not self.paused:
+        if not (self.paused or self.lost):
             return False
         self.cancel()
-        say('paused: goal cancelled, waiting')
-        while self.paused:
+        say('moved by hand: waiting until the robot knows where it is' if self.lost else
+            'paused: goal cancelled, waiting')
+        while self.paused or self.lost:
             self.spin(0.1)
         say('resumed')
         return True
@@ -178,6 +209,7 @@ class Explorer:
         wall_end = time.monotonic() + timeout * 3 + 30
         best, best_at, stuck_check = math.inf, self.now(), 0.0
         while not self.nav.isTaskComplete():
+            self.look()
             if self.wait_unpaused():
                 return 'paused'
             if self.now() > end or time.monotonic() > wall_end:
@@ -263,44 +295,42 @@ class Explorer:
             while self.now() - t0 < self.time_limit and time.monotonic() - wall0 < self.time_limit * 3:
                 self.wait_unpaused()
                 self.spin()
-                x, y, _ = self.pose() or start
-                frontiers = find(self.grid(), x, y, robot_radius=self.robot_radius, min_size=self.min_frontier,
-                                 approach=self.approach, blacklist=self.blacklist)
-                f = choose(frontiers, self.mode)
+                here = self.pose()
+                f = self.scout.next(self.grid(), here, self.mode) if here else None
                 if f is None:      # the map can lag behind the last scans: be sure twice, 3 s apart
                     if empty_since is None:
                         empty_since = time.monotonic()
                     elif time.monotonic() - empty_since > 3.0:
-                        say('no reachable frontier left: the map is complete')
+                        say('no reachable frontier left and nothing the camera has not seen: the map is complete')
                         complete = True
                         break
                     self.wait(lambda: False, 1.0)
                     continue
                 empty_since = None
-                if any(math.dist((f.cx, f.cy), spot) < 0.5 for spot in self.looked):
-                    self.blacklist.append((f.cx, f.cy))
-                    say(f'frontier at ({f.cx:.2f}, {f.cy:.2f}) is still there after standing in front of it '
-                        f'(glass, black, too far for the LiDAR?): leaving it out')
-                    continue
                 goals += 1
-                say(f'goal {goals}: frontier {f.size:.1f} m long at ({f.cx:.2f}, {f.cy:.2f}), '
-                    f'{f.path:.1f} m away; {len(frontiers)} reachable')
+                what = f'frontier {f.gain:.1f} m long' if f.kind == 'frontier' else f'{f.gain:.1f} m² for the camera'
+                say(f'goal {goals}: {what} at ({f.cx:.2f}, {f.cy:.2f}), {f.path:.1f} m away')
                 self.nav.goToPose(self.goal(f.x, f.y, f.yaw))
-                outcome = self.run_task(self.goal_timeout, lambda: self.explored(f.cx, f.cy), target=(f.x, f.y))
+                early = (lambda: self.explored(f.cx, f.cy)) if f.kind == 'frontier' else None
+                outcome = self.run_task(self.goal_timeout, early, target=(f.x, f.y))
                 if outcome in ('failed', 'timeout', 'stuck'):
-                    self.blacklist.append((f.cx, f.cy))
-                    say(f'   {outcome}: leaving that frontier out')
+                    self.scout.failed(f)
+                    say(f'   {outcome}: leaving that one out')
                     if outcome in ('stuck', 'failed'):
                         self.unstick()
                     continue
                 if outcome == 'ok':
                     reached += 1
-                    self.looked.append((f.cx, f.cy))
+                    self.scout.reached(f)
+                    if f.kind == 'view':        # stand still: the detector runs a few times a second
+                        self.wait(lambda: False, 1.5)
                     if self.spin_at_goals:
                         self.turn_around()
-                    self.new_map()
+                    if f.kind == 'frontier':
+                        self.new_map()
                 say(f'   {"revealed on the way" if outcome == "early" else outcome}; '
-                    f'{self.grid().known_area():.1f} m² known')
+                    f'{self.grid().known_area():.1f} m² known, '
+                    f'{100 * self.scout.seen_share(self.grid()):.0f} % of the floor seen by the camera')
             else:
                 say(f'time limit ({self.time_limit:.0f} s) reached')
         finally:
@@ -308,7 +338,11 @@ class Explorer:
             self.set_speed(NORMAL_SPEED)
 
         back = None
-        if self.return_home:
+        here = self.pose()
+        apart = here is not None and is_far(here[0]) != is_far(start[0])
+        if apart:
+            say('this part is not joined to the map it started on: not driving back')
+        if self.return_home and not apart:
             say(f'back to the start ({start[0]:.2f}, {start[1]:.2f})')
             tries = 0
             outcome = 'paused'
@@ -323,10 +357,10 @@ class Explorer:
         area = self.grid().known_area()
         minutes = (self.now() - t0) / 60
         say(f'explored {area:.1f} m² (+{area - area0:.1f}) in {minutes:.1f} min: {goals} goals, {reached} reached, '
-            f'{len(self.blacklist)} left out')
+            f'{len(self.scout.blocked)} left out')
         print('RESULT ' + json.dumps({'test': 'explore', 'mode': self.mode, 'area_m2': round(area, 1),
                                       'time_s': round(self.now() - t0), 'goals': goals, 'reached': reached,
-                                      'left_out': len(self.blacklist), 'complete': complete, 'back': back}), flush=True)
+                                      'left_out': len(self.scout.blocked), 'complete': complete, 'back': back}), flush=True)
         # verdicts for the test client: full must leave nothing reachable unmapped, fast must add map
         if self.mode == 'full':
             say(f'PASS: every reachable area mapped ({area:.1f} m²)' if complete else

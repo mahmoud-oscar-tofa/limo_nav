@@ -15,8 +15,39 @@ started), then save, with mapping still running:
 ros2 run limo_mapping save_map test_area --dir ~/limo_maps/test_area     # add --use-sim-time in the sim
 ```
 
-This writes `test_area.pgm/.yaml` (image map, for Nav2 and to look at) and `test_area.posegraph/.data`
-(slam_toolbox's own map, needed to localize). Maps go on the team's shared storage, not in git.
+This writes:
+- `test_area.raw.npz`: everything the LiDAR saw. The robot looks itself up on this one.
+- `test_area.pgm/.yaml`: the room without furniture, walls straight. To look at.
+- `test_area.posegraph/.data`: slam_toolbox's own map, for `localization.launch.py`. Only when the map was made
+  in one go; a joined map has none and starts with `mapping.launch.py base_map:=<path>`.
+
+Maps go on the team's shared storage, not in git.
+
+### Carried away, and joining maps
+
+slam_toolbox trusts the odometry: pick the robot up, put it down elsewhere, and it draws the room a second time
+on top of the first. `sessions` sits between it and everything else:
+
+```text
+slam_toolbox: /map_slam, frame slam_map  →  sessions: /map, frame map  →  Nav2, missions, the page
+```
+
+1. **Notice.** Two scans put together with the odometry show the same room. When they do not for 1 s, the robot
+   was moved (or call `/sessions/moved`).
+2. **Look up.** The map from before is frozen, slam_toolbox starts an empty one, and the scan is matched
+   against the frozen map. A clear match lays the new part exactly on it.
+3. **No match** within 8 s: the robot maps a *separate* part (1000 m off in `map`, so nothing mixes them up)
+   and compares the two every 3 s. Walls connect at 90°, so only the four headings that line them up are tried.
+   A clear overlap joins them, and `/map/event` says how far the part moved, so that missions and tagged
+   objects move along.
+
+Two places that fit about equally well (a square, empty room) are never joined: furniture helps here.
+
+`/localization/status` gives `localized`, `lost` (just moved), `separate` or `searching`. Saved maps are joined with:
+
+```bash
+ros2 run limo_mapping join_maps room_a room_b both --dir ~/limo_maps
+```
 
 ### Or let it explore by itself
 
@@ -36,11 +67,15 @@ relocalize likewise reports "ambiguous" instead of turning (`turn_when_ambiguous
 
 | | full | fast |
 | --- | --- | --- |
-| goes to | every reachable frontier, nearest first | the most new map per metre driven first |
+| goes to | every reachable frontier, nearest first, then floor the camera has not seen | the most new map per metre driven first |
 | shortest frontier | 0.3 m | 0.8 m |
 | at each goal | a full turn, only with `turn_in_place` | none |
 | speed | 0.3 m/s (sharper map) | 0.5 m/s |
 | stops | when no reachable frontier is left (or 30 min) | the same, or after 5 min |
+
+Not the same spot twice: `scout.py` remembers what the camera has seen, where the robot has been and which goals
+failed. An earlier visit close by makes a goal 3 m more expensive, and after two visits a spot is not chosen again.
+The search of `target_search` uses the same planner.
 
 A frontier is where known free space meets the unknown. It only counts if the robot can get there
 through known free space at least `robot_radius` (0.22 m) from every wall: a room seen through a

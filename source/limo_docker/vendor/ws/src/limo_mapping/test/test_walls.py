@@ -2,7 +2,7 @@ import math
 
 import numpy as np
 
-from limo_mapping.walls import OCC, Segment, drop_shadows, merge, straighten
+from limo_mapping.walls import OCC, Segment, close_corners, drop_shadows, merge, room_walls, straighten
 
 
 def room(noise=0, seed=1):
@@ -53,3 +53,24 @@ def test_merge_and_shadows():
     assert len(m) == 1 and abs(m[0].length - 2.0) < 0.05
     assert len(drop_shadows([Segment(0, 0, 3, 0), Segment(1, 0.1, 2, 0.1)])) == 1
     assert len(drop_shadows([Segment(0, 0, 3, 0), Segment(1, 0.4, 2, 0.4)])) == 2
+
+
+def test_corners_close_at_90_degrees_but_a_door_stays_open():
+    a, b = close_corners([Segment(0, 0, 2.8, 0), Segment(3.0, 0.2, 3.0, 3.0)])
+    assert (round(a.x2, 6), round(a.y2, 6)) == (3.0, 0.0) == (round(b.x1, 6), round(b.y1, 6))
+    a, b = close_corners([Segment(0, 0, 2.0, 0), Segment(3.0, 0.2, 3.0, 3.0)])     # 1 m: a door
+    assert a.x2 == 2.0 and b.y1 == 0.2
+
+
+def test_furniture_is_left_out_walls_stay():
+    g = room()
+    g[30:42, 30:50] = -1                 # a cupboard in the room, 1.0 x 0.6 m: only its sides are seen
+    g[30, 30:50] = g[41, 30:50] = 100
+    g[30:42, 30] = g[30:42, 49] = 100
+    g[20:22, 20:22] = 100                # a table leg
+    straight, segs = straighten(g, 0.05)
+    assert (straight[28:44, 28:52] >= OCC).any()        # the robot still plans around it
+    clean, walls = room_walls(straight, 0.05, segs)
+    assert (clean[10:60, 10:80] == 0).all()
+    assert len(walls) == 4
+    assert (clean[4:7, 40] >= OCC).any() and (clean[30, 4:7] >= OCC).any()

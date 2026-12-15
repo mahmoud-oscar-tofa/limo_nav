@@ -1,0 +1,79 @@
+import math
+
+import numpy as np
+
+from limo_mapping.join_maps import join_objects
+from limo_mapping.relocalize_core import scan_points
+from limo_mapping.sessions_core import (FAR, JumpDetector, Layer, compose, invert, is_far, match_layers, merge,
+                                        moved, read_map, write_map)
+from test_relocalize import RES, l_room, raycast
+
+
+def test_transforms_undo_each_other():
+    t = (1.0, -2.0, 0.7)
+    assert np.allclose(compose(t, invert(t)), (0, 0, 0))
+    assert np.allclose(compose((1.0, 0.0, math.pi / 2), (1.0, 0.0, 0.0)), (1.0, 1.0, math.pi / 2))
+    assert is_far(FAR + 3.0) and not is_far(20.0)
+
+
+def test_jump_is_noticed_driving_is_not():
+    g = l_room()
+    scan = lambda pose, seed: scan_points(*raycast(g, pose, seed=seed), 0.05, 8.0)      # noqa: E731
+    d = JumpDetector(hold=1.0)
+    for i in range(5):                                          # driving: the odometry explains the scans
+        pose = (1.5 + 0.1 * i, 3.5, 0.0)
+        assert d.update(scan(pose, i), pose, 0.5 * i) is None
+    odom = (1.9, 3.5, 0.0)                                      # carried away: the odometry did not notice
+    there = (6.0, 1.2, 2.0)
+    assert d.update(scan(there, 10), odom, 2.5) is None         # one bad scan is no jump
+    before = d.update(scan(there, 11), odom, 3.6)
+    assert before == 2.0                                        # the last scan that was still good
+    assert not d.settled(3.7)
+    d.update(scan(there, 12), odom, 4.0)
+    assert d.settled(4.7)
+
+
+def test_merge_keeps_both_and_the_newer_one_wins():
+    base = Layer(np.zeros((10, 10), np.int8), RES, 0.0, 0.0)
+    base.grid[5, 5] = 100
+    live = Layer(np.full((10, 10), -1, np.int8), RES, 0.0, 0.0)
+    live.grid[0, 0] = 0                                         # lands on base's obstacle: gone by now
+    live.grid[0, 9] = 100                                       # beyond the edge of base
+    m = merge(base, live, (5 * RES, 5 * RES, 0.0))
+    assert m.grid.shape == (15, 15)
+    assert m.grid[5, 5] == 0 and m.grid[5, 14] == 100 and m.grid[0, 0] == 0 and m.grid[14, 0] == -1
+
+
+def test_two_halves_of_a_room_are_joined():
+    g = l_room()
+    a = Layer(g.copy(), RES, 0.0, 0.0)
+    a.grid[:, 85:] = -1
+    b = Layer(np.rot90(g[:, 10:]).copy(), RES, 3.0, -2.0)       # turned by 90 degrees, with its own origin
+    b.grid[:15] = -1                                            # and without its far end
+    t, score = match_layers(a, b)
+    assert t is not None and score >= 0.5
+    assert abs(math.remainder(t[2], math.pi / 2)) < math.radians(3)      # the walls line up
+
+
+def test_a_map_without_walls_is_not_joined():
+    other = np.zeros((50, 50), np.int8)
+    t, _ = match_layers(Layer(l_room(), RES, 0.0, 0.0), Layer(other, RES, 0.0, 0.0))
+    assert t is None
+
+
+def test_saved_map_reads_back(tmp_path):
+    raw = moved(Layer(l_room(), RES, 0.0, 0.0), (-1.0, 2.0, 0.0))
+    path = str(tmp_path / 'room')
+    write_map(path, raw, raw)
+    for _ in range(2):                                          # .raw.npz, then the picture alone
+        got = read_map(path)
+        assert (got.grid == raw.grid).all() and (got.ox, got.oy) == (-1.0, 2.0)
+        (tmp_path / 'room.raw.npz').unlink(missing_ok=True)
+
+
+def test_objects_of_both_maps_without_doubles():
+    a = [{'id': 'chair_2', 'class': 'chair', 'x': 1.0, 'y': 1.0}]
+    b = [{'id': 'chair_1', 'class': 'chair', 'x': 0.1, 'y': 0.0}, {'id': 'chair_2', 'class': 'chair', 'x': 4.0, 'y': 0.0},
+         {'id': 'cup_1', 'class': 'cup', 'x': 0.0, 'y': 0.0}]
+    got = join_objects(a, b, (1.0, 1.0, 0.0))
+    assert [(o['id'], o['x'], o['y']) for o in got] == [('chair_2', 1.0, 1.0), ('chair_3', 5.0, 1.0), ('cup_1', 1.0, 1.0)]

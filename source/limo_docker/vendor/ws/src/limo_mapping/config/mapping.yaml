@@ -10,7 +10,10 @@ slam_toolbox:
     ceres_loss_function: None
 
     odom_frame: odom_fused         # gyro heading (gyro_odom.py), not the slipping wheels
-    map_frame: map
+    # a frame and a topic of its own: sessions.py lays each mapping session in the frame map and
+    # publishes them as one /map
+    map_frame: slam_map
+    map_name: /map_slam
     # base_footprint (on the floor), not base_link (0.15 m up): slam_toolbox poses are 2D, so with
     # base_link map -> odom got z -0.15, the LiDAR ended up below the floor of the map frame and the
     # global costmap dropped every scan point (min_obstacle_height 0): it never saw obstacles

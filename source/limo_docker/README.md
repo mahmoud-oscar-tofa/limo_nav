@@ -71,6 +71,9 @@ metres in common. In a room that looks the same from two sides it says so and do
 `data/settings.json`). Above about 20 cm it no longer gets between chairs. LightNav-0 does not know the padding;
 only the collision monitor stops it in front of obstacles.
 
+**Narrowest gap** (50 cm, 0 to 65): the robot does not drive between two things closer together than this, such as the
+legs of a chair or a table. Set it higher if it still goes under tables, lower if a passage you need is closed.
+
 The *Jobs* page runs every job below, with its params and its log. To work on the page without a robot:
 
 ```bash

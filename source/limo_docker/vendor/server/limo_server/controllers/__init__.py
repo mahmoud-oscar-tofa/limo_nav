@@ -12,7 +12,7 @@ from .navigation import Navigation
 from .sensors import Sensors
 from .system import System
 
-DEFAULTS = {"padding": 0.05, "lightnav_url": ""}       # of the settings
+DEFAULTS = {"padding": 0.05, "min_gap": 0.5, "lightnav_url": ""}       # of the settings
 
 
 class Controllers:

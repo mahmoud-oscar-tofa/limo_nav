@@ -144,6 +144,7 @@ class MissionControl:
         self.echoes = []                       # target classes published here, heard back on the same topic
         self.detectable = None                 # classes the detector knows; None: not heard
         self.padding = 0.0                     # m, /nav/padding: the distance Nav2 keeps from everything
+        self.min_gap = 0.0                     # m, /nav/min_gap: it plans through nothing narrower
         self.redirect = None                   # the state to go on with after the pause that is on now
         self.target_xy = None
         self.vln_status = ''                   # IDLE, RUNNING or ERROR, from vln/status
@@ -182,6 +183,7 @@ class MissionControl:
         n.create_subscription(String, '/mission/preview', self._on_preview, 10)
         n.create_subscription(String, '/detections/classes', self._on_classes, latched)
         n.create_subscription(Float32, '/nav/padding', self._on_padding, latched)
+        n.create_subscription(Float32, '/nav/min_gap', self._on_min_gap, latched)
         n.create_subscription(String, '/map/event', self._on_map_event, 10)
         n.create_subscription(String, 'vln/status', lambda m: setattr(self, 'vln_status', m.data), latched)
         n.create_subscription(PoseStamped, '/mission/target_pose', self._on_target_pose, 10)
@@ -289,7 +291,11 @@ class MissionControl:
 
     def _on_padding(self, msg):
         self.padding = msg.data
-        self.search.robot_radius = max(0.22, 0.15 + msg.data)
+        self.search.robot_radius = max(0.22, 0.15 + self.padding, self.min_gap / 2)
+
+    def _on_min_gap(self, msg):
+        self.min_gap = msg.data
+        self.search.robot_radius = max(0.22, 0.15 + self.padding, self.min_gap / 2)
 
     def _on_map_event(self, msg):
         """The piece of map the robot was on got its place (joined) or was thrown away (dropped)."""

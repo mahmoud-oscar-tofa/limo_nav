@@ -50,6 +50,7 @@ python -m limo_server --backend ros2 --host 0.0.0.0 --token <secret>
 | system | `echo(topic, timeout=2.0)` | one message from any topic as a dict |
 | motion | `drive(linear=0.0, angular=0.0, duration=0.5)` | drive for `duration` s (max 5), then stop |
 | motion | `stop()` | stop now |
+| navigation | `min_gap(width=-1)` | the narrowest opening Nav2 plans through, 0 to 0.65 m (0.5): it stays out from between chair and table legs; remembered |
 | navigation | `padding(distance=-1)` | extra distance Nav2 keeps to walls and everything else, 0 to 0.3 m (both costmaps' `footprint_padding`); kept and given to Nav2 again after every restart; without `distance` only reports it. `clearance` is its old name |
 | navigation | `vla(url="")` | where LightNav-0 runs (`ws://<gpu host>:8051`, `off` forgets it) and its status |
 | mission | `command(text, vla=false)` | in words: "find the red backpack", "go to the red backpack", "stop" |

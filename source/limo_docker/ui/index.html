@@ -94,6 +94,10 @@
         <input type="range" id="padding" min="0" max="30" step="1">
         <output id="padding-value"></output>
       </label>
+      <label class="row" title="It does not drive between things closer together than this, such as chair legs. 0: wherever it fits">Narrowest gap
+        <input type="range" id="min-gap" min="0" max="65" step="5">
+        <output id="min-gap-value"></output>
+      </label>
       <form class="row" id="vla">
         <input id="vla-url" placeholder="ws://gpu-host:8051" aria-label="VLA address">
         <button>Set VLA</button>

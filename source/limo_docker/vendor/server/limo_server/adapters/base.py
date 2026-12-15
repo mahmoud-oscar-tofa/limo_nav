@@ -110,6 +110,9 @@ class RobotAdapter(ABC):
     def set_padding(self, distance: float) -> None:
         """Tell explore and the missions which distance to obstacles (m) Nav2 keeps."""
 
+    def set_min_gap(self, width: float) -> None:
+        """Tell the map Nav2 plans on, explore and the missions which gaps (m) are too narrow."""
+
     def moved_by_hand(self) -> str:
         """Someone has just put the robot down elsewhere: look up where it is now."""
         raise Unavailable("no localization running")

@@ -30,6 +30,50 @@ def clean(data):
     return out
 
 
+def widen(mask, cells):
+    """mask grown by this many cells."""
+    for _ in range(cells):
+        mask = mask | (neighbours(mask) > 0)
+    return mask
+
+
+def poles(data):
+    """The occupied spots of one or two cells (bool array): the leg of a chair looks like that."""
+    occ = data >= OCCUPIED
+    n = neighbours(occ)
+    return occ & (n <= 1) & (neighbours(occ & (n > 1)) == 0)
+
+
+def close_gaps(occupied, cells, spare=None):
+    """The free cells between two obstacles less than `cells` cells apart (bool array): the legs of a
+    chair or a table, a post next to a wall. A line is drawn from each occupied cell to every other
+    one that close; wider openings, and the space along a wall, stay as they are. spare: (row, col,
+    radius in cells) that stays free, the spot the robot stands on."""
+    out = np.zeros_like(occupied)
+    h, w = occupied.shape
+    rr, cc = np.nonzero(occupied)
+    reach = int(math.ceil(cells))
+    for dr in range(0, reach + 1):
+        for dc in range(-reach, reach + 1):
+            d = math.hypot(dr, dc)
+            # d - 1: from edge to edge. (dr, dc) and (-dr, -dc) are the same pair; next to each other: no gap
+            if d < 2 or d - 1 >= cells or (dr == 0 and dc < 0):
+                continue
+            r, c = rr + dr, cc + dc
+            ok = (r < h) & (c >= 0) & (c < w)
+            r, c = rr[ok], cc[ok]
+            pair = occupied[r + dr, c + dc]
+            r, c = r[pair], c[pair]
+            n = max(dr, abs(dc))
+            for k in range(1, n):
+                out[r + round(dr * k / n), c + round(dc * k / n)] = True
+    if spare is not None:
+        r0, c0, k = spare
+        rows, cols = np.ogrid[:h, :w]
+        out &= (rows - r0) ** 2 + (cols - c0) ** 2 > k * k
+    return out & ~occupied
+
+
 class Grid:
     """Geometry of an OccupancyGrid: resolution, origin (m) and size (cells)."""
 
@@ -83,9 +127,10 @@ class LiveGrid:
     """
 
     def __init__(self, votes=10, beyond=0.3, max_crossing=0.15, max_trace=4.0, add_votes=5, add_range=3.0,
-                 low_votes=2):
+                 low_votes=2, min_gap=0.0):
         self.need, self.beyond, self.max_crossing, self.max_trace = votes, beyond, max_crossing, max_trace
         self.add_votes, self.add_range, self.low_votes = add_votes, add_range, low_votes
+        self.min_gap = min_gap        # m: openings narrower than this are closed in live(); 0: none
         self.grid = None
         self.base = None              # the map from slam_toolbox, cleaned
         self.votes = None             # gone
@@ -96,17 +141,18 @@ class LiveGrid:
 
     # -------------------------------------------------- input
 
-    def set_map(self, grid, data):
+    def set_map(self, grid, data, raw=None):
+        """raw: the map before it was tidied up. Its poles that are gone from data come back, unless they
+        are the ragged edge of a wall (2 cells). Was it only a stray return, beams free it (add_scan)."""
         data = clean(np.asarray(data, dtype=np.int8).reshape(grid.height, grid.width))
+        if raw is not None:
+            data[poles(raw) & ~widen(data >= OCCUPIED, 2)] = 100
         if self.grid is None:
             self.votes, self.hits, self.low = (np.zeros((grid.height, grid.width), dtype=np.uint8) for _ in range(3))
         elif not grid.same(self.grid):
             self.votes, self.hits, self.low = (move_into(a, self.grid, grid) for a in (self.votes, self.hits, self.low))
         self.grid, self.base = grid, data
-        near = data >= OCCUPIED
-        for _ in range(2):            # 2 cells (10 cm): the localization is a few cm off at times
-            near = near | (neighbours(near) > 0)
-        self.near_wall = near
+        self.near_wall = widen(data >= OCCUPIED, 2)     # 10 cm: the localization is a few cm off at times
 
     def add_virtual(self, points):
         self.virtual.extend((float(x), float(y)) for x, y in points)
@@ -275,13 +321,18 @@ class LiveGrid:
                     n += 1
         return n
 
-    def live(self):
-        """The map to plan on (int8 array)."""
+    def live(self, robot=None, robot_radius=0.2):
+        """The map to plan on (int8 array). robot: its (x, y), never inside a gap that is closed (the
+        planner would not get it out again)."""
         out = self.base.copy()
         out[self.freed()] = 0
         out[self.added() | self.low_cells()] = 100
         for r, c in self.virtual_cells():
             out[r, c] = 100
+        if self.min_gap > 0:
+            here = self.grid.cell(*robot) if robot else None
+            out[close_gaps(out >= OCCUPIED, self.min_gap / self.grid.res,
+                           (*here, robot_radius / self.grid.res) if here else None)] = 100
         return out
 
     def virtual_only(self):

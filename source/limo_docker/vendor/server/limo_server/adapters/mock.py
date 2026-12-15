@@ -78,6 +78,9 @@ class MockAdapter(RobotAdapter):
     def set_padding(self, distance: float) -> None:
         self.padding = distance
 
+    def set_min_gap(self, width: float) -> None:
+        self.min_gap = width
+
     def moved_by_hand(self) -> str:
         return "looking up where the robot is now"
 

@@ -123,6 +123,7 @@ class Ros2Adapter(RobotAdapter):
         self._text_out = {k: self._node.create_publisher(String, t, LATCHED if latched else 10)
                           for k, (t, latched) in TEXT_OUT.items()}
         self._padding_pub = self._node.create_publisher(Float32, "/nav/padding", LATCHED)
+        self._min_gap_pub = self._node.create_publisher(Float32, "/nav/min_gap", LATCHED)
         self._moved = [self._node.create_client(Trigger, name) for name in MOVED_SERVICES]
         self._param_clients = {}   # (service type, node) -> client
         self._tf = Buffer()
@@ -336,6 +337,9 @@ class Ros2Adapter(RobotAdapter):
 
     def set_padding(self, distance: float) -> None:
         self._padding_pub.publish(Float32(data=float(distance)))
+
+    def set_min_gap(self, width: float) -> None:
+        self._min_gap_pub.publish(Float32(data=float(width)))
 
     def open_map(self, path: str) -> None:
         if not self._text_out["open_map"].get_subscription_count():

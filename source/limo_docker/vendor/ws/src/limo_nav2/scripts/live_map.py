@@ -7,8 +7,9 @@ walls the LiDAR cannot see.
   /depth/low_obstacles, /depth/floor (depth_obstacles)
   /scan                  -> /scan_clearing     both costmaps' obstacle layers, clearing only
 
-The map is cleaned first: a lone occupied cell in free space (a stray return) and a lone unknown
-cell in free space (a gap between beams) are free.
+The map is tidied up first (straight walls, see below; a lone unknown cell in free space, a gap between
+beams, is free). Occupied spots of one or two cells stay: the leg of a chair looks like that. One that
+was only a stray return goes as a moved object does: the beams pass through it.
 
 Moved objects. slam_toolbox's map keeps what stood there while mapping: a box that has been carried
 away since stays an obstacle in /map, and an obstacle layer cannot clear a static map. So every scan
@@ -41,6 +42,11 @@ not drive into them. /map/clean (OccupancyGrid, latched) is the same room withou
 meeting in corners (limo_mapping.walls.room_walls), and /map/walls (std_msgs/String, JSON:
 {"frame": "map", "walls": [[x1, y1, x2, y2], ...]}) those walls as lines: both for the UI.
 
+Narrow gaps (`min_gap`, 0.5 m, /nav/min_gap changes it): between two obstacles closer together than this,
+the legs of a chair or a table for example, /map_live is occupied, so no path leads through. The LIMO
+would fit between many of them, but with a few cm of error in its position it touches them, and it
+cannot turn round in there. Doorways (0.7 m and more) stay open.
+
 Kept across restarts (`edits_file`): the cells the LiDAR sees through (a wall that is not there) and
 the new obstacles are written to a JSON file every `edits_period` s and when the node stops, and
 read back when the map comes in. They correct themselves as at runtime: a beam ending on a freed
@@ -66,7 +72,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profi
 from rclpy.time import Time
 from sensor_msgs.msg import LaserScan, PointCloud2
 from sensor_msgs_py import point_cloud2
-from std_msgs.msg import String
+from std_msgs.msg import Float32, String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
@@ -96,7 +102,8 @@ class LiveMap(Node):
         self.live = LiveGrid(votes=p('votes', 10).value, beyond=p('beyond', 0.3).value,
                              max_crossing=p('max_crossing', 0.15).value, max_trace=p('max_trace', 4.0).value,
                              add_votes=p('add_votes', 5).value, add_range=p('add_range', 3.0).value,
-                             low_votes=p('low_votes', 6).value)
+                             low_votes=p('low_votes', 6).value, min_gap=p('min_gap', 0.5).value)
+        self.base_frame = p('base_frame', 'base_footprint').value
         self.floor = None
         self.low_count = 0
         self.robot_at = (0.0, 0.0)
@@ -122,6 +129,7 @@ class LiveMap(Node):
         self.create_subscription(PointCloud2, '/depth/low_obstacles', self.on_low, 5)
         self.create_service(Trigger, '~/clear_virtual', self.on_clear)
         self.create_subscription(String, '/map/event', self.on_map_event, 10)
+        self.create_subscription(Float32, '/nav/min_gap', self.on_min_gap, LATCHED)
         self.walls_pub = self.create_publisher(String, '/map/walls', LATCHED)
         self.clean_pub = self.create_publisher(OccupancyGrid, '/map/clean', LATCHED)
         self.create_timer(self.publish_period, self.publish_if_changed)
@@ -132,7 +140,7 @@ class LiveMap(Node):
     def on_map(self, msg):
         i = msg.info
         grid = Grid(i.resolution, i.origin.position.x, i.origin.position.y, i.width, i.height)
-        data = np.asarray(msg.data, dtype=np.int8).reshape(i.height, i.width)
+        data = raw = np.asarray(msg.data, dtype=np.int8).reshape(i.height, i.width)
         if self.straighten:
             data, segs = straighten(data, i.resolution)
             clean, segs = room_walls(data, i.resolution, segs)
@@ -141,7 +149,7 @@ class LiveMap(Node):
             ox, oy = i.origin.position.x, i.origin.position.y
             walls = [[round(ox + s.x1, 3), round(oy + s.y1, 3), round(ox + s.x2, 3), round(oy + s.y2, 3)] for s in segs]
             self.walls_pub.publish(String(data=json.dumps({'frame': self.map_frame, 'walls': walls})))
-        self.live.set_map(grid, data)
+        self.live.set_map(grid, data, raw)
         self.header = msg.header
         if self.edits_file and not self.edits_loaded:
             self.edits_loaded = True
@@ -154,6 +162,11 @@ class LiveMap(Node):
             except (OSError, ValueError) as e:
                 self.get_logger().warn(f'map edits not read ({e})')
         self.publish()
+
+    def on_min_gap(self, msg):
+        if msg.data != self.live.min_gap:
+            self.live.min_gap = msg.data
+            self.dirty = True
 
     def on_map_event(self, msg):
         """Another map was opened (limo_mapping sessions): what was learnt about the old one is void."""
@@ -281,7 +294,12 @@ class LiveMap(Node):
         if self.live.grid is None:
             return
         self.dirty = False
-        self.live_pub.publish(self.grid_msg(self.live.live()))
+        try:
+            t = self.tf.lookup_transform(self.map_frame, self.base_frame, Time()).transform.translation
+            robot = (t.x, t.y)
+        except TransformException:
+            robot = None
+        self.live_pub.publish(self.grid_msg(self.live.live(robot)))
         self.virtual_pub.publish(self.grid_msg(self.live.virtual_only()))
         freed = int(self.live.freed().sum())
         added = int(self.live.added().sum())

@@ -214,6 +214,7 @@ function onState(now, changed) {
   else if (["route", "mission", "jobs"].some(has)) showChosen();
 
   if (has("padding") && document.activeElement !== $("padding")) showPadding(Math.round(state.padding * 100));
+  if (has("min_gap") && document.activeElement !== $("min-gap")) showMinGap(Math.round(state.min_gap * 100));
   if (has("vla")) {
     const { url, status } = state.vla;
     if (document.activeElement !== $("vla-url")) $("vla-url").value = url;
@@ -241,6 +242,11 @@ function drawBoxes(g) {
 function showPadding(cm) {
   $("padding").value = cm;
   $("padding-value").textContent = `${cm} cm`;
+}
+
+function showMinGap(cm) {
+  $("min-gap").value = cm;
+  $("min-gap-value").textContent = `${cm} cm`;
 }
 
 async function loadMaps() {
@@ -315,6 +321,8 @@ $("moved").onclick = () => tell(async () => toast((await call("moved")).text));
 
 $("padding").oninput = () => showPadding($("padding").value);
 $("padding").onchange = () => tell(() => call("padding", { distance: $("padding").value / 100 }));
+$("min-gap").oninput = () => showMinGap($("min-gap").value);
+$("min-gap").onchange = () => tell(() => call("min_gap", { width: $("min-gap").value / 100 }));
 $("vla").onsubmit = (e) => {
   e.preventDefault();
   tell(() => call("vla", { url: $("vla-url").value.trim() || "off" }));

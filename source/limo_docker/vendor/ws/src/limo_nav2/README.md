@@ -43,8 +43,9 @@ through (and end at least 0.3 m behind) gets a vote, and after 10 scans (2 s in 
 most 0.15 m of occupied cells along a beam, so a beam that grazes a wall lengthwise when the
 localization is a few cm off does not erase the wall.
 
-Noise: a lone occupied cell in free space (a stray return) and a lone unknown cell in free space (a
-gap between beams) are free in `/map_live`.
+Noise: a lone unknown cell in free space (a gap between beams) is free in `/map_live`. Occupied spots of one or two
+cells stay, although the tidied map leaves them out: the leg of a chair looks like that. A stray return goes once
+`votes` scans have seen through it.
 
 New objects: a free cell on which beams end (+2 per traced scan, -1 for each scan passing through it)
 is an obstacle in `/map_live` from 5, so the map (and the test client's map view) shows what has
@@ -114,6 +115,10 @@ cannot).
 The inflation radius is 0.45 m (T5 said 0.25): with 0.25 the planner passed corners close enough for
 the stop zone to catch them (seen in the sim with a box in the way). Doorways of 0.7-0.8 m stay
 passable.
+
+Narrow gaps: where two obstacles stand less than `min_gap` (0.5 m, "Narrowest gap" on the page, `/nav/min_gap`) apart,
+`live_map` fills the space between them in `/map_live`, so the planner never goes between the legs of a chair or a
+table. Doorways stay open. This does not bind the gamepad or LightNav-0: they do not use the planner.
 
 Padding: both costmaps' `footprint_padding` (0.05 m) is set from the operator's page ("Distance to walls"); the
 server raises the inflation radius along with it above 5 cm. `/map/clean` and `/map/walls` hold the room without its

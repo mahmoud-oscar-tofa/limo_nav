@@ -1,4 +1,4 @@
-"""How Nav2 drives (the padding around the robot) and where the VLA (LightNav-0) runs."""
+"""How Nav2 drives (the padding around the robot, the narrowest gap) and where the VLA (LightNav-0) runs."""
 import re
 import threading
 
@@ -8,6 +8,7 @@ from ..settings import Settings
 
 COSTMAPS = ("/local_costmap/local_costmap", "/global_costmap/global_costmap")
 MAX_PADDING = 0.3       # m: more and the LIMO no longer fits through a 1 m door
+MAX_MIN_GAP = 0.65      # m: more and doorways (0.7 m) close as well
 CHECK_PERIOD = 3.0      # s between checks that Nav2 (restarted since) still has the padding
 URL = re.compile(r"^(wss?://)?[A-Za-z0-9.-]+(:\d{1,5})?(/[\w./-]*)?$")
 
@@ -26,6 +27,7 @@ class Navigation:
         if settings.get("lightnav_url"):
             adapter.send_text("vla_url", settings.get("lightnav_url"))
         adapter.set_padding(settings.get("padding"))
+        adapter.set_min_gap(settings.get("min_gap"))
         threading.Thread(target=self._keep_padding, daemon=True).start()
 
     def close(self) -> None:
@@ -68,6 +70,17 @@ class Navigation:
         return {"distance": self._settings.get("padding"), "nav2": self._apply()}
 
     @expose("navigation")
+    def min_gap(self, width: float = -1.0) -> dict:
+        """The narrowest opening in m Nav2 may plan through, 0 (any it fits) to 0.65 (default 0.5). Between
+        obstacles closer together, such as the legs of a chair, the map counts as occupied. It is
+        remembered across restarts. Without width (or negative) it only reports. LightNav-0 does not know it.
+        """
+        if width >= 0:
+            self._settings.set("min_gap", round(min(width, MAX_MIN_GAP), 2))
+            self._adapter.set_min_gap(self._settings.get("min_gap"))
+        return {"width": self._settings.get("min_gap")}
+
+    @expose("navigation")
     def clearance(self, distance: float = -1.0) -> dict:
         """The old name of padding (the Flutter app uses it)."""
         return self.padding(distance)
@@ -94,4 +107,4 @@ class Navigation:
             status = self._adapter.text("vla_status", max_age=5.0)
         except Unavailable:
             status = None
-        return {"padding": self._settings.get("padding"), "vla": {"url": url, "status": status if url else "OFF"}}
+        return {"padding": self._settings.get("padding"), "min_gap": self._settings.get("min_gap"), "vla": {"url": url, "status": status if url else "OFF"}}

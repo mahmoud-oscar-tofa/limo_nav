@@ -253,3 +253,34 @@ def test_edits_survive_a_restart():
     assert b.import_edits(edits) == 2
     out = b.live()
     assert out[20, 5] == 0 and out[5, 30] == 100
+
+
+def test_thin_legs_stay_until_the_lidar_sees_through_them():
+    g, raw = room(box=False)
+    raw[40, 40] = 100                                           # one cell: a leg, or a stray return
+    raw[2, 50] = 100                                            # next to the wall: its ragged edge
+    _, tidy = room(box=False)                                   # what straighten makes of it
+    live = LiveGrid(votes=3)
+    live.set_map(g, tidy, raw)
+    assert live.live()[40, 40] == 100 and live.live()[2, 50] == 0
+    angles = np.linspace(-0.4, 0.4, 60)
+    for _ in range(3):                                          # it was a stray return
+        live.add_scan(1.0, 2.0, angles, cast(tidy, g, 1.0, 2.0, angles))
+    assert live.live()[40, 40] == 0
+
+
+def test_gaps_between_poles_are_closed_doors_are_not():
+    g, data = room(box=False)
+    for r, c in ((30, 30), (30, 38), (38, 30), (38, 38)):       # the legs of a chair, 0.4 m apart
+        data[r:r + 2, c:c + 2] = 100                            # (one lone cell would count as noise)
+    data[1:33, 80] = data[47:79, 80] = 100                      # a wall with a door of 0.7 m
+    live = LiveGrid(min_gap=0.5)
+    live.set_map(g, data)
+    out = live.live()
+    assert (out[30, 30:40] == 100).all() and (out[30:40, 30] == 100).all()
+    assert (out[33:47, 80] == 0).all()
+    assert (out[20, 5:75] == 0).all()                           # open floor stays open
+    inside = live.live(robot=(34.5 * RES, 30.5 * RES))          # the robot stands between two legs
+    assert inside[30, 34] == 0
+    live.min_gap = 0.0
+    assert live.live()[30, 34] == 0

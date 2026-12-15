@@ -335,6 +335,8 @@ live_map:
     add_range: 3.0          # m: only beams ending this close add obstacles
     low_votes: 2            # +2 per depth frame seeing something lower than the LiDAR, -1 seeing floor
     robot_radius: 0.22      # m: never a low obstacle this close to the robot (it stands there)
+    min_gap: 0.5            # m: openings narrower than this (chair and table legs) are closed for the
+                            # planner; the page's "Narrowest gap" changes it (/nav/min_gap). 0: none
     beyond: 0.3             # m: the beam must end this far past the cell
     max_crossing: 0.15      # m of occupied cells along a beam; longer = grazing a wall, not counted
     max_trace: 4.0          # m traced along each beam

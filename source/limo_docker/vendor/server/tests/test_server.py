@@ -89,6 +89,12 @@ def test_padding_reaches_nav2_and_has_a_limit(client, robot):
     assert call(client, "padding", distance=9).json()["result"]["distance"] == 0.3
 
 
+def test_narrowest_gap_is_passed_on_and_leaves_doors_open(client, robot):
+    assert robot.adapter.min_gap == 0.5
+    assert call(client, "min_gap", width=0.6).json()["result"] == {"width": 0.6} and robot.adapter.min_gap == 0.6
+    assert call(client, "min_gap", width=2).json()["result"]["width"] == 0.65
+
+
 def test_find_and_go(client, robot):
     r = call(client, "command", text="find the red backpack").json()["result"]
     assert (r["class"], r["color"], r["starting"]) == ("backpack", "red", False)

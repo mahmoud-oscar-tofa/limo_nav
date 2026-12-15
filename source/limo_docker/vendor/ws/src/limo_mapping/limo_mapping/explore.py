@@ -103,11 +103,13 @@ class Explorer:
         self.lost = False           # carried away, and the robot does not know where it is yet
         self.scout = Scout(robot_radius=self.robot_radius, approach=self.approach,
                            min_frontier=self.min_frontier, views=p('views', True))
+        self.padding, self.min_gap = 0.0, 0.0
         self.looked_at = 0.0
         n.create_subscription(OccupancyGrid, '/map', self.on_map, LATCHED)
         n.create_subscription(Bool, '/safety/pause', lambda m: setattr(self, 'paused', m.data), LATCHED)
         n.create_subscription(String, '/localization/status', self.on_localization, LATCHED)
         n.create_subscription(Float32, '/nav/padding', self.on_padding, LATCHED)
+        n.create_subscription(Float32, '/nav/min_gap', self.on_min_gap, LATCHED)
         self.tf = Buffer()
         self.tf_listener = TransformListener(self.tf, n)
         self.param_client = n.create_client(SetParameters, '/controller_server/set_parameters')
@@ -123,7 +125,16 @@ class Explorer:
 
     def on_padding(self, msg):
         """The distance Nav2 keeps (the app's padding): goals closer to a wall cannot be reached."""
-        self.scout.robot_radius = max(self.robot_radius, 0.15 + msg.data)
+        self.padding = msg.data
+        self.set_radius()
+
+    def on_min_gap(self, msg):
+        """Nav2 plans through no gap narrower than this (limo_nav2 live_map): no goals behind one."""
+        self.min_gap = msg.data
+        self.set_radius()
+
+    def set_radius(self):
+        self.scout.robot_radius = max(self.robot_radius, 0.15 + self.padding, self.min_gap / 2)
 
     def look(self):
         """Note what the camera sees now, 4 times a second."""

@@ -75,8 +75,8 @@ details .row { flex-wrap: wrap; }
 #objects .picked .name { border-color: var(--main); color: var(--main); font-weight: 600; }
 .dot { width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--soft); }
 .none { color: var(--soft); }
-#padding { accent-color: var(--main); }
-#padding-value { width: 48px; text-align: right; }
+#padding, #min-gap { accent-color: var(--main); }
+#padding-value, #min-gap-value { width: 48px; text-align: right; }
 #pad { display: grid; grid-template-columns: repeat(3, 52px); gap: 6px; margin-top: 12px; justify-content: center; }
 #pad button { height: 44px; padding: 0; touch-action: none; user-select: none; }
 #pad button:nth-child(1) { grid-column: 2; }

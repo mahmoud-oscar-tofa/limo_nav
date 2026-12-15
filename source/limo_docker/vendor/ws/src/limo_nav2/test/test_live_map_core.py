@@ -259,7 +259,7 @@ def test_thin_legs_stay_until_the_lidar_sees_through_them():
     g, raw = room(box=False)
     raw[40, 40] = 100                                           # one cell: a leg, or a stray return
     raw[2, 50] = 100                                            # next to the wall: its ragged edge
-    _, tidy = room(box=False)                                   # what straighten makes of it
+    _, tidy = room(box=False)                                   # a tidied map may have lost both
     live = LiveGrid(votes=3)
     live.set_map(g, tidy, raw)
     assert live.live()[40, 40] == 100 and live.live()[2, 50] == 0
@@ -267,6 +267,27 @@ def test_thin_legs_stay_until_the_lidar_sees_through_them():
     for _ in range(3):                                          # it was a stray return
         live.add_scan(1.0, 2.0, angles, cast(tidy, g, 1.0, 2.0, angles))
     assert live.live()[40, 40] == 0
+
+
+def test_a_thin_leg_counts_although_most_beams_miss_it():
+    g, empty = room(box=False)
+    live = LiveGrid(add_votes=4)
+    live.set_map(g, empty)
+    angles = np.linspace(-0.02, 0.02, 9)                        # all through the cell at (3.0, 2.0)
+    ranges = cast(empty, g, 1.0, 2.02, angles)
+    ranges[4] = 2.02                                            # one of them hits the leg
+    for _ in range(2):
+        live.add_scan(1.0, 2.02, angles, ranges)
+    assert live.live()[g.cell(3.02, 2.02)] == 100
+
+
+def test_chairs_the_camera_saw_are_obstacles():
+    g, data = room(box=False)
+    live = LiveGrid()
+    live.set_map(g, data)
+    live.things = [(3.0, 2.0, 0.25)]
+    assert live.live()[g.cell(3.1, 2.1)] == 100 and live.live()[g.cell(3.4, 2.0)] == 0
+    assert live.live(robot=(3.2, 2.0))[g.cell(3.1, 2.0)] == 0   # the robot stands next to it: it can leave
 
 
 def test_gaps_between_poles_are_closed_doors_are_not():

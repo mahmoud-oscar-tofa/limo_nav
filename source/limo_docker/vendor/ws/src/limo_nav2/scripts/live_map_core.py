@@ -138,6 +138,7 @@ class LiveGrid:
         self.low = None               # low, from the depth camera
         self.near_wall = None         # cells of the map's walls and next to them: never "new"
         self.virtual = []             # (x, y) of virtual wall points, map frame
+        self.things = []              # (x, y, radius) of furniture the camera recognised, map frame
 
     # -------------------------------------------------- input
 
@@ -199,24 +200,29 @@ class LiveGrid:
                 v = self.votes.reshape(-1)
                 v[flat] = np.minimum(v[flat].astype(np.int32) + 1, 255).astype(np.uint8)
 
-        # new obstacles: a beam passing through a cell takes a hit back (up to 2 cells before its end)
-        through = (s[None, :] <= np.minimum(ranges - 2 * g.res, self.max_trace)[:, None]) & (cols >= 0) & \
-            (cols < g.width) & (rows >= 0) & (rows < g.height)
-        if through.any():
-            flat = np.unique(rows[through] * g.width + cols[through])
-            h = self.hits.reshape(-1)
-            h[flat] = np.maximum(h[flat].astype(np.int16) - 1, 0).astype(np.uint8)
-
-        # where a beam ends, something is there: those cells (and their neighbours) are not gone
+        # where a beam ends, something is there
         ex = lx + np.cos(angles) * ranges
         ey = ly + np.sin(angles) * ranges
         ec = np.floor((ex - g.ox) / g.res).astype(np.int64)
         er = np.floor((ey - g.oy) / g.res).astype(np.int64)
+        hit = np.zeros((g.height, g.width), dtype=bool)         # those cells and their neighbours
         for dr in (-1, 0, 1):
             for dc in (-1, 0, 1):
                 r, c = er + dr, ec + dc
                 ok = (c >= 0) & (c < g.width) & (r >= 0) & (r < g.height)
-                self.votes[r[ok], c[ok]] = 0
+                hit[r[ok], c[ok]] = True
+
+        # new obstacles: a beam passing through a cell takes a hit back (up to 2 cells before its end),
+        # unless another beam of this scan ends there: most beams just miss the leg of a chair
+        through = (s[None, :] <= np.minimum(ranges - 2 * g.res, self.max_trace)[:, None]) & (cols >= 0) & \
+            (cols < g.width) & (rows >= 0) & (rows < g.height)
+        if through.any():
+            flat = np.unique(rows[through] * g.width + cols[through])
+            flat = flat[~hit.reshape(-1)[flat]]
+            h = self.hits.reshape(-1)
+            h[flat] = np.maximum(h[flat].astype(np.int16) - 1, 0).astype(np.uint8)
+
+        self.votes[hit] = 0                                     # not gone
         ok = (ec >= 0) & (ec < g.width) & (er >= 0) & (er < g.height) & (ranges <= self.add_range)
         flat = np.unique(er[ok] * g.width + ec[ok])
         flat = flat[~self.near_wall.reshape(-1)[flat] & (self.base.reshape(-1)[flat] >= 0)]
@@ -329,11 +335,31 @@ class LiveGrid:
         out[self.added() | self.low_cells()] = 100
         for r, c in self.virtual_cells():
             out[r, c] = 100
+        out[self.thing_cells(robot)] = 100
         if self.min_gap > 0:
             here = self.grid.cell(*robot) if robot else None
             out[close_gaps(out >= OCCUPIED, self.min_gap / self.grid.res,
                            (*here, robot_radius / self.grid.res) if here else None)] = 100
         return out
+
+    def thing_cells(self, robot=None, keep_off=0.3):
+        """The floor the furniture stands on (bool array), except within keep_off m of the robot: its
+        place on the map is not exact, and the robot must be able to leave."""
+        g = self.grid
+        mask = np.zeros((g.height, g.width), dtype=bool)
+        for tx, ty, radius in self.things:
+            here = g.cell(tx, ty)
+            if here is None:                # on another piece of the map
+                continue
+            k = int(math.ceil(radius / g.res))
+            rows, cols = np.ogrid[max(here[0] - k, 0):min(here[0] + k + 1, g.height),
+                                  max(here[1] - k, 0):min(here[1] + k + 1, g.width)]
+            x, y = g.ox + (cols + 0.5) * g.res, g.oy + (rows + 0.5) * g.res
+            disc = (x - tx) ** 2 + (y - ty) ** 2 <= radius ** 2
+            if robot:
+                disc &= (x - robot[0]) ** 2 + (y - robot[1]) ** 2 > keep_off ** 2
+            mask[rows, cols] |= disc
+        return mask
 
     def virtual_only(self):
         """Unknown everywhere except what the LiDAR cannot see, the virtual walls and the low obstacles

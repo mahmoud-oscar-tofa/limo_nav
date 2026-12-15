@@ -7,8 +7,7 @@ walls the LiDAR cannot see.
   /depth/low_obstacles, /depth/floor (depth_obstacles)
   /scan                  -> /scan_clearing     both costmaps' obstacle layers, clearing only
 
-The map is tidied up first (straight walls, see below; a lone unknown cell in free space, a gap between
-beams, is free). Occupied spots of one or two cells stay: the leg of a chair looks like that. One that
+The map is tidied up first: unknown holes of a few cells in free space (gaps between beams) are free. Occupied spots of one or two cells stay: the leg of a chair looks like that. One that
 was only a stray return goes as a moved object does: the beams pass through it.
 
 Moved objects. slam_toolbox's map keeps what stood there while mapping: a box that has been carried
@@ -35,12 +34,12 @@ frames that agree; with 2 a single noisy frame on a speckled floor left a phanto
 /map_live and /nav/virtual_map. The LiDAR passes over them, so scans never clear them, and they stay
 when the robot is so close that the camera no longer sees them.
 
-Straight walls (`straighten`, limo_mapping.walls): before anything else, slam_toolbox's map is
-redrawn with its walls as straight lines of even thickness (scattered wall pixels, specks and the
-doubled walls of a few cm of drift go). Tables, chairs and boxes stay in /map_live, the robot must
-not drive into them. /map/clean (OccupancyGrid, latched) is the same room without them, its walls
-meeting in corners (limo_mapping.walls.room_walls), and /map/walls (std_msgs/String, JSON:
-{"frame": "map", "walls": [[x1, y1, x2, y2], ...]}) those walls as lines: both for the UI.
+Points, no lines: an occupied cell is always one the LiDAR measured, walls are not redrawn. Tables,
+chairs and boxes are in /map_live, the robot must not drive into them. /map/clean (OccupancyGrid,
+latched) has only the points of the walls (limo_mapping.walls.wall_points), for the UI.
+
+Furniture the camera recognised (/objects: chairs, couches, ...): the floor it stands on is occupied in
+/map_live. The LiDAR only sees the legs, some of them only now and then.
 
 Narrow gaps (`min_gap`, 0.5 m, /nav/min_gap changes it): between two obstacles closer together than this,
 the legs of a chair or a table for example, /map_live is occupied, so no path leads through. The LIMO
@@ -80,10 +79,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from live_map_core import Grid, LiveGrid, clearing_ranges  # noqa: E402
 
 try:
-    from limo_mapping.walls import room_walls, straighten
+    from limo_mapping.walls import fill_holes, wall_points
 except ImportError:                 # limo_mapping not built: the map stays as slam_toolbox draws it
-    straighten = None
+    wall_points = None
 
+FURNITURE = {'chair', 'couch', 'bench', 'potted plant', 'suitcase', 'refrigerator', 'toilet'}   # stands on the floor
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
 
 
@@ -112,7 +112,6 @@ class LiveMap(Node):
         self.dirty = False
         self.scans = 0
         self.freed_count = 0
-        self.straighten = p('straighten', True).value and straighten is not None
         self.edits_file = os.path.expanduser(p('edits_file', '').value)
         self.edits_loaded = False
         self.saved_edits = None
@@ -130,7 +129,11 @@ class LiveMap(Node):
         self.create_service(Trigger, '~/clear_virtual', self.on_clear)
         self.create_subscription(String, '/map/event', self.on_map_event, 10)
         self.create_subscription(Float32, '/nav/min_gap', self.on_min_gap, LATCHED)
-        self.walls_pub = self.create_publisher(String, '/map/walls', LATCHED)
+        try:
+            from vision_msgs.msg import Detection3DArray
+            self.create_subscription(Detection3DArray, '/objects', self.on_objects, LATCHED)
+        except ImportError:                 # no detector either then
+            pass
         self.clean_pub = self.create_publisher(OccupancyGrid, '/map/clean', LATCHED)
         self.create_timer(self.publish_period, self.publish_if_changed)
         self.create_timer(p('edits_period', 30.0).value, self.save_edits)     # without a file: nothing
@@ -140,16 +143,12 @@ class LiveMap(Node):
     def on_map(self, msg):
         i = msg.info
         grid = Grid(i.resolution, i.origin.position.x, i.origin.position.y, i.width, i.height)
-        data = raw = np.asarray(msg.data, dtype=np.int8).reshape(i.height, i.width)
-        if self.straighten:
-            data, segs = straighten(data, i.resolution)
-            clean, segs = room_walls(data, i.resolution, segs)
-            self.clean_pub.publish(OccupancyGrid(header=msg.header, info=i,
-                                                 data=array.array('b', clean.astype(np.int8).tobytes())))
-            ox, oy = i.origin.position.x, i.origin.position.y
-            walls = [[round(ox + s.x1, 3), round(oy + s.y1, 3), round(ox + s.x2, 3), round(oy + s.y2, 3)] for s in segs]
-            self.walls_pub.publish(String(data=json.dumps({'frame': self.map_frame, 'walls': walls})))
-        self.live.set_map(grid, data, raw)
+        data = np.asarray(msg.data, dtype=np.int8).reshape(i.height, i.width)
+        if wall_points is not None:
+            data = fill_holes(data)
+            self.clean_pub.publish(OccupancyGrid(header=msg.header, info=i, data=array.array(
+                'b', wall_points(data, i.resolution).tobytes())))
+        self.live.set_map(grid, data, raw=data)
         self.header = msg.header
         if self.edits_file and not self.edits_loaded:
             self.edits_loaded = True
@@ -162,6 +161,17 @@ class LiveMap(Node):
             except (OSError, ValueError) as e:
                 self.get_logger().warn(f'map edits not read ({e})')
         self.publish()
+
+    def on_objects(self, msg):
+        things = []
+        for d in msg.detections:
+            best = max(d.results, key=lambda r: r.hypothesis.score, default=None)
+            if best is not None and best.hypothesis.class_id in FURNITURE:
+                at = d.bbox.center.position
+                things.append((at.x, at.y, min(max(d.bbox.size.x / 2, 0.15), 0.3)))
+        if things != self.live.things:
+            self.live.things = things
+            self.dirty = True
 
     def on_min_gap(self, msg):
         if msg.data != self.live.min_gap:

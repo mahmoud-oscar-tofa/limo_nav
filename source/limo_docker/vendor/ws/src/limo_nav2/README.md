@@ -44,7 +44,7 @@ most 0.15 m of occupied cells along a beam, so a beam that grazes a wall lengthw
 localization is a few cm off does not erase the wall.
 
 Noise: a lone unknown cell in free space (a gap between beams) is free in `/map_live`. Occupied spots of one or two
-cells stay, although the tidied map leaves them out: the leg of a chair looks like that. A stray return goes once
+cells stay: the leg of a chair looks like that. A stray return goes once
 `votes` scans have seen through it.
 
 New objects: a free cell on which beams end (+2 per traced scan, -1 for each scan passing through it)
@@ -116,13 +116,16 @@ The inflation radius is 0.45 m (T5 said 0.25): with 0.25 the planner passed corn
 the stop zone to catch them (seen in the sim with a box in the way). Doorways of 0.7-0.8 m stay
 passable.
 
+Furniture: where the camera recognised a chair, a couch or the like (`/objects`), the floor under it is occupied in
+`/map_live`, at most 0.3 m around its middle. It is not drawn in `/map/clean`.
+
 Narrow gaps: where two obstacles stand less than `min_gap` (0.5 m, "Narrowest gap" on the page, `/nav/min_gap`) apart,
 `live_map` fills the space between them in `/map_live`, so the planner never goes between the legs of a chair or a
 table. Doorways stay open. This does not bind the gamepad or LightNav-0: they do not use the planner.
 
 Padding: both costmaps' `footprint_padding` (0.05 m) is set from the operator's page ("Distance to walls"); the
-server raises the inflation radius along with it above 5 cm. `/map/clean` and `/map/walls` hold the room without its
-furniture, for showing it; Nav2 plans on `/map`, with the furniture.
+server raises the inflation radius along with it above 5 cm. `/map/clean` has only the measured points of the walls,
+for showing the room; Nav2 plans on `/map_live`, with the furniture. No wall is ever redrawn as a line.
 
 ```bash
 ros2 service call /live_map/clear_virtual std_srvs/srv/Trigger    # forget every virtual wall and low obstacle

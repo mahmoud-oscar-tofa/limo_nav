@@ -3,15 +3,16 @@
   <out>/<traj_id>/
     frames/00000.jpg ...   camera frames (the camera's own JPEG, not re-encoded)
     frames.csv             t, file, box_cx, box_cy, box_score: the target's best detection box (pixels)
-                           within 0.3 s of the frame, empty when not seen
+                           within 0.3 s of the frame, empty when not seen; map_x, map_y, map_yaw: where
+                           the robot was (empty without a map)
     odom.csv               t, x, y, yaw (odom frame), map_x, map_y, map_yaw (empty without a map), v, w
                            at the odometry rate, so the dataset builder has the future waypoints
     meta.json              instruction, target, mode, start pose, target object, result, counts
   <out>/index.csv          one row per episode (demo_recording.topics.INDEX_COLUMNS); bag_path is
                            the folder. nav_dataset/build_dataset.py reads these like the bags.
 
-Frames are saved only while the robot heads for the object (should_record) and at most `rate` per
-second; poses are saved for the whole episode.
+Frames are saved only while the robot heads for the object (should_record), `rate` per second (the camera's
+frame closest after each 1/rate s); poses are saved for the whole episode.
 """
 import csv
 import json
@@ -45,32 +46,35 @@ class Episode:
         os.makedirs(os.path.join(self.dir, 'frames'))
         self.meta = dict(meta, traj_id=traj_id)
         self.period = 1.0 / rate if rate > 0 else 0.0
-        self.last_frame = None
+        self.due = None             # when the next frame is wanted
+        self.map_pose = ['', '', '']
         self.frames = 0
         self.poses = 0
         self._frames = open(os.path.join(self.dir, 'frames.csv'), 'w', newline='', encoding='utf-8')
         self._odom = open(os.path.join(self.dir, 'odom.csv'), 'w', newline='', encoding='utf-8')
         self.fw, self.ow = csv.writer(self._frames), csv.writer(self._odom)
-        self.fw.writerow(['t', 'file', 'box_cx', 'box_cy', 'box_score'])
+        self.fw.writerow(['t', 'file', 'box_cx', 'box_cy', 'box_score', 'map_x', 'map_y', 'map_yaw'])
         self.ow.writerow(['t', 'x', 'y', 'yaw', 'map_x', 'map_y', 'map_yaw', 'v', 'w'])
 
     def pose(self, t, odom, map_pose, v, w):
         """odom: (x, y, yaw); map_pose: (x, y, yaw) or None."""
-        m = [f'{c:.4f}' for c in map_pose] if map_pose else ['', '', '']
-        self.ow.writerow([f'{t:.4f}', *(f'{c:.4f}' for c in odom), *m, f'{v:.3f}', f'{w:.3f}'])
+        self.map_pose = [f'{c:.4f}' for c in map_pose] if map_pose else ['', '', '']
+        self.ow.writerow([f'{t:.4f}', *(f'{c:.4f}' for c in odom), *self.map_pose, f'{v:.3f}', f'{w:.3f}'])
         self.poses += 1
 
     def frame(self, t, jpeg, box=None):
-        """Save a frame unless the last one is less than 1/rate s old. box: (cx, cy, score) or None.
-        Returns whether it was saved."""
-        if self.last_frame is not None and t - self.last_frame < self.period - 1e-6:
+        """Save a frame when one is due. box: (cx, cy, score) or None. Returns whether it was saved."""
+        if self.due is not None and t < self.due - 1e-6:
             return False
+        # counted from when it was due, not from when it came: otherwise 30 Hz pictures give 3.75 per
+        # second instead of 4. After a pause it starts anew
+        late = self.due is None or t - self.due >= self.period
+        self.due = (t if late else self.due) + self.period
         name = f'{self.frames:05d}.jpg'
         with open(os.path.join(self.dir, 'frames', name), 'wb') as f:
             f.write(jpeg)
         b = [f'{box[0]:.1f}', f'{box[1]:.1f}', f'{box[2]:.3f}'] if box else ['', '', '']
-        self.fw.writerow([f'{t:.4f}', name, *b])
-        self.last_frame = t
+        self.fw.writerow([f'{t:.4f}', name, *b, *self.map_pose])
         self.frames += 1
         return True
 

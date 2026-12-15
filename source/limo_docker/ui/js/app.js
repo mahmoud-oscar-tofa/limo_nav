@@ -53,6 +53,7 @@ function pick({ object, point }) {
   if (!map.map) return;
   chosen = { object, point };
   map.set({ picked: object?.id ?? null, spot: point ?? null });
+  $("collect-name").value = object?.class_id ?? "";
   showObjects(state.objects);
   plan();
 }
@@ -111,11 +112,25 @@ function showChosen() {
   const { object, point } = chosen;
   $("picked-name").textContent = object ? nameOf(object) : `(${point.x.toFixed(1)}, ${point.y.toFixed(1)})`;
   const mapping = state.jobs?.explore === "running";        // its own path is on the map meanwhile
-  $("picked-path").textContent = isBusy() ? "Busy: cancel that first, or wait"
+  const collecting = state.jobs?.collect_point === "running";
+  $("collect-name").hidden = Boolean(object);
+  $("collect-go").disabled = isBusy() || mapping || collecting || state.jobs?.robot !== "running";
+  $("picked-path").textContent = isBusy() ? "Busy: cancel that first, or wait" : collecting ? "Collecting data: cancel that first"
     : chosen.problem || (mapping ? "Going there stops the mapping" : mine?.error)
     || (mine?.points ? `${mine.length.toFixed(1)} m to drive` : "Looking for a way…");
-  $("go-picked").disabled = isBusy() || !(mine?.points || mapping);
+  $("go-picked").disabled = isBusy() || collecting || !(mine?.points || mapping);
 }
+$("collect").onsubmit = (e) => {
+  e.preventDefault();
+  const { x, y } = chosen.object || chosen.point;
+  const name = $("collect-name").value.trim().toLowerCase().replace(/ +/g, "_");
+  const params = `x=${x.toFixed(2)} y=${y.toFixed(2)} target=${name} angles=${$("collect-angles").value} rounds=${$("collect-rounds").value}`;
+  tell(async () => {
+    await call("run", { name: "collect_point", params });
+    toast("Collecting data. Keep this page open: the robot stops when nobody watches");
+    unpick();
+  });
+};
 $("unpick").onclick = unpick;
 $("go-picked").onclick = () => tell(async () => {
   const { object, point } = chosen;
@@ -135,7 +150,8 @@ function showObjective() {
   const unsure = state.localization && !["localized", "separate"].includes(state.localization.state);
   const starting = state.mission?.starting;
   const task = doing(state.mission) || (starting ? `Waiting to ${starting}` : "")
-    || (state.jobs?.explore === "running" ? "Mapping the room" : "");
+    || (state.jobs?.explore === "running" ? "Mapping the room" : "")
+    || (state.jobs?.collect_point === "running" ? "Collecting data for the VLA" : "");
   const text = unsure ? `Finding its place on the map${task ? `, then: ${task}` : ""}` : task || "Waiting for a command";
   $("objective").textContent = `${state.estop ? "STOPPED. " : state.paused ? "Paused. " : ""}${text}`;
 }
@@ -151,7 +167,7 @@ function showMission(m) {
   $("mission").textContent = m?.starting ? `The robot is still starting up. Then: ${m.starting}`
     : m?.problem ? `Not started: ${m.problem}` : what ? `${what}…`
     : !ready ? "The robot is starting up. You can already send a command, it waits." : ended || "Ready.";
-  $("cancel").hidden = !(busy || m?.starting);
+  $("cancel").hidden = !(busy || m?.starting || state.jobs?.collect_point === "running");
 }
 
 function showObjects(objects) {
@@ -225,8 +241,10 @@ function onState(now, changed) {
     onState.known = known;
   }
   if (has("jobs")) {
-    const mapping = state.jobs?.explore === "running";
+    const mapping = state.jobs?.explore === "running" || state.jobs?.collect_point === "running";
     if (!mapping && onState.mapping) again = true;
+    showMission(state.mission);
+    if (chosen) showChosen();
     onState.mapping = mapping;
   }
   if (["mission", "localization", "jobs", "estop", "paused"].some(has)) showObjective();
@@ -298,7 +316,7 @@ for (const b of $("looker").children) {
     if (vla && state.vla && !state.vla.url) toast("Set the VLA’s address first (under Driving). Until then the explorer looks.");
   };
 }
-$("cancel").onclick = () => tell(() => call("cancel"));
+$("cancel").onclick = () => tell(() => state.jobs?.collect_point === "running" ? call("halt", { name: "collect_point" }) : call("cancel"));
 $("estop").onclick = () => {
   if (state.estop && !confirm("Release the stop? The robot can move again.")) return;
   tell(() => call("estop", { on: !state.estop }));
@@ -318,6 +336,7 @@ $("start-map").onclick = () => tell(async () => {
 });
 $("explore").onclick = () => tell(async () => {
   if (state.jobs?.explore === "running") return call("halt", { name: "explore" });
+  if (state.jobs?.collect_point === "running") throw Object.assign(new Error("It is collecting data: cancel that first"), { status: 409 });
   // robot and mapping have a map already: explore goes on with it
   if (state.jobs?.robot !== "running" && state.jobs?.mapping !== "running") {
     await call("run", { name: "robot" });

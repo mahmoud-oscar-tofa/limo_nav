@@ -50,6 +50,9 @@ main { flex: 1; min-height: 0; display: grid; }
 #picked-photo { flex: 0 0 100%; min-width: 0; height: 200px; object-fit: contain; }
 #picked-no-photo { flex: 0 0 100%; color: var(--soft); }
 #picked-path { color: var(--soft); }
+#collect { flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#collect input { width: 56px; }
+#collect #collect-name { flex: 1 1 100%; }
 #objective { font-weight: 600; max-width: 46ch; }
 
 aside { overflow-y: auto; border-left: 1px solid var(--line); background: var(--card); }

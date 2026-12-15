@@ -9,7 +9,8 @@ setup(
     data_files=[
         ('share/ament_index/resource_index/packages', ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
-        ('lib/' + package_name, ['scripts/record_demo.py', 'scripts/check_bag.py', 'scripts/collect.py']),
+        ('lib/' + package_name, ['scripts/record_demo.py', 'scripts/check_bag.py', 'scripts/collect.py',
+                                  'scripts/collect_point.py']),
     ],
     install_requires=['setuptools'],
     zip_safe=True,

@@ -22,12 +22,13 @@ def test_episode_folder_and_index(tmp_path):
     for k in range(20):                                         # 20 odometry poses at 20 Hz
         ep.pose(k * 0.05, (k * 0.01, 0.0, 0.0), (1.0 + k * 0.01, 2.0, 0.5), 0.2, 0.0)
     saved = [ep.frame(k * 0.1, b'\xff\xd8jpeg', (320.0, 240.0, 0.9) if k % 2 else None) for k in range(10)]
-    assert saved == [k % 3 == 0 for k in range(10)]            # rate 4: not closer than 0.25 s
+    assert [k for k in range(10) if saved[k]] == [0, 3, 5, 8]   # rate 4: due at 0, 0.25, 0.5 and 0.75 s
     index = ep.finish('ARRIVED', True)
     meta = json.load(open(os.path.join(ep.dir, 'meta.json')))
     assert meta['result'] == 'ARRIVED' and meta['frames'] == sum(saved) and meta['poses'] == 20
     with open(os.path.join(ep.dir, 'frames.csv')) as f:
         rows = list(csv.DictReader(f))
+    assert float(rows[0]['map_x']) == 1.19                      # each frame with where the robot was
     assert len(rows) == sum(saved) and os.path.isfile(os.path.join(ep.dir, 'frames', rows[0]['file']))
     with open(index) as f:
         row = list(csv.DictReader(f))[0]

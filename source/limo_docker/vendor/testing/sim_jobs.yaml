@@ -193,6 +193,16 @@ jobs:
       ros2 run demo_recording collect.py --target {target} --mode {mode} --rate {rate} --timeout {timeout}
       --out "$LIMO_DATA/demos" --ros-args -p use_sim_time:=true
 
+  collect_point:
+    kind: task
+    needs: [robot]
+    doc: "LightNav-0 training data of one point: drives up to x, y (m on the map; object = the nearest <target>) angles x rounds times, each time from another side, with <rate> frames/s and the position; saved in $LIMO_DATA/demos"
+    params: {x: object, y: object, target: chair, angles: "8", rounds: "3", distance: "2.0", stop: "0.5", rate: "4", speed: "0.3"}
+    cmd: >-
+      ros2 run demo_recording collect_point.py --x {x} --y {y} --target {target} --angles {angles} --rounds {rounds}
+      --distance {distance} --stop {stop} --rate {rate} --speed {speed}
+      --out "$LIMO_DATA/demos" --ros-args -p use_sim_time:=true
+
   find:
     kind: task
     doc: give the running mission a target class to search for and guide to

@@ -63,9 +63,14 @@ class Missions:
         return {"sent": said, "starting": True}
 
     def _halt_explore(self) -> None:
-        """explore and a mission would send Nav2 goals against each other."""
-        if self.jobs and self.jobs.states().get("explore") == "running":
-            self.jobs.halt("explore")
+        """explore (or collect_point) and a mission would send Nav2 goals against each other."""
+        for name in self._driving_jobs():
+            self.jobs.halt(name)
+
+    def _driving_jobs(self) -> list:
+        """The running jobs that send Nav2 goals themselves."""
+        states = self.jobs.states() if self.jobs else {}
+        return [n for n in ("explore", "collect_point") if states.get(n) == "running"]
 
     def _start_and_send(self, pending: dict, key: str, text: str) -> None:
         try:
@@ -214,7 +219,7 @@ class Missions:
         error, or pending true until it is there. None for no path."""
         state = self._state()
         driving = (state not in STARTING and state not in OPEN) or \
-            bool(self.jobs and self.jobs.states().get("explore") == "running")
+            bool(self._driving_jobs())
         if driving:
             self._driving_since = self._driving_since or time.monotonic()
             try:

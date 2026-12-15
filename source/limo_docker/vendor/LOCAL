@@ -8,6 +8,7 @@ ws/src/target_search
 ws/src/mission_control
 ws/src/speech_command
 ws/src/lightnav_robot
+ws/src/demo_recording
 server
 testing/sim_jobs.yaml
 testing/scripts/run_sim.sh

@@ -15,7 +15,7 @@ phone / laptop ──HTTP :8000 (the only open port)──►  container "limo"
                                   container "limo_driver" (limo-lab image): base, LiDAR, IMU
                                   container "limo_camera": depth camera (Orbbec Dabai DC1)
                                   container "limo_discovery": Fast DDS discovery server
-  LightNav-0 (lightnav-serve) on a GPU host on the Wi-Fi ◄── ws ── vln_client (in "limo"), LIGHTNAV_URL
+  container "limo_vla" (LightNav-0 on the robot's GPU), or a GPU host ◄── ws ── vln_client (in "limo"), LIGHTNAV_URL
 ```
 
 Only port 8000 is published. ROS 2 / DDS, the discovery server and the drivers talk on the
@@ -23,10 +23,23 @@ compose network `ros`, which is `internal` (nothing in or out of the robot); onl
 `ui` for its port and the LightNav-0 server. So laptop ROS tools (rviz, `ros2 topic`) do not see the
 robot any more, and UDP robot discovery is off: clients use the address (`--url`).
 
-LightNav-0 does not run on the robot: about 10 GB of bf16 weights against the Orin Nano's 8 GB, and
-its server image is built for x86 datacenter GPUs. The robot runs its client side (`vln_client`,
-`vln_mpc`); set `LIGHTNAV_URL=ws://<gpu-host>:8051` in `.env` to use it. Without it the mission
-drives the last metres to an object with Nav2 instead.
+### The VLA on the robot
+
+`setup.sh` also builds and starts LightNav-0 in the container `limo_vla` (`vla/`). The original needs 10 GB
+and vLLM, which does not exist for JetPack 5. Here llama.cpp runs a version quantized to about 3 bits
+(`Q3_K_L`, 2.4 GB, plus 0.8 GB for the vision part, which stays at 16 bits) on the robot's GPU; LightNav-0's own
+code does the rest, so the protocol is the same.
+
+- **First time:** about an hour of compiling, 16 GB of free disk and a 3.3 GB download into `data/models`.
+- **Memory:** it needs about 4.5 GB next to SLAM, Nav2 and the detector, which is tight in 8 GB. Swap helps:
+  `sudo fallocate -l 8G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile`
+  (on the NVMe, not an SD card). If memory runs out, the VLA is stopped first and the robot goes on
+  without it. `VLA_MODEL=Q3_K_S` in `.env` takes 0.35 GB less, `Q4_K_M` 0.3 GB more.
+- **Speed:** expect an answer every 2 to 4 s (an estimate, not measured), so it drives in short stretches.
+  `docker compose logs vla` shows the real times. `sudo nvpmodel -m 0 && sudo jetson_clocks` gives full speed.
+- **Leave it out:** `LIMO_VLA=off` in `.env`. **On a faster computer:** `LIGHTNAV_URL=ws://<gpu-host>:8051`.
+
+Without an answer the mission drives the last metres to an object with Nav2 instead.
 
 ## The web page
 
@@ -51,8 +64,8 @@ does. What the robot is doing stands at the top, next to whether it knows where 
 **Explorer or VLA.** *Explorer* drives along the edges of the known map and past floor the camera has not
 seen. *VLA* gives LightNav-0 the words ("Find the red backpack, go to it and stop.") and lets it drive. If it
 does not answer, or ends somewhere else, the explorer takes over. Things YOLO has no class for ("fire
-extinguisher") always need the VLA. It runs on a GPU computer, not on the robot: give its address under
-*Driving* or as `LIGHTNAV_URL`.
+extinguisher") always need the VLA. It runs on the robot (see *The VLA on the robot*), or on a faster computer:
+give its address under *Driving* or as `LIGHTNAV_URL`.
 
 **Map.** It shows the points the LiDAR measured on the walls; no lines are drawn through them, so you can see how well
 the live LiDAR fits. Tables, chairs and boxes are left out, while Nav2 still drives around them and the robot uses them
@@ -304,7 +317,9 @@ To change a job without rebuilding: `cp jobs.yaml data/`, edit `data/jobs.yaml`,
 | `LIMO_NAME` | hostname | the name laptops see |
 | `ROS_DOMAIN_ID` | 0 | must match the base driver |
 | `LIMO_PORT` | 8000 | the robot's one open port: app, API, STOP page |
-| `LIGHTNAV_URL` | — | `ws://<gpu-host>:8051` (lightnav-serve); empty = Nav2 does the final approach |
+| `LIGHTNAV_URL` | `ws://vla:8051` on a Jetson | or `ws://<gpu-host>:8051` (lightnav-serve); empty = Nav2 does the final approach |
+| `LIMO_VLA` | — | `off`: do not build and run the VLA on the robot |
+| `VLA_MODEL` | `Q3_K_L` | `Q3_K_S` (least memory), `Q4_K_M` (most exact) |
 | `CAMERA_POSE` | `0.170 0 0.190 0 0 0` | where the camera sits: `base_footprint -> camera_link`, x y z (m) yaw pitch roll (rad) |
 | `CAMERA_TF` | `auto` | `auto`: that transform only if the robot's description has no `camera_link`; `on`, `off` |
 | `CAMERA_LAUNCH` | `dabai.launch.py` | Orbbec launch file (another Orbbec camera) |
@@ -359,7 +374,7 @@ stage, to export `yolo26n.onnx`; only the `.onnx` file (10 MB) goes into the rob
 
 Not run yet, neither on the robot nor in the simulation: the web page, the pushed streams, missions without
 a map, the VLA search, tagging, teleport detection, joining maps, the colours and the padding. Their unit tests
-are written but have not been run either.
+are written but have not been run either. The VLA image (`vla/`) has not been built or run.
 
 Camera: the driver at that commit compiles against Jazzy (checked on amd64) and `start.py` was run
 against it with a discovery server like here (TF, start, stop); the image itself and the camera on

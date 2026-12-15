@@ -7,7 +7,8 @@
 # 1. docker compose plugin
 # 2. .env: token, your user id, the robot's ROS settings (/etc/limo/robot.env, like the lab's start.sh)
 # 3. the robot is free: no other lab container holds the driver / discovery server
-# 4. build and start: discovery server, robot drivers (limo-lab image), depth camera, limo server + our stack
+# 4. build and start: discovery server, robot drivers (limo-lab image), depth camera, limo server + our stack,
+#    and on a Jetson the VLA (LightNav-0; the first time about an hour, LIMO_VLA=off in .env leaves it out)
 # 5. check that /odom and /scan reach the limo server (and the camera image: only a warning)
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -107,6 +108,44 @@ if [ ${#stale[@]} -gt 0 ]; then
   echo "  building: ${stale[*]}"
   docker compose build "${stale[@]}"
   for svc in "${stale[@]}"; do mv "$STAMPS/$svc.new" "$STAMPS/$svc"; done   # only after a good build
+fi
+# The VLA: before the start, so that the compiler has the memory and nothing is restarted afterwards.
+# Whatever goes wrong here, the robot starts without it.
+setup_vla() {
+  local release cuda url free
+  url=$(get_env LIGHTNAV_URL)
+  if [ "$(get_env LIMO_VLA)" = off ]; then echo "  vla: off (LIMO_VLA in .env)"; return 1; fi
+  if [ -n "$url" ] && [ "$url" != ws://vla:8051 ]; then echo "  vla: not here, LIGHTNAV_URL is $url"; return 1; fi
+  release=$(sed -n 's/^# R\([0-9]*\).*/\1/p' /etc/nv_tegra_release 2>/dev/null || true)
+  case "$release" in
+    35) cuda=11.4.19 ;;
+    36) cuda=12.2.12 ;;
+    *) echo "  vla: needs a Jetson with JetPack 5 or 6 (found: L4T ${release:-none})"; return 1 ;;
+  esac
+  set_env VLA_CUDA "$cuda"
+  stale=()
+  check_image vla limo_vla:latest vla
+  if [ ${#stale[@]} -gt 0 ]; then
+    if ! docker image inspect limo_vla:latest > /dev/null 2>&1; then
+      free=$(df -BG --output=avail "$(docker info -f '{{.DockerRootDir}}')" | tail -1 | tr -dc 0-9)
+      if [ "${free:-0}" -lt 16 ]; then echo "  vla: needs 16 GB of free disk, there is ${free:-?} GB"; return 1; fi
+      echo "  vla: the first build compiles llama.cpp for the GPU, about an hour"
+    fi
+    docker compose build vla || { echo "  vla: the build failed"; return 1; }
+    mv "$STAMPS/vla.new" "$STAMPS/vla"
+  fi
+  echo "  vla: looking for the model in data/models (the first time it downloads 3.3 GB)"
+  docker compose run --rm --no-deps vla --download || { echo "  vla: the download failed"; return 1; }
+}
+if setup_vla; then
+  set_env COMPOSE_PROFILES vla
+  set_env LIGHTNAV_URL ws://vla:8051
+  [ "$(awk '/^SwapTotal/ {print int($2 / 1048576)}' /proc/meminfo)" -ge 6 ] \
+    || echo "  vla: less than 6 GB of swap. If it stops for lack of memory: README, The VLA on the robot"
+else
+  docker compose --profile vla rm -sf vla > /dev/null 2>&1 || true
+  set_env COMPOSE_PROFILES ''
+  if [ "$(get_env LIGHTNAV_URL)" = ws://vla:8051 ]; then set_env LIGHTNAV_URL ''; fi
 fi
 docker compose up -d            # recreates only the containers whose image or settings changed
 echo "waiting for the server ..."

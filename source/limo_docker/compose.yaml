@@ -6,7 +6,7 @@
 # (http://<robot>:8000/ui/), the app (/app/), the API (/call, /ws, /docs) and the STOP page (/stop). Everything
 # else - ROS 2 / DDS, the Fast DDS discovery server, the camera and base drivers - talks on the
 # private network "ros" (internal: no traffic in or out of the robot). Only "limo" is also on "ui",
-# for its port and for reaching a LightNav-0 server on the Wi-Fi (LIGHTNAV_URL).
+# for its port and for reaching LightNav-0: the service vla below, or a server on the Wi-Fi (LIGHTNAV_URL).
 # Laptop ROS tools (rviz, ros2 topic) therefore no longer see the robot: use the app or the API.
 #
 # Fast DDS discovery server at a fixed address of "ros" (the school Wi-Fi blocks multicast anyway).
@@ -100,7 +100,7 @@ services:
     environment:
       <<: *ros
       LIMO_PORT: 8000                          # inside; the robot's port is the mapping above
-      LIGHTNAV_URL: ${LIGHTNAV_URL:-}          # ws://<gpu-host>:8051 (lightnav-serve); empty = Nav2 approach
+      LIGHTNAV_URL: ${LIGHTNAV_URL:-}          # ws://vla:8051 or ws://<gpu-host>:8051; empty = Nav2 approach
     # no UDP discovery ("limo?" broadcasts): it would need a second open port. Clients use the address.
     command: ["--no-discovery"]
     volumes:
@@ -113,3 +113,24 @@ services:
       - "c 116:* rmw"                          # ALSA sound devices
     stop_signal: SIGINT
     stop_grace_period: 25s                     # jobs get SIGINT, then SIGTERM after 10 s, SIGKILL after 5 more
+
+  # LightNav-0, the VLA, on the robot's own GPU (README: The VLA on the robot). Only with
+  # COMPOSE_PROFILES=vla in .env: setup.sh sets that once the image is built and the model is there.
+  vla:
+    profiles: [vla]
+    build:
+      context: vla
+      args:
+        CUDA_TAG: ${VLA_CUDA:-11.4.19}         # JetPack 5; 12.2.12 for JetPack 6 (setup.sh finds out)
+    image: limo_vla:latest
+    container_name: limo_vla
+    networks: [ui]                             # no port open to the network: only "limo" reaches it
+    runtime: nvidia
+    init: true
+    restart: on-failure:3
+    oom_score_adj: 800                         # out of memory: this one goes, not the driver or Nav2
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      VLA_MODEL: ${VLA_MODEL:-Q3_K_L}
+    volumes:
+      - ./data/models:/models

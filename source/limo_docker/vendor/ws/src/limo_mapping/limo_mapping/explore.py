@@ -31,11 +31,11 @@ Parameters (-1 = the mode's default):
   mode            full | fast
   min_frontier    shortest frontier to go to, m (full 0.3, fast 0.8)
   time_limit      s of exploring before it goes back (full 1800, fast 300)
-  speed           m/s while exploring (full 0.3: a sharper map, fast 0.5)
+  speed           m/s while exploring (full 0.4: a sharper map, fast 0.5)
   robot_radius    m: gaps narrower than twice this are not driven through (0.22)
   approach       m: how far from a frontier the robot may stand (0.6)
   goal_timeout    s for one goal (90)
-  stuck_time      s without getting stuck_distance closer to the goal: stuck (15)
+  stuck_time      s without getting stuck_distance closer to the goal: stuck (10)
   stuck_distance  m (0.15)
   views           also look at floor the camera has not seen, after the frontiers (true)
   return_home     drive back to where it started (true)
@@ -66,8 +66,8 @@ from limo_mapping.scout import Scout
 from limo_mapping.sessions_core import part_of
 
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
-DEFAULTS = {'full': {'min_frontier': 0.3, 'time_limit': 1800.0, 'speed': 0.3, 'spin_at_goals': True},
-            'fast': {'min_frontier': 0.8, 'time_limit': 300.0, 'speed': 0.5, 'spin_at_goals': False}}
+DEFAULTS = {'full': {'min_frontier': 0.3, 'time_limit': 1800.0, 'speed': 0.4, 'spin_at_goals': True, 'min_view': 0.6},
+            'fast': {'min_frontier': 0.8, 'time_limit': 300.0, 'speed': 0.5, 'spin_at_goals': False, 'min_view': 1.5}}
 NORMAL_SPEED = 0.5      # Nav2's speed for everything else (limo_nav2 nav2_params.yaml)
 
 
@@ -91,7 +91,7 @@ class Explorer:
         self.robot_radius = p('robot_radius', 0.22)
         self.approach = p('approach', 0.6)
         self.goal_timeout = p('goal_timeout', 90.0)
-        self.stuck_time = p('stuck_time', 15.0)
+        self.stuck_time = p('stuck_time', 10.0)
         self.stuck_distance = p('stuck_distance', 0.15)
         self.return_home = p('return_home', True)
         self.turn_in_place = p('turn_in_place', False)
@@ -102,7 +102,7 @@ class Explorer:
         self.paused = False
         self.lost = False           # carried away, and the robot does not know where it is yet
         self.scout = Scout(robot_radius=self.robot_radius, approach=self.approach,
-                           min_frontier=self.min_frontier, views=p('views', True))
+                           min_frontier=self.min_frontier, min_view=d['min_view'], views=p('views', True))
         self.padding, self.min_gap = 0.0, 0.0
         self.looked_at = 0.0
         n.create_subscription(OccupancyGrid, '/map', self.on_map, LATCHED)
@@ -229,7 +229,7 @@ class Explorer:
                 self.cancel()
                 return 'timeout'
             if done_early and time.monotonic() > check_at:
-                check_at = time.monotonic() + 2.0
+                check_at = time.monotonic() + 0.5
                 if done_early():
                     self.cancel()
                     return 'early'
@@ -328,7 +328,9 @@ class Explorer:
                 what = f'frontier {f.gain:.1f} m long' if f.kind == 'frontier' else f'{f.gain:.1f} m² for the camera'
                 say(f'goal {goals}: {what} at ({f.cx:.2f}, {f.cy:.2f}), {f.path:.1f} m away')
                 self.nav.goToPose(self.goal(f.x, f.y, f.yaw))
-                early = (lambda: self.explored(f.cx, f.cy)) if f.kind == 'frontier' else None
+                # no need to go all the way: the edge is mapped, or the camera saw most of it in passing
+                early = (lambda: self.explored(f.cx, f.cy)) if f.kind == 'frontier' else \
+                    (lambda: self.scout.left(self.grid(), f) < 0.4 * f.gain)
                 outcome = self.run_task(self.goal_timeout, early, target=(f.x, f.y))
                 if outcome in ('failed', 'timeout', 'stuck'):
                     self.scout.failed(f)
@@ -340,7 +342,7 @@ class Explorer:
                     reached += 1
                     self.scout.reached(f)
                     if f.kind == 'view':        # stand still: the detector runs a few times a second
-                        self.wait(lambda: False, 1.5)
+                        self.wait(lambda: False, 1.0)
                     if self.spin_at_goals:
                         self.turn_around()
                     if f.kind == 'frontier':

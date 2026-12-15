@@ -21,7 +21,7 @@ mission_control:
     camera_offset: 0.17        # m, camera ahead of base_link
     approach_timeout: 30.0     # s
     use_vln: true              # LightNav-0 final approach; false or silent -> Nav2 approach
-    vln_wait: 12.0             # s its first answer may take while it is connected (3 s without a server)
+    vln_wait: 20.0             # s its first answer may take while it is connected (3 s without a server)
     vla_search_time: 120.0     # s LightNav-0 gets to find the object by itself, then the robot explores
     tag_range: 0.7             # m: an object on the map this close to what was found is the same one
     min_gap: 0.25              # m, front edge to object: the collision monitor stops at 0.20 m

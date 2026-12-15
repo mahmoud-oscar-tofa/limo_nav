@@ -63,6 +63,7 @@ import array
 import json
 import os
 import sys
+import time
 
 import numpy as np
 import rclpy
@@ -113,6 +114,7 @@ class LiveMap(Node):
         self.robot_at = (0.0, 0.0)
         self.robot_radius = p('robot_radius', 0.22).value     # m: half the LIMO's diagonal, + 2 cm
         self.header = None
+        self.last_grid, self.last_map = None, 0.0       # the last /map it worked on, and when
         self.push = False                   # the distance to walls is 0: it may push things
         self.dirty = False
         self.scans = 0
@@ -149,6 +151,12 @@ class LiveMap(Node):
     def on_map(self, msg):
         i = msg.info
         grid = Grid(i.resolution, i.origin.position.x, i.origin.position.y, i.width, i.height)
+        # mapping sends one every second, and finding the walls is slow: every second one will do,
+        # unless the map grew
+        now = time.monotonic()
+        if self.live.grid is not None and grid.same(self.last_grid) and now - self.last_map < 1.8:
+            return
+        self.last_grid, self.last_map = grid, now
         data = np.asarray(msg.data, dtype=np.int8).reshape(i.height, i.width)
         walls = None
         if wall_points is not None:

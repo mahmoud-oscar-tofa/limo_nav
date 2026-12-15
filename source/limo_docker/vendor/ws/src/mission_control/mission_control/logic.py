@@ -83,7 +83,7 @@ def ahead(costmap, pose, front=0.161, default=0.6, reach=1.5, step=0.05):
     return pose[0] + d * math.cos(pose[2]), pose[1] + d * math.sin(pose[2])
 
 
-def vln_silence(now, start, heard, status, wait, gap=5.0):
+def vln_silence(now, start, heard, status, wait, gap=9.0):
     """Why LightNav-0, given its instruction at start, is not worth waiting for any longer, or ''.
 
     heard: when its last answer came (None: none yet); status: vln_client's IDLE, RUNNING or ERROR.
@@ -91,7 +91,7 @@ def vln_silence(now, start, heard, status, wait, gap=5.0):
     first one may take `wait` s. IDLE means that no server address is set."""
     if heard is not None:
         return f'has not answered for {now - heard:.0f} s' if now - heard > gap else ''
-    limit = {'RUNNING': wait, 'ERROR': gap}.get(status, 3.0)
+    limit = {'RUNNING': wait, 'ERROR': 5.0}.get(status, 3.0)
     if now - start <= limit:
         return ''
     return {'RUNNING': f'did not answer in {wait:.0f} s', 'ERROR': 'cannot be reached'}.get(

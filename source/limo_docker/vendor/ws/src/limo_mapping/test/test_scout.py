@@ -47,6 +47,15 @@ def test_a_mapped_room_is_looked_at_once():
     assert all(sum(math.dist(a, b) < 0.4 for b in spots) <= s.max_visits for a in spots)
 
 
+def test_a_view_goal_has_nothing_left_once_it_was_looked_at():
+    cells, m, rw, rh = room()
+    grid, s = grid_of(cells), Scout()
+    goal = s.next(grid, (*centre(m, rw, rh), 0.0))
+    assert goal.kind == 'view' and abs(s.left(grid, goal) - goal.gain) < 0.1 * goal.gain
+    s.look(grid, (goal.x, goal.y, goal.yaw))
+    assert s.left(grid, goal) < 0.4 * goal.gain
+
+
 def test_what_was_seen_moves_along_when_the_map_grows():
     cells, m, rw, rh = room()
     s, x, y = Scout(), *centre(m, rw, rh)

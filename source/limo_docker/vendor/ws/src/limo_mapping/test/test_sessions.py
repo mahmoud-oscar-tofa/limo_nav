@@ -103,6 +103,16 @@ def test_new_ground_is_not_lost():
     assert not any(c.update(Layer(known, RES, 0.0, 0.0), pts, pose)[1] for _ in range(5))
 
 
+def test_beams_through_a_wall_do_not_fit():
+    g = l_room()
+    walls = Layer(np.where(g >= 65, g, -1).astype(np.int8), RES, 0.0, 0.0)      # the walls, all else unknown
+    real, believed = (2.6, 3.5, 0.3), (2.6, 3.5, 0.3 + math.radians(40))
+    pts = scan_points(*raycast(g, real), 0.05, 8.0)
+    c = FitCheck()
+    assert c.fit(walls, pts, real) > 0.5
+    assert c.fit(walls, pts, believed) < 0.3
+
+
 def drawn_twice(room, t):
     """room, and once more at t on top of it: what SLAM makes of a pose that is wrong by t."""
     twice = Layer(room.grid.copy(), RES, 0.0, 0.0)

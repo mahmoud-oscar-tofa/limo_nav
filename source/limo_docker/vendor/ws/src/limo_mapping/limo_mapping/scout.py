@@ -154,6 +154,16 @@ class Scout:
                                     x + math.cos(yaw), y + math.sin(yaw)))
         return best[1] if best else None
 
+    def left(self, grid, goal, rays=48):
+        """m2 of floor the camera would still see for the first time from a view goal."""
+        self._fit(grid)
+        step = 2 * math.pi / rays
+        width = max(1, round(self.fov / step))
+        angles = goal.yaw + (np.arange(width) - (width - 1) / 2) * step
+        rows, cols, visible = self._rays(grid, goal.x, goal.y, angles)
+        new = grid.free & ~self.seen
+        return float(((visible & new[rows, cols]) * np.arange(0.3, self.see_range, grid.res)).sum() * grid.res * step)
+
     # -------------------------------------------------- how it went
 
     def reached(self, goal):

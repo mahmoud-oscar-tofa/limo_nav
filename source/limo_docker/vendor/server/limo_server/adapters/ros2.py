@@ -26,6 +26,7 @@ from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry, Path
 from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
 from rcl_interfaces.srv import GetParameters, SetParameters
+from rclpy.duration import Duration
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from nav_msgs.msg import OccupancyGrid
@@ -221,11 +222,12 @@ class Ros2Adapter(RobotAdapter):
 
     def laser_pose(self, frame: str, sensor_frame: str, stamp: float) -> dict:
         # at the scan's own time, so the scan lines up with the map even while the robot turns;
-        # the latest transform when that time is not in the buffer (yet)
+        # that transform comes a few ms after the scan: wait for it. The latest one (a little turned
+        # against the scan) only when it does not come
         t = None
-        for when in (Time(nanoseconds=int(stamp * 1e9)), Time()):
+        for when, wait in ((Time(nanoseconds=int(stamp * 1e9)), 0.15), (Time(), 0.0)):
             try:
-                t = self._tf.lookup_transform(frame, sensor_frame, when)
+                t = self._tf.lookup_transform(frame, sensor_frame, when, timeout=Duration(seconds=wait))
                 break
             except TransformException as e:
                 err = e

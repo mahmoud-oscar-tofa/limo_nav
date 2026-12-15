@@ -40,6 +40,14 @@ def test_bias_learned_while_still_and_removed():
     assert abs(est.yaw) < 1e-4
 
 
+def test_turned_by_hand_while_the_wheels_stand_still():
+    est = GyroOdom()
+    est.wheels((0.0, 0.0, 0.0), still=True)
+    for _ in range(100):
+        est.gyro(0.8, 0.01)
+    assert abs(est.yaw - 0.8) < 1e-6 and est.bias == 0.0
+
+
 def test_falls_back_to_wheel_heading_without_gyro():
     est = GyroOdom()
     est.wheels((0.0, 0.0, 0.0), still=False)

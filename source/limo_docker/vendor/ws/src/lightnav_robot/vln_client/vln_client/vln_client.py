@@ -24,8 +24,8 @@ OUTPUT_WIDTH = 480
 OUTPUT_HEIGHT = 270
 JPEG_QUALITY = 80
 CONNECT_TIMEOUT_S = 3.0
-RESPONSE_TIMEOUT_S = 3.0
-FIRST_RESPONSE_TIMEOUT_S = 10.0     # LIMO: the model's first inference after a start takes longer
+RESPONSE_TIMEOUT_S = 10.0           # LIMO: on the robot itself (service vla) an answer takes seconds
+FIRST_RESPONSE_TIMEOUT_S = 30.0     # LIMO: the model's first inference after a start takes longer
 RETRY_DELAY_S = 1.0
 
 IDLE = "IDLE"

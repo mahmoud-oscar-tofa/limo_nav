@@ -77,7 +77,7 @@ relocalize likewise reports "ambiguous" instead of turning (`turn_when_ambiguous
 | goes to | every reachable frontier, nearest first, then floor the camera has not seen | the most new map per metre driven first |
 | shortest frontier | 0.3 m | 0.8 m |
 | at each goal | a full turn, only with `turn_in_place` | none |
-| speed | 0.3 m/s (sharper map) | 0.5 m/s |
+| speed | 0.4 m/s (sharper map) | 0.5 m/s |
 | stops | when no reachable frontier is left (or 30 min) | the same, or after 5 min |
 
 Not the same spot twice: `scout.py` remembers what the camera has seen, where the robot has been and which goals

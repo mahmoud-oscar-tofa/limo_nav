@@ -120,7 +120,8 @@ class FitCheck:
     JumpDetector only notices a sudden change. A robot that is turned slowly by hand, or whose wheels
     slip, gets a wrong pose bit by bit, and SLAM then draws the room a second time, turned. So every
     scan is compared with the last map it did fit (trusted), not with the newest one: that may have
-    the wrong scans in it already. Points where that map is unknown do not count: new ground.
+    the wrong scans in it already. Points where that map is unknown do not count: new ground. Unless the
+    beam had to go through a wall to get there: such a point does not fit.
 
     A pose close by that fits clearly better (`better`) counts as a misfit as well, however well the
     current one still does: near is then that pose, where the difference to the map is smallest."""
@@ -148,9 +149,23 @@ class FitCheck:
         r = np.floor((p[:, 1] - m.oy) / m.res).astype(np.int64)
         ok = (c >= 0) & (c < m.w) & (r >= 0) & (r < m.h)
         ok[ok] = m.known[r[ok], c[ok]]
-        if ok.sum() < self.min_known * len(points):
+        behind = int(self.through_wall(m, pose, p[~ok]).sum())
+        if ok.sum() + behind < self.min_known * len(points):
             return None
-        return float(m.close[r[ok], c[ok]].mean())
+        return float(m.close[r[ok], c[ok]].sum() / (ok.sum() + behind))
+
+    @staticmethod
+    def through_wall(m, pose, p, margin=0.3):
+        """For each point p: does the beam from pose to it cross an occupied cell, more than margin before
+        its end (closer is only a pose that is a little off)?"""
+        dx, dy = p[:, 0] - pose[0], p[:, 1] - pose[1]
+        far = np.maximum(np.hypot(dx, dy), 1e-6)
+        d = np.arange(0.15, max(far.max(initial=0.0) - margin, 0.0), m.res / 2)
+        c = np.floor((pose[0] + (dx / far)[:, None] * d - m.ox) / m.res).astype(np.int64)
+        r = np.floor((pose[1] + (dy / far)[:, None] * d - m.oy) / m.res).astype(np.int64)
+        on = (c >= 0) & (c < m.w) & (r >= 0) & (r < m.h) & (d < far[:, None] - margin)
+        on[on] = m.grid[r[on], c[on]] >= OCC
+        return on.any(axis=1)
 
     def closest(self, layer, points, pose):
         """The pose up to 0.6 m and 12 deg from this one where points fit layer best."""

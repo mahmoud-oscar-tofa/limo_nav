@@ -29,18 +29,20 @@ def offset(fused, wheel):
 class GyroOdom:
     """Feed it gyro rates and wheel poses as they arrive; pose() is the fused (x, y, yaw)."""
 
-    def __init__(self, bias_gain=0.01, max_bias=0.05):
+    def __init__(self, bias_gain=0.01, max_bias=0.05, turned=0.06):
         self.x = self.y = self.yaw = 0.0
         self.bias = 0.0              # gyro rate measured while standing still (real gyros drift)
         self.bias_gain = bias_gain   # per gyro sample: about 1 s to settle at 100 Hz
         self.max_bias = max_bias
+        self.turned = turned         # rad/s: faster than this is no drift, also with the wheels still
         self.wheel = None            # last wheel pose
         self.yaw_at_wheel = 0.0      # fused yaw at that wheel pose
         self.still = True
 
     def gyro(self, rate, dt):
-        if self.still:
-            # wheels not moving: whatever the gyro says is its bias, and the heading stays put
+        if self.still and abs(rate - self.bias) <= self.turned:
+            # nothing moves: whatever the gyro says is its bias, and the heading stays put. A faster
+            # turn with the wheels still is somebody turning the robot by hand: that one counts
             self.bias += self.bias_gain * (rate - self.bias)
             self.bias = max(-self.max_bias, min(self.max_bias, self.bias))
             return

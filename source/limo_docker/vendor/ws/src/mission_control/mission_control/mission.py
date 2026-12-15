@@ -118,7 +118,7 @@ class MissionControl:
             'keep_up_stop': 1.5, 'keep_up_resume': 1.0, 'realert_period': 10.0, 'user_timeout': 1.0,
             'turn_and_check': False, 'check_every': 3.0,
             'arrive_distance': 0.5, 'camera_offset': 0.17, 'approach_timeout': 30.0,
-            'use_vln': True, 'vln_wait': 12.0, 'min_gap': 0.25, 'low_gap': 0.45,
+            'use_vln': True, 'vln_wait': 20.0, 'min_gap': 0.25, 'low_gap': 0.45,
             'vla_search_time': 120.0,         # s LightNav-0 gets to find the object by itself
             'tag_range': 0.7,     # m: an object on the map this close to what was found is the same one
             'idle_after': 5.0,

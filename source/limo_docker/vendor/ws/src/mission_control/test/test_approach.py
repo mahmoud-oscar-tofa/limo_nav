@@ -26,3 +26,11 @@ def test_spread_skips_poses_next_to_failed_ones():
     assert [p[1:3] for p in got] == [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0)]
     again = spread(poses, (2.0, 0.0), tried=[poses[0]], count=1)
     assert again[0][1:3] == (-1.0, 0.0)
+
+
+def test_padding_keeps_the_goal_away_from_walls():
+    cm = grid(walls=[(x / 10, 1.0) for x in range(-30, 30)])
+    obj = {'x': 0.0, 'y': 0.0, 'size': 0.4}
+    tight, roomy = approach_poses(cm, obj), approach_poses(cm, obj, padding=0.2)
+    assert 0 < len(roomy) < len(tight)
+    assert max(y for _, _, y, _ in roomy if y < 1.0) < max(y for _, _, y, _ in tight if y < 1.0)

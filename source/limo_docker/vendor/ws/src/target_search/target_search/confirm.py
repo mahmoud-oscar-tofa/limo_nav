@@ -2,10 +2,15 @@
 `needed` of the last `window` detection frames (fixed values: 0.5, 5 of 10)."""
 from collections import deque
 
+from object_detection.color import of_detection, same
 
-def frame_has(detections, target_class, min_confidence):
-    """True if a vision_msgs/Detection2DArray contains the target class with enough confidence."""
+
+def frame_has(detections, target_class, min_confidence, color=''):
+    """True if a vision_msgs/Detection2DArray contains the target class with enough confidence, and
+    (color given) in about that colour."""
     for det in detections.detections:
+        if color and not same(of_detection(det), color):
+            continue
         for result in det.results:
             if result.hypothesis.class_id == target_class and result.hypothesis.score >= min_confidence:
                 return True

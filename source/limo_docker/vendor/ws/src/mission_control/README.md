@@ -1,6 +1,34 @@
 # mission_control (T9, T10)
 
-The mission: "find the <object>" → search → come back to the user → guide them to the object.
+## Find it, tag it, come back (what the page and the app send)
+
+`/mission/find`, JSON `{"class": "backpack", "color": "red", "vla": false, "home": true}`. Works with or without
+a saved map (`map:=new`).
+
+```
+IDLE → COMMAND → SEARCH ───→ LOCALIZE → TAG → HOME → ARRIVED (result FOUND)
+          │        ↑ silent, or the wrong thing
+          ├→ VLA_SEARCH
+          └→ DRIVE → CHECK (one on the map already: is it still there?)
+```
+
+| State | Does |
+| --- | --- |
+| VLA_SEARCH | LightNav-0 gets "Find the red backpack, go to it and stop." and drives. The detector decides; for a thing it has no class for, the model's stop flag does. No answer (`vln_wait`, 12 s), not found in `vla_search_time` (120 s) or the wrong thing: SEARCH |
+| TAG | the object the detector put on the map within `tag_range` (0.7 m), else a tag of its own on `/objects/tag` |
+| HOME | Nav2 to where the command was given. Carried away and not joined to that map yet: explores until it is |
+
+`/mission/goto`, JSON `{"class": "backpack", "color": "red"}` (the nearest on the map), `{"id", "x", "y", ...}` or a bare
+`{"x", "y"}`, then drives there: DRIVE → APPROACH → ARRIVED. `/nav/padding` (Float32) is the distance Nav2 keeps; goals
+next to an object are chosen with it.
+
+While the robot does not know where it is (`/localization/status`), a mission holds, then goes on.
+
+## Find it, fetch the user, guide them (T9 / T10)
+
+The original mission, with `guide_user: true` and a plain class on `/mission/target_class`:
+"find the <object>" → search → come back to the user → guide them to the object. (Without `guide_user`
+that topic finds the object and stays next to it.)
 
 ```
 IDLE → COMMAND → SEARCH → LOCALIZE → RETURN → ALERT → GUIDE → APPROACH → ARRIVED → IDLE

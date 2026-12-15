@@ -33,3 +33,12 @@ def test_old_frames_drop_out():
     for _ in range(10):
         c.add(False)
     assert not c.add(True)      # the 4 early hits are out of the window
+
+
+def test_colour_must_fit():
+    msg = frame('backpack', 0.8)
+    h = ObjectHypothesisWithPose()
+    h.hypothesis.class_id = 'color:red'
+    msg.detections[0].results.append(h)
+    assert frame_has(msg, 'backpack', 0.5, 'red') and frame_has(msg, 'backpack', 0.5)
+    assert not frame_has(msg, 'backpack', 0.5, 'blue')

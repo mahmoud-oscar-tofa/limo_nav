@@ -12,7 +12,8 @@
   The weights come from the Hugging Face cache (the robot image downloads them while it is built).
 - Typed commands: /speech/text (std_msgs/String) goes through the same parser (the app's text box).
 
-Out: /mission/instruction (the transcript), /mission/target_class (a demo class) for a known object;
+Out: /mission/instruction (the transcript) and, for a known object, /mission/find ("find the red cup":
+look for it, tag it, come back) or /mission/goto ("go to the red cup": one on the map);
 unknown.wav for a command about an object not in targets.yaml, repeat.wav for an empty transcript;
 /speech/heard (JSON {"text", "result", "class", "source": "mic" | "text"}) for the UI.
 """
@@ -31,7 +32,7 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from std_msgs.msg import String
 
-from speech_command.parse import DEFAULT_TARGETS, parse
+from speech_command.parse import DEFAULT_TARGETS, color, parse, wants_to_go
 from speech_command.transcribe import Transcriber
 from speech_command.vad import RATE, Vad
 
@@ -54,7 +55,8 @@ class SpeechCommand(Node):
         self.vad = Vad(factor=p('vad_factor', 3.0).value, min_rms=p('vad_min_rms', 0.01).value,
                        silence=p('silence', 0.8).value, max_len=p('max_len', 6.0).value)
         self.instruction_pub = self.create_publisher(String, '/mission/instruction', 10)
-        self.target_pub = self.create_publisher(String, '/mission/target_class', 10)
+        self.find_pub = self.create_publisher(String, '/mission/find', 10)
+        self.goto_pub = self.create_publisher(String, '/mission/goto', 10)
         self.heard_pub = self.create_publisher(String, '/speech/heard', 10)
         self.create_subscription(String, '/speech/text', self.on_text, 10)
         self.transcribe = None
@@ -112,8 +114,10 @@ class SpeechCommand(Node):
                                                        'source': source})))
         if result == 'target':
             self.instruction_pub.publish(String(data=text))
-            self.target_pub.publish(String(data=cls))
-            self.get_logger().info(f'target "{cls}"')
+            go = wants_to_go(text)
+            (self.goto_pub if go else self.find_pub).publish(
+                String(data=json.dumps({'class': cls, 'color': color(text)})))
+            self.get_logger().info(f'{"go to" if go else "find"} "{color(text)} {cls}"')
         elif result == 'unknown':
             self.get_logger().warn(f'"{text}": not an object I know')
             self.play('unknown.wav')

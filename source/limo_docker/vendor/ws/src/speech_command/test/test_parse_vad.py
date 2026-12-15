@@ -1,6 +1,6 @@
 import numpy as np
 
-from speech_command.parse import parse
+from speech_command.parse import color, parse, wants_to_go
 from speech_command.vad import RATE, Vad
 
 
@@ -37,3 +37,15 @@ def test_vad_cuts_one_utterance():
                 got.append(out)
     assert len(got) == 1
     assert 1.2 <= len(got[0]) / RATE <= 2.5          # the voice + pre-roll + 0.8 s of silence
+
+
+def test_go_to_is_not_find():
+    assert wants_to_go('Go to the red chair') and wants_to_go('drive to my bag')
+    assert not wants_to_go('find the red chair')
+    assert not wants_to_go('find the chair and go to it')
+
+
+def test_colour():
+    assert color('Find the RED backpack!') == 'red'
+    assert color('the gray cup') == 'grey'
+    assert color('find the cup') == ''

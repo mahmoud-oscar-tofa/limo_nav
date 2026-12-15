@@ -1,6 +1,14 @@
 """Mission control (T9, T10): the state machine that runs a whole "find the <object>" mission.
 
-"Find the <class>" (/mission/target_class):
+"Find the red backpack and come back" (/mission/find, what the app sends; JSON {"class"[, "color",
+"vla"]}): works with or without a saved map, the room may be unknown.
+  IDLE -> COMMAND -> SEARCH -> LOCALIZE -> TAG -> HOME -> ARRIVED: explore until the first object that
+  fits is seen, put it on the map, drive back to where the command was given. One that is on the map
+  already is checked first (DRIVE -> CHECK). With "vla": true, or a thing the detector has no class
+  for, LightNav-0 does the looking (VLA_SEARCH); silent or at the wrong thing: SEARCH takes over.
+  "Go to the red backpack" (/mission/goto with {"class"[, "color"]}) then drives to what was tagged.
+
+"Find the <class>" (/mission/target_class, plain):
   IDLE -> COMMAND -> DRIVE -> CHECK -> APPROACH -> ARRIVED for one seen before (on the object map,
   nearest first): drive next to it and check with the camera that it is still there. Not there (or
   not reachable): the next one seen before. None (left): SEARCH for it, with the detector more
@@ -10,12 +18,15 @@
   -> GUIDE -> APPROACH (back to the user, then guide them to the object).
 
 "Go to this object" (/mission/goto, an object picked on the map in the app; JSON {"x", "y"[, "id",
-"class", "z", "size"]}): IDLE -> COMMAND -> DRIVE -> APPROACH -> ARRIVED. DRIVE goes with Nav2 to
-the closest safe pose facing the object (approach.py), trying up to 4 spread-out poses.
+"class", "color", "z", "size"]}): IDLE -> COMMAND -> DRIVE -> APPROACH -> ARRIVED. DRIVE goes with Nav2
+to the closest safe pose facing the object (approach.py), trying up to 4 spread-out poses.
 
-APPROACH (both missions): LightNav-0 drives the last metres (vln/instruction + mpc/enable). If it
-does not answer within vln_wait s, or ends without getting the robot closer, Nav2 drives to the
-closest safe pose instead: the mission still ends next to the object.
+APPROACH: LightNav-0 drives the last metres (vln/instruction + mpc/enable). If it does not answer
+(vln/status says how long that is worth waiting for: vln_wait while it is connected or connecting),
+or ends without getting the robot closer, Nav2 drives to the closest safe pose instead: the mission
+still ends next to the object.
+
+A new command is taken in IDLE, ARRIVED and FAILED; while a mission runs, cancel it first.
 
 Runs as one loop on a nav2_simple_commander BasicNavigator node. Every wait spins that node, so the
 subscriptions (target class, target pose, user distance, VLN response) stay up to date. Each state
@@ -29,6 +40,10 @@ mission_timeout s (back to the start). A target already on the object map (objec
 Pause (/safety/pause, from the test client): twist_mux already holds Nav2 and the VLN; the mission
 also stops its Nav2 task and the VLN, waits, and then runs the state it was in again (the search
 goes on from the same point).
+
+Carried away (limo_mapping sessions / relocalize): the same, until the robot knows where it is. When
+it was mapping a piece apart and that piece is joined to the map (/map/event), the places the mission
+remembers move with it.
 """
 import json
 import math
@@ -50,12 +65,15 @@ from std_msgs.msg import Bool, Empty, Float32, String
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from mission_control.approach import approach_poses, front_gap, gap_needed, spread
-from mission_control.logic import (cost_at, handover_pose, keep_up_wait, known_of_class, mean_position,
-                                   nearest_of_class)
+from limo_mapping.sessions_core import compose, is_far
+from mission_control.logic import (ahead, cost_at, handover_pose, keep_up_wait, known_of_class, mean_position,
+                                   nearest_of_class, nearest_tagged, vln_silence)
+from object_detection.color import of_detection, same
 from target_search.progress import Progress
 from target_search.search import CANCELLED, FOUND, TIMEOUT, TargetSearch, load_points
 
 INSTRUCTION = 'Go to the {} in front and stop.'
+SEARCH_INSTRUCTION = 'Find the {}, go to it and stop.'
 
 
 class Cancelled(Exception):
@@ -70,7 +88,9 @@ class TooLong(Exception):
     """Raised inside any wait once the mission has run for mission_timeout."""
 
 
-ACTIVE = ('COMMAND', 'SEARCH', 'LOCALIZE', 'RETURN', 'ALERT', 'GUIDE', 'DRIVE', 'CHECK', 'APPROACH')
+ACTIVE = ('COMMAND', 'SEARCH', 'VLA_SEARCH', 'LOCALIZE', 'TAG', 'HOME', 'RETURN', 'ALERT', 'GUIDE', 'DRIVE',
+          'CHECK', 'APPROACH')
+OPEN = ('IDLE', 'ARRIVED', 'FAILED')       # a new command is taken
 
 
 class MissionControl:
@@ -88,7 +108,9 @@ class MissionControl:
             'keep_up_stop': 1.5, 'keep_up_resume': 1.0, 'realert_period': 10.0, 'user_timeout': 1.0,
             'turn_and_check': False, 'check_every': 3.0,
             'arrive_distance': 0.5, 'camera_offset': 0.17, 'approach_timeout': 30.0,
-            'use_vln': True, 'vln_wait': 3.0, 'min_gap': 0.25, 'low_gap': 0.45,
+            'use_vln': True, 'vln_wait': 12.0, 'min_gap': 0.25, 'low_gap': 0.45,
+            'vla_search_time': 120.0,         # s LightNav-0 gets to find the object by itself
+            'tag_range': 0.7,     # m: an object on the map this close to what was found is the same one
             'idle_after': 5.0,
             'guide_user': False,  # find: back to the user and guide them (T9/T10), not drive to the object
             'search_conf': 0.25,  # detection score that counts for the target while finding it
@@ -105,10 +127,18 @@ class MissionControl:
 
         self.state = 'IDLE'
         self.target_class = None
-        self.new_target = None
-        self.new_goto = None                   # an object picked on the map: {x, y[, id, class, z, size]}
-        self.goto = None                       # ... of the running mission; None: a find mission
+        self.color = ''                        # of the target; '': any
+        self.request = None                    # the next command: {'kind': 'find' or 'goto', ...}
+        self.goto = None                       # the goto of the running mission; None: a find mission
+        self.home = False                      # find: tag it and come back, instead of driving next to it
+        self.vla = False                       # find: let LightNav-0 do the looking
+        self.found = None                      # find: the object on the map it found
+        self.echoes = []                       # target classes published here, heard back on the same topic
+        self.detectable = None                 # classes the detector knows; None: not heard
+        self.padding = 0.0                     # m, /nav/padding: the distance Nav2 keeps from everything
+        self.redirect = None                   # the state to go on with after the pause that is on now
         self.target_xy = None
+        self.vln_status = ''                   # IDLE, RUNNING or ERROR, from vln/status
         self.vln_heard = None                  # node time of the last vln/response
         self.cancel = False
         self.start_pose = None
@@ -118,7 +148,7 @@ class MissionControl:
         self.search_index = 0
         self.result = None                     # JSON {"target", "result"} of the last mission that ended
         self.deadline = None                   # node time the running mission gives up (FAILED)
-        self.objects = []                      # (class, x, y) of the object map, /objects
+        self.objects = []                      # the object map, /objects: {id, class, color, x, y, z, size}
         self.paused = False                    # /safety/pause is on
         self.pause_hit = False                 # ... and it came during a mission state: leave that state
         self.loc_state = None                  # /localization/status state; None: no relocalize node runs
@@ -133,8 +163,16 @@ class MissionControl:
         self.result_pub = n.create_publisher(String, '/mission/result', latched)
         self.instr_pub = n.create_publisher(String, 'vln/instruction', 10)
         self.enable_pub = n.create_publisher(Bool, 'mpc/enable', 10)
+        self.target_pub = n.create_publisher(String, '/mission/target_class', 10)
+        self.color_pub = n.create_publisher(String, '/mission/target_color', 10)
+        self.tag_pub = n.create_publisher(String, '/objects/tag', 10)
         n.create_subscription(String, '/mission/target_class', self._on_target_class, 10)
+        n.create_subscription(String, '/mission/find', self._on_find, 10)
         n.create_subscription(String, '/mission/goto', self._on_goto, 10)
+        n.create_subscription(String, '/detections/classes', self._on_classes, latched)
+        n.create_subscription(Float32, '/nav/padding', self._on_padding, latched)
+        n.create_subscription(String, '/map/event', self._on_map_event, 10)
+        n.create_subscription(String, 'vln/status', lambda m: setattr(self, 'vln_status', m.data), latched)
         n.create_subscription(PoseStamped, '/mission/target_pose', self._on_target_pose, 10)
         n.create_subscription(Float32, '/user/distance', self._on_user, 10)
         n.create_subscription(String, 'vln/response', self._on_vln_response, 10)
@@ -177,34 +215,88 @@ class MissionControl:
         if self.result:     # every second too: ARRIVED lasts 5 s, a client that polls can miss it
             self.result_pub.publish(String(data=self.result))
 
-    def _end(self, result):
-        """Remember how the mission ended (ARRIVED, FAILED or CANCELLED) on /mission/result."""
+    def _end(self, result, reason=''):
+        """Remember how the mission ended (ARRIVED, FOUND: tagged and back at the start, FAILED or
+        CANCELLED) on /mission/result."""
         out = {'target': self.target_class, 'result': result}
+        if self.color:
+            out['color'] = self.color
+        if reason:
+            out['reason'] = reason
         if self.goto is not None:
             out['object'] = self.goto.get('id')
+        elif self.found is not None:
+            out.update(object=self.found.get('id'), x=round(self.found['x'], 2), y=round(self.found['y'], 2))
         self.result = json.dumps(out)
         self.result_pub.publish(String(data=self.result))
 
     def _on_target_class(self, msg):
         cls = msg.data.strip()
-        if not cls:
+        if cls in self.echoes:
+            self.echoes.remove(cls)
+        elif cls:
+            self.take({'kind': 'find', 'class': cls, 'home': False})
+
+    def _on_find(self, msg):
+        try:
+            find = json.loads(msg.data)
+            cls = str(find['class']).strip()
+        except (ValueError, KeyError, TypeError) as e:
+            self.nav.get_logger().warn(f'ignoring find {msg.data!r}: {e!r}')
             return
-        if self.state == 'IDLE':
-            self.new_target = cls
-        else:
-            self.nav.get_logger().warn(f'ignoring target "{cls}": mission busy ({self.state})')
+        if cls:
+            self.take({'home': True, **find, 'class': cls, 'kind': 'find'})
 
     def _on_goto(self, msg):
         try:
             goto = json.loads(msg.data)
-            goto['x'], goto['y'] = float(goto['x']), float(goto['y'])
-        except (ValueError, KeyError, TypeError) as e:
-            self.nav.get_logger().warn(f'ignoring goto {msg.data!r}: {e}')
+            if 'x' in goto or not goto.get('class'):      # only a class: the nearest one on the map
+                goto['x'], goto['y'] = float(goto['x']), float(goto['y'])
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            self.nav.get_logger().warn(f'ignoring goto {msg.data!r}: {e!r}')
             return
-        if self.state == 'IDLE':
-            self.new_goto = goto
+        self.take({**goto, 'kind': 'goto'})
+
+    def take(self, request):
+        if self.state in OPEN:
+            self.request = request
         else:
-            self.nav.get_logger().warn(f'ignoring goto: mission busy ({self.state})')
+            self.nav.get_logger().warn(f'ignoring {request["kind"]} {request.get("class")}: '
+                                       f'mission busy ({self.state})')
+
+    def _on_classes(self, msg):
+        self.detectable = set(json.loads(msg.data))
+
+    def _on_padding(self, msg):
+        self.padding = msg.data
+        self.search.robot_radius = max(0.22, 0.15 + msg.data)
+
+    def _on_map_event(self, msg):
+        """The piece of map the robot was on got its place (joined) or was thrown away (dropped)."""
+        event = json.loads(msg.data)
+        if event['event'] == 'joined':
+            t = event['transform']
+            move = lambda xy: compose(t, (xy[0], xy[1], 0.0))[:2]     # noqa: E731
+            if self.start_pose and is_far(self.start_pose[0]):
+                self.start_pose = compose(t, self.start_pose)
+            if self.target_xy and is_far(self.target_xy[0]):
+                self.target_xy = move(self.target_xy)
+            if self.found and is_far(self.found['x']):
+                self.found['x'], self.found['y'] = move((self.found['x'], self.found['y']))
+            self.candidates = [move(c) if is_far(c[0]) else c for c in self.candidates]
+            self.rejected = [(at, move(xy) if is_far(xy[0]) else xy) for at, xy in self.rejected]
+            self.target_poses.clear()
+            if self.state in ACTIVE:
+                self.pause_hit = True         # the goal that is being driven to lies elsewhere now
+                self.search.cancel()
+        elif event['event'] == 'dropped':
+            if self.start_pose and is_far(self.start_pose[0]):
+                self.start_pose = None
+            self.candidates = [c for c in self.candidates if not is_far(c[0])]
+            if self.target_xy and is_far(self.target_xy[0]):
+                self.target_xy = self.found = None
+                if self.goto is None and self.state in ACTIVE and self.state != 'COMMAND':
+                    self.redirect = 'SEARCH'
 
     def _on_target_pose(self, msg):
         if msg.header.frame_id in ('', self.p('map_frame')):
@@ -218,8 +310,19 @@ class MissionControl:
         out = []
         for d in msg.detections:
             h = max(d.results, key=lambda r: r.hypothesis.score, default=None)
-            out.append((h.hypothesis.class_id if h else d.id, d.bbox.center.position.x, d.bbox.center.position.y))
+            c = d.bbox.center.position
+            out.append({'id': d.id, 'class': h.hypothesis.class_id if h else d.id, 'color': of_detection(d),
+                        'x': c.x, 'y': c.y, 'z': c.z, 'size': d.bbox.size.x})
         self.objects = out
+
+    def known(self, robot):
+        """(class, x, y) of the objects on the map in about the target's colour, on the same piece of
+        map as robot."""
+        return [(o['class'], o['x'], o['y']) for o in self.objects
+                if (not self.color or same(o['color'], self.color)) and is_far(o['x']) == is_far(robot[0])]
+
+    def target_name(self):
+        return f'{self.color} {self.target_class}'.strip()
 
     def _on_user(self, msg):
         self.user = (msg.data, self.now())
@@ -255,8 +358,9 @@ class MissionControl:
             self.search.cancel()
 
     def localized(self):
-        """The pose fits the map (or nothing checks it: no relocalize node)."""
-        return self.loc_state in (None, 'localized')
+        """The pose fits the map (or nothing checks it: no relocalize node). separate: on a piece of
+        map of its own, where it can drive as well."""
+        return self.loc_state in (None, 'localized', 'separate')
 
     def held(self):
         return self.paused or not self.localized()
@@ -351,7 +455,7 @@ class MissionControl:
             if self.cancel:
                 self.nav.cancelTask()
                 raise Cancelled()
-            if self.paused:
+            if self.paused or self.pause_hit:
                 self.nav.cancelTask()
                 raise Paused()
             now = self.now()
@@ -372,12 +476,16 @@ class MissionControl:
                     return early
         return self.nav.getResult()
 
-    def go_to(self, x, y, yaw, tries=2):
-        """goToPose with one retry. True once reached; False when blocked (failed `tries` times)."""
+    def go_to(self, x, y, yaw, tries=2, on_tick=None):
+        """goToPose with retries. True once reached; False when blocked (failed `tries` times) or
+        on_tick said 'stop'."""
         for attempt in range(tries):
             self.nav.goToPose(self.pose_msg(x, y, yaw))
-            if self.run_task(drive=True) == TaskResult.SUCCEEDED:
+            result = self.run_task(on_tick, drive=True)
+            if result == TaskResult.SUCCEEDED:
                 return True
+            if result == 'stop':
+                return False
             self.nav.get_logger().warn(f'goal ({x:.2f}, {y:.2f}) failed, attempt {attempt + 1}/{tries}')
             self.sleep(1.0)
         return False
@@ -390,40 +498,52 @@ class MissionControl:
         self.log('ready')
         while rclpy.ok():
             try:
-                if self.paused and self.state in ACTIVE:   # e.g. started while paused
-                    raise Paused()
-                nxt = getattr(self, 'state_' + self.state.lower())()
-            except Paused:
-                try:
-                    nxt = self.on_pause()
-                except Cancelled:
-                    nxt = self.on_cancel()
-                except TooLong:
-                    nxt = self.fail(f'gave up after {self.p("mission_timeout"):.0f} s')
+                nxt = self.step()
             except Cancelled:
                 nxt = self.on_cancel()
-            except TooLong:
-                nxt = self.fail(f'gave up after {self.p("mission_timeout"):.0f} s')
             if nxt != self.state:
                 self.log(f'{self.state} -> {nxt}')
                 self.state = nxt
                 if nxt == 'ARRIVED':
                     self.deadline = None
-                    self._end(nxt)
+                    self._end('FOUND' if self.goto is None and self.home else nxt)
                 self._publish_state()
+
+    def step(self):
+        """Run the current state; returns the next one."""
+        try:
+            try:
+                # e.g. started while paused, or carried away between two states
+                if self.state in ACTIVE and (self.paused or (self.state != 'COMMAND' and not self.localized())):
+                    raise Paused()
+                return getattr(self, 'state_' + self.state.lower())()
+            except Paused:
+                return self.on_pause()
+        except TooLong:
+            return self.fail(f'gave up after {self.p("mission_timeout"):.0f} s')
 
     def state_idle(self):
         self.cancel = False
         self.pause_hit = False
-        while self.new_target is None and self.new_goto is None:
+        self.redirect = None
+        while self.request is None:
             rclpy.spin_once(self.nav, timeout_sec=0.1)
-        if self.new_goto is not None:
-            self.goto, self.new_goto = self.new_goto, None
-            self.target_class = self.goto.get('class') or 'object'
-        else:
-            self.goto = None
-            self.target_class, self.new_target = self.new_target, None
+        request, self.request = self.request, None
+        self.goto = request if request['kind'] == 'goto' else None
+        self.target_class = request.get('class') or 'object'
+        self.color = str(request.get('color') or '')
+        self.home = bool(request.get('home'))
+        self.vla = bool(request.get('vla'))
+        self.found = None
+        self.target_xy = None
         return 'COMMAND'
+
+    def tell_detector(self):
+        """The detector and object_localization look out for the target (class and colour)."""
+        self.color_pub.publish(String(data=self.color))
+        if self.target_class != 'object':
+            self.echoes.append(self.target_class)
+            self.target_pub.publish(String(data=self.target_class))
 
     def state_command(self):
         self.target_poses.clear()       # poses of an earlier target do not count
@@ -446,12 +566,21 @@ class MissionControl:
         self.log(f'target "{self.target_class}", start pose ({pose[0]:.2f}, {pose[1]:.2f}, {pose[2]:.2f})')
         self.look_around(pose)
         if self.goto is not None:
+            if 'x' not in self.goto:
+                tagged = nearest_tagged([o for o in self.objects if is_far(o['x']) == is_far(pose[0])],
+                                        self.target_class, pose[:2],
+                                        lambda o: not self.color or same(o['color'], self.color))
+                if tagged is None:
+                    return self.fail(f'no {self.target_name()} on the map: find it first', go_home=False)
+                self.goto.update(tagged)
             self.target_xy = (self.goto['x'], self.goto['y'])
+            self.tell_detector()
             self.log(f'go to {self.target_class} at ({self.target_xy[0]:.2f}, {self.target_xy[1]:.2f})')
             return 'DRIVE'
         self.confirmed = False
-        if self.p('guide_user'):
-            known = nearest_of_class(self.objects, self.target_class, pose[:2])
+        self.tell_detector()
+        if self.p('guide_user') and not self.home:
+            known = nearest_of_class(self.known(pose), self.target_class, pose[:2])
             if known is not None:
                 self.target_xy = known
                 self.log(f'{self.target_class} already on the object map at ({known[0]:.2f}, {known[1]:.2f}): no search')
@@ -459,7 +588,8 @@ class MissionControl:
             return 'SEARCH'
         now = self.now()
         self.rejected = [(t, xy) for t, xy in self.rejected if now - t < self.p('forget_checked')]
-        self.candidates = known_of_class(self.objects, self.target_class, pose[:2], [xy for _, xy in self.rejected])
+        self.candidates = known_of_class(self.known(pose), self.target_class, pose[:2],
+                                         [xy for _, xy in self.rejected])
         if self.candidates:
             self.log(f'{len(self.candidates)} {self.target_class} seen before: checking the nearest first')
         return self.next_known()
@@ -471,12 +601,20 @@ class MissionControl:
             self.log(f'{self.target_class} seen before at ({self.target_xy[0]:.2f}, {self.target_xy[1]:.2f}): '
                      'going there to check')
             return 'DRIVE'
-        self.log(f'no {self.target_class} known: searching for it (detector more sensitive to it)')
+        if self.vla or not self.can_detect():
+            return 'VLA_SEARCH'
+        self.log(f'no {self.target_name()} known: searching for it (detector more sensitive to it)')
         return 'SEARCH'
 
+    def can_detect(self):
+        return self.detectable is None or self.target_class in self.detectable
+
     def after_found(self):
-        """The search saw and localized the target: drive to it (or, guide_user, fetch the user)."""
+        """The search saw and localized the target: put it on the map and go back, or drive to it (or,
+        guide_user, fetch the user)."""
         self.confirmed = True
+        if self.home:
+            return 'TAG'
         return 'RETURN' if self.p('guide_user') else 'DRIVE'
 
     def look_around(self, pose):
@@ -496,7 +634,10 @@ class MissionControl:
         self.run_task()
 
     def state_search(self):
-        result, self.search_index = self.search.run(self.target_class, self.search_index, self.deadline)
+        robot = self.robot_pose()
+        if robot and is_far(robot[0]):         # the fixed points are on the other piece of map
+            self.search_index = max(self.search_index, len(self.search.points))
+        result, self.search_index = self.search.run(self.target_class, self.search_index, self.deadline, self.color)
         self.found_at = self.now()
         if result == CANCELLED:
             raise Cancelled() if self.cancel else Paused()
@@ -504,7 +645,98 @@ class MissionControl:
             raise TooLong()
         if result == FOUND:
             return 'LOCALIZE'
-        return self.fail(f'{self.target_class} not found')
+        return self.fail(f'{self.target_name()} not found: looked everywhere it can get to')
+
+    def state_vla_search(self):
+        """LightNav-0 looks for the target itself, from the words alone. The detector decides when it
+        has a class for it; otherwise the model's stop flag does, and the target is what is ahead."""
+        s = self.search
+        s.target, s.color = self.target_class, self.color
+        s.confirmer.reset()
+        self.vln_stop, self.vln_heard = False, None
+        start = self.now()
+        self.log(f'LightNav-0 looks for the {self.target_name()}')
+        self.instr_pub.publish(String(data=SEARCH_INSTRUCTION.format(self.target_name())))
+        self.enable_pub.publish(Bool(data=True))
+        stopped = None
+        try:
+            while True:
+                if s.found():
+                    self.found_at = self.now()
+                    return 'LOCALIZE'
+                if self.vln_stop and stopped is None:
+                    stopped = self.now()
+                if stopped is not None and (not self.can_detect() or self.now() - stopped > 3.0):
+                    why = 'stopped'
+                    break
+                why = self.vln_gone(start) if stopped is None else ''
+                if not why and self.now() - start > self.p('vla_search_time'):
+                    why = f'did not find it in {self.p("vla_search_time"):.0f} s'
+                if why:
+                    break
+                self.spin(0.05)
+        finally:
+            s.target = None
+            self.stop_vln()
+        if self.can_detect():
+            self.log(f'LightNav-0 {why}, and the camera does not show a {self.target_name()}: exploring instead')
+            return 'SEARCH'
+        if stopped is None:
+            return self.fail(f'the detector has no class "{self.target_class}", and LightNav-0 {why}')
+        robot = self.robot_pose()
+        if robot is None:
+            return self.fail('no robot pose in the map', go_home=False)
+        try:
+            costmap = self.nav.getGlobalCostmap()
+        except Exception:  # noqa: BLE001 - then about where it stops in front of things
+            costmap = None
+        self.target_xy = ahead(costmap, robot)
+        self.log(f'LightNav-0 stopped at the {self.target_name()}, about '
+                 f'({self.target_xy[0]:.2f}, {self.target_xy[1]:.2f})')
+        return self.after_found()
+
+    def vln_gone(self, start):
+        """Why LightNav-0, told at `start`, is not worth waiting for any longer, or ''."""
+        return vln_silence(self.now(), start, self.vln_heard, self.vln_status, self.p('vln_wait'))
+
+    def state_tag(self):
+        """What was found on the object map: the one the detector put there, or a tag of its own."""
+        self.deadline = self.now() + self.p('mission_timeout')      # the way back gets its own time
+        near = lambda: nearest_tagged(self.objects, self.target_class, self.target_xy,   # noqa: E731
+                                      within=self.p('tag_range'))
+        if self.can_detect():                   # the object map needs a few sightings: give it a moment
+            end = time.monotonic() + 2.0
+            while near() is None and time.monotonic() < end:
+                self.spin(0.1)
+        if near() is None:
+            self.tag_pub.publish(String(data=json.dumps({
+                'class': self.target_class, 'color': self.color, 'x': self.target_xy[0], 'y': self.target_xy[1]})))
+            end = time.monotonic() + 2.0
+            while near() is None and time.monotonic() < end:
+                self.spin(0.1)
+        self.found = dict(near() or {'id': None, 'x': self.target_xy[0], 'y': self.target_xy[1]})
+        self.log(f'found: {self.found["id"] or self.target_name()} at ({self.found["x"]:.2f}, {self.found["y"]:.2f})')
+        self.play('found.wav')
+        return 'HOME'
+
+    def state_home(self):
+        """Back to where the command was given. Carried away meanwhile and not joined to that map yet:
+        explore until it is (the join moves found and start_pose, _on_map_event, and runs this again)."""
+        robot = self.robot_pose()
+        if self.start_pose is None or robot is None:
+            return self.fail('found it, but the way back is not known any more', go_home=False)
+        if is_far(robot[0]) != is_far(self.start_pose[0]):
+            self.log('not on the map it started on: exploring until the two overlap')
+            self.search_index = max(self.search_index, len(self.search.points))
+            result, self.search_index = self.search.run('', self.search_index, self.deadline)
+            if result == CANCELLED:
+                raise Cancelled() if self.cancel else Paused()
+            if result == TIMEOUT:
+                raise TooLong()
+            return self.fail('found it, but this place could not be joined to the map it started on', go_home=False)
+        if self.go_to(*self.start_pose, tries=3):
+            return 'ARRIVED'
+        return self.fail('found it, but the way back is blocked', go_home=False)
 
     def state_localize(self):
         """Average the target poses heard shortly before and after the target was confirmed."""
@@ -518,7 +750,7 @@ class MissionControl:
                 return self.after_found()
             self.spin(0.1)
         robot = self.robot_pose()
-        known = nearest_of_class(self.objects, self.target_class, robot[:2]) if robot else None
+        known = nearest_of_class(self.known(robot), self.target_class, robot[:2]) if robot else None
         if known and math.dist(known, robot[:2]) <= self.p('localize_map_range'):
             self.target_xy = known      # no steady target pose, but the object map has one close by
             self.log(f'{self.target_class} at ({known[0]:.2f}, {known[1]:.2f}) from the object map')
@@ -536,6 +768,8 @@ class MissionControl:
 
     def state_drive(self):
         """Nav2 to the closest safe pose facing the object; a find then checks it is there."""
+        if self.target_xy is None:
+            return self.fail('the place was on a part of the map that is gone', go_home=False)
         finding = self.goto is None
         checking = finding and not self.confirmed     # stop where the camera sees the whole object
         if self.drive_close(gap=self.p('check_gap') if checking else None):
@@ -548,8 +782,11 @@ class MissionControl:
     def state_check(self):
         """Next to an object seen before, facing it: is it still there? The target class (from the
         lower search_conf) in check_needed detection frames within check_time s."""
+        if not self.can_detect():               # nothing to check with: tagged by an earlier mission
+            self.confirmed = True
+            return 'TAG' if self.home else 'APPROACH'
         s = self.search
-        s.target = self.target_class
+        s.target, s.color = self.target_class, self.color
         s.confirmer.reset()
         end = self.now() + self.p('check_time')
         try:
@@ -557,7 +794,7 @@ class MissionControl:
                 if sum(s.confirmer.frames) >= self.p('check_needed'):
                     self.confirmed = True
                     self.log(f'{self.target_class} is there')
-                    return 'APPROACH'
+                    return 'TAG' if self.home else 'APPROACH'
                 self.spin(0.1)
         finally:
             s.target = None
@@ -583,13 +820,15 @@ class MissionControl:
                 return False
             robot = self.robot_pose() or self.start_pose
             min_gap, low_gap = (self.p('min_gap'), self.p('low_gap')) if gap is None else (gap, max(gap, self.p('low_gap')))
-            goals = spread(approach_poses(costmap, obj, min_gap, low_gap, max_gap=max(1.2, min_gap + 0.6)),
+            min_gap = max(min_gap, self.padding + 0.03)      # closer, Nav2's padded footprint does not fit
+            goals = spread(approach_poses(costmap, obj, min_gap, low_gap, max_gap=max(1.2, min_gap + 0.6),
+                                          padding=self.padding),
                            robot[:2], failed, count=1)
             if not goals:
                 self.nav.get_logger().warn('no safe pose left next to the object')
                 return False
-            gap, x, y, yaw = goals[0]
-            self.log(f'approach pose ({x:.2f}, {y:.2f}), {gap:.2f} m from the {self.target_class}')
+            reached, x, y, yaw = goals[0]
+            self.log(f'approach pose ({x:.2f}, {y:.2f}), {reached:.2f} m from the {self.target_class}')
             if self.go_to(x, y, yaw, tries=1):
                 return True
             failed.append(goals[0])
@@ -692,21 +931,24 @@ class MissionControl:
 
     def vln_approach(self):
         """LightNav-0 drives the last metres. True when it ended next to the object; False when it
-        does not answer within vln_wait s or ends farther than it started (Nav2 then takes over)."""
+        does not answer (any more) or ends farther than it started (Nav2 then takes over)."""
         self.vln_stop = False
         start = self.now()
         self.vln_heard = None
         robot = self.robot_pose()
         gap0 = front_gap(robot, self.target_obj()) if robot and self.target_xy else None
-        self.instr_pub.publish(String(data=INSTRUCTION.format(self.target_class)))
+        self.instr_pub.publish(String(data=INSTRUCTION.format(self.target_name())))
         self.enable_pub.publish(Bool(data=True))
         deadline = start + self.p('approach_timeout')
         reason = 'timeout'
         try:
             while self.now() < deadline:
-                if self.vln_heard is None and self.now() - start > self.p('vln_wait'):
-                    self.nav.get_logger().warn(f'LightNav-0 did not answer in {self.p("vln_wait"):.0f} s')
+                gone = self.vln_gone(start)
+                if gone and not self.vln_stop:
+                    self.nav.get_logger().warn(f'LightNav-0 {gone}')
                     return False
+                if self.vln_heard is None:      # its approach time starts with its first answer
+                    deadline = self.now() + self.p('approach_timeout')
                 if self.vln_stop:
                     reason = 'stop flag'
                     break
@@ -748,11 +990,16 @@ class MissionControl:
 
     def state_arrived(self):
         self.play('arrived.wav')
-        self.sleep(self.p('idle_after'))
-        return 'IDLE'
+        return self.rest()
 
     def state_failed(self):
-        self.sleep(self.p('idle_after'))
+        return self.rest()
+
+    def rest(self):
+        """Show how it ended for idle_after s, unless the next command is there already."""
+        end = time.monotonic() + self.p('idle_after')
+        while self.request is None and time.monotonic() < end:
+            rclpy.spin_once(self.nav, timeout_sec=0.1)
         return 'IDLE'
 
     # ---------------------------------------------------------------- failures
@@ -762,14 +1009,16 @@ class MissionControl:
         self.nav.get_logger().error(f'mission failed: {reason}')
         self.deadline = None                   # the way home has its own goal limits
         self.state = 'FAILED'
-        self._end('FAILED')
+        self._end('FAILED', reason)
         self._publish_state()
         self.stop_vln()
-        if go_home and self.start_pose is not None:
+        robot = self.robot_pose() if go_home and self.localized() else None
+        if robot and self.start_pose and is_far(robot[0]) == is_far(self.start_pose[0]):
             self.set_speed(self.p('normal_speed'))
             while True:
                 try:
-                    if not self.go_to(*self.start_pose):
+                    if not self.go_to(*self.start_pose, on_tick=lambda: 'stop' if self.request else None) \
+                            and not self.request:
                         self.nav.get_logger().error('could not get back to the start pose')
                     break
                 except Paused:
@@ -794,9 +1043,10 @@ class MissionControl:
         self.log('resumed')
 
     def on_pause(self):
-        """Wait out the pause, then run the same state again."""
+        """Wait out the pause, then run the same state again (or another one: _on_map_event)."""
         self.wait_unpaused()
-        return self.state
+        nxt, self.redirect = self.redirect or self.state, None
+        return nxt
 
     def on_cancel(self):
         self.nav.get_logger().warn('mission cancelled')

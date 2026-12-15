@@ -1,11 +1,14 @@
 """Transcript -> target class (O2), no ROS.
 
-A command has a command word ("find", "where is", "where's", "look for") and a phrase from
+A command has a command word ("find", "where is", "where's", "look for", "go to") and a phrase from
 targets.yaml ("water bottle" -> bottle). The longest phrase wins ("water bottle" before "bottle").
 """
 import re
 
-COMMAND_WORDS = ('find', 'where is', "where's", 'look for', 'search for')
+FIND_WORDS = ('find', 'where is', "where's", 'look for', 'search for')
+GO_WORDS = ('go to', 'go back to', 'drive to', 'take me to', 'bring me to')     # something found before
+COMMAND_WORDS = FIND_WORDS + GO_WORDS
+COLORS = ('red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'brown', 'black', 'grey', 'white')
 
 DEFAULT_TARGETS = {
     'bottle': ['water bottle', 'bottle', 'drink'],
@@ -26,6 +29,17 @@ def phrases(targets):
     """[(phrase, class)], longest phrase first."""
     out = [(normalise(p), cls) for cls, ps in targets.items() for p in ps]
     return sorted(out, key=lambda pc: -len(pc[0]))
+
+
+def wants_to_go(text):
+    """"go to the bottle" (drive to one on the map), not "find the bottle"."""
+    padded = f' {normalise(text)} '
+    return any(f' {w} ' in padded for w in GO_WORDS) and not any(f' {w} ' in padded for w in FIND_WORDS)
+
+
+def color(text):
+    """The first colour named in text, or ''."""
+    return next((w for w in normalise(text).replace('gray', 'grey').split() if w in COLORS), '')
 
 
 def parse(text, targets=None):

@@ -7,10 +7,12 @@ point, TIMEOUT once the deadline has passed. A point Nav2 cannot reach is skippe
 doorway does not end the search; so is a point the robot stops getting closer to (stuck, see
 progress.py) or that takes longer than point_time.
 
-After the last fixed point (or with none: a new map has no search points yet) it goes on to up to
-max_views spots of its own, each the free spot nearby that shows the most space not seen yet
-(viewpoints.py, adopted from the integration track's search). That needs pose (the robot's map
-pose); without it the search ends after the fixed points as before.
+After the last fixed point (or with none: there may not even be a map yet) it explores on its own
+with limo_mapping's Scout: to the edges of the known map, then to floor the camera has not seen,
+never the same spot over and over, until the target is found or nothing is left to see. That needs
+pose (the robot's map pose); without it the search ends after the fixed points. Without a /map it
+falls back to up to max_views spots chosen on the costmap (viewpoints.py, adopted from the
+integration track's search).
 
     nav = BasicNavigator()
     search = TargetSearch(nav, load_points('search_points_test_area.yaml'))
@@ -19,13 +21,18 @@ pose); without it the search ends after the fixed points as before.
     result, index = search.run('bottle', deadline=t)     # give up at node time t (s)
 """
 import math
+import time
 
 import rclpy
 import yaml
 from geometry_msgs.msg import PoseStamped
 from nav2_simple_commander.robot_navigator import TaskResult
+from nav_msgs.msg import OccupancyGrid
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from vision_msgs.msg import Detection2DArray
 
+from limo_mapping import frontier
+from limo_mapping.scout import Scout
 from target_search.confirm import TargetConfirmer, frame_has
 from target_search.progress import Progress
 from target_search.viewpoints import Grid, next_view
@@ -34,6 +41,9 @@ FOUND, NOT_FOUND, CANCELLED, TIMEOUT, STUCK = 'FOUND', 'NOT_FOUND', 'CANCELLED',
 
 
 def load_points(path):
+    """(frame, [(x, y), ...]); path 'none': no fixed points, it explores from the start."""
+    if path == 'none':
+        return 'map', []
     with open(path, encoding='utf-8') as f:
         data = yaml.safe_load(f)
     return data.get('frame', 'map'), [tuple(float(v) for v in p) for p in data['points']]
@@ -63,11 +73,36 @@ class TargetSearch:
         self.pose = pose            # () -> (x, y, yaw) in the map, or None
         self.max_views = max_views if pose is not None else 0
         self.visited = []           # spots looked around from (fixed points and own views)
+        self.color = ''
+        self.robot_radius = 0.22    # m; grows with the padding (mission_control sets it)
+        self.map = self.grid = None
+        self.scout, self.looked_at = Scout(), 0.0
+        navigator.create_subscription(OccupancyGrid, '/map', self._on_map, QoSProfile(
+            depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE))
         navigator.create_subscription(Detection2DArray, detections_topic, self._on_detections, 10)
 
     def _on_detections(self, msg):
         if self.target is not None:
-            self.confirmer.add(frame_has(msg, self.target, self.min_confidence))
+            self.confirmer.add(frame_has(msg, self.target, self.min_confidence, self.color))
+
+    def _on_map(self, msg):
+        self.map, self.grid = msg, None
+
+    def _grid(self):
+        if self.grid is None and self.map is not None:
+            i = self.map.info
+            self.grid = frontier.Grid(i.resolution, i.origin.position.x, i.origin.position.y, i.width, i.height,
+                                      self.map.data)
+        return self.grid
+
+    def _watch(self):
+        """Note which floor the camera sees now, so the search does not go there again."""
+        if self.pose is None or self.map is None or time.monotonic() - self.looked_at < 0.25:
+            return
+        self.looked_at = time.monotonic()
+        here = self.pose()
+        if here:
+            self.scout.look(self._grid(), here)
 
     def cancel(self):
         self.cancel_requested = True
@@ -88,6 +123,7 @@ class TargetSearch:
         at the deadline, or (drive: a goToPose) once the robot is stuck."""
         progress = Progress(self._now(), limit=self.point_time) if drive else None
         while not self.nav.isTaskComplete():
+            self._watch()
             if self.found():
                 self.nav.cancelTask()
                 return FOUND
@@ -111,14 +147,18 @@ class TargetSearch:
     def found(self):
         return self.confirmer.confirmed and self.in_range()
 
-    def run(self, target_class, start=0, deadline=None):
-        """Returns (result, index of the point where it ended). deadline: node time (s) to give up."""
+    def run(self, target_class, start=0, deadline=None, color=''):
+        """Returns (result, index of the point where it ended). deadline: node time (s) to give up.
+        color: only an object of about this colour counts ('': any)."""
+        self.color = color
         self.deadline = deadline
         self.target = target_class
         self.confirmer.reset()
         self.cancel_requested = False
         if start == 0:
             self.visited = []       # a new search; a resumed one keeps what it has seen
+            self.scout = Scout()
+        self.scout.robot_radius = self.robot_radius
         log = self.nav.get_logger()
         for i in range(start, len(self.points)):
             x, y = self.points[i]
@@ -134,7 +174,43 @@ class TargetSearch:
             result = self._look_around(x, y)
             if result in (FOUND, CANCELLED, TIMEOUT):
                 return result, i
-        return self._own_views(max(start, len(self.points)))
+        index = max(start, len(self.points))
+        if self.pose is not None and self.map is not None:
+            return self._explore(index)
+        return self._own_views(index)
+
+    def _explore(self, index):
+        """Map and look on until the target is found or nothing is left; index counts the goals."""
+        log = self.nav.get_logger()
+        nothing = 0
+        while True:
+            here = self.pose()
+            goal = self.scout.next(self._grid(), here, 'fast') if here else None
+            if goal is None:            # the map lags behind the last scans: ask three times
+                nothing += 1
+                if nothing > 3:
+                    log.info(f'searched everything reachable ({100 * self.scout.seen_share(self._grid()):.0f} % '
+                             f'of the floor seen)')
+                    return NOT_FOUND, index
+                result = self._look_still(2.0)
+            else:
+                nothing = 0
+                log.info(f'search goal {index + 1}: {goal.kind} at ({goal.cx:.2f}, {goal.cy:.2f}), {goal.path:.1f} m')
+                self.nav.goToPose(self._pose(goal.x, goal.y, goal.yaw))
+                result = self._wait(drive=True)
+                if result == TaskResult.SUCCEEDED:
+                    self.scout.reached(goal)
+                    self.visited.append((goal.x, goal.y))
+                    result = self._look_still(1.5)
+                elif result not in (FOUND, CANCELLED, TIMEOUT):
+                    self.scout.failed(goal)
+                    log.warn(f'search goal {index + 1} not reached ({result}): leaving it out')
+                    if result != STUCK:
+                        result = self._look_still(0.5)
+            if result in (FOUND, CANCELLED, TIMEOUT):
+                return result, index
+            if goal is not None:
+                index += 1
 
     def _look_around(self, x, y):
         self.visited.append((x, y))
@@ -143,11 +219,12 @@ class TargetSearch:
         self.nav.spin(spin_dist=self.spin_angle, time_allowance=int(self.spin_time))
         return self._wait()
 
-    def _look_still(self):
+    def _look_still(self, seconds=None):
         """Stand still for look_time s, the camera on whatever is ahead."""
-        end = self._now() + self.look_time
+        end = self._now() + (self.look_time if seconds is None else seconds)
         while self._now() < end:
             rclpy.spin_once(self.nav, timeout_sec=0.1)
+            self._watch()
             if self.found():
                 return FOUND
             if self.cancel_requested:

@@ -18,21 +18,22 @@ LIDAR_HEIGHT = 0.116     # objects whose top is lower are only seen by the depth
 INSCRIBED, LETHAL, UNKNOWN = 253, 254, 255
 
 
-def footprint_points(x, y, yaw, step=0.04):
-    """Points covering the robot's rectangle at pose (x, y, yaw)."""
+def footprint_points(x, y, yaw, step=0.04, padding=0.0):
+    """Points covering the robot's rectangle, padding m larger on every side, at pose (x, y, yaw)."""
     c, s = math.cos(yaw), math.sin(yaw)
-    nx, ny = int(2 * FRONT / step) + 1, int(2 * HALF_WIDTH / step) + 1
+    half_x, half_y = FRONT + padding, HALF_WIDTH + padding
+    nx, ny = int(2 * half_x / step) + 1, int(2 * half_y / step) + 1
     for a in range(nx + 1):
-        fx = -FRONT + 2 * FRONT * a / nx
+        fx = -half_x + 2 * half_x * a / nx
         for b in range(ny + 1):
-            fy = -HALF_WIDTH + 2 * HALF_WIDTH * b / ny
+            fy = -half_y + 2 * half_y * b / ny
             yield x + fx * c - fy * s, y + fx * s + fy * c
 
 
-def pose_is_safe(costmap, x, y, yaw):
+def pose_is_safe(costmap, x, y, yaw, padding=0.0):
     if cost_at(costmap, x, y) >= INSCRIBED:
         return False
-    return all(cost_at(costmap, px, py) < LETHAL for px, py in footprint_points(x, y, yaw))
+    return all(cost_at(costmap, px, py) < LETHAL for px, py in footprint_points(x, y, yaw, padding=padding))
 
 
 def gap_needed(obj, min_gap=0.25, low_gap=0.45):
@@ -43,8 +44,10 @@ def gap_needed(obj, min_gap=0.25, low_gap=0.45):
     return low_gap if 2 * z < LIDAR_HEIGHT + 0.02 else min_gap
 
 
-def approach_poses(costmap, obj, min_gap=0.25, low_gap=0.45, max_gap=1.2, gap_step=0.05, angle_step=15):
-    """Safe poses facing obj ({x, y[, z, size]}), nearest first: [(gap, x, y, yaw)]."""
+def approach_poses(costmap, obj, min_gap=0.25, low_gap=0.45, max_gap=1.2, gap_step=0.05, angle_step=15,
+                   padding=0.0):
+    """Safe poses facing obj ({x, y[, z, size]}), nearest first: [(gap, x, y, yaw)]. padding: m Nav2
+    keeps free around the robot (a pose without that room is one it refuses)."""
     radius = max(0.03, obj.get('size', 0.2) / 2)
     first = gap_needed(obj, min_gap, low_gap)
     out, n = [], 0
@@ -55,7 +58,7 @@ def approach_poses(costmap, obj, min_gap=0.25, low_gap=0.45, max_gap=1.2, gap_st
             a = math.radians(k)
             x, y = obj['x'] + d * math.cos(a), obj['y'] + d * math.sin(a)
             yaw = math.atan2(obj['y'] - y, obj['x'] - x)
-            if pose_is_safe(costmap, x, y, yaw):
+            if pose_is_safe(costmap, x, y, yaw, padding):
                 out.append((round(gap, 3), x, y, yaw))
         n += 1
     return out

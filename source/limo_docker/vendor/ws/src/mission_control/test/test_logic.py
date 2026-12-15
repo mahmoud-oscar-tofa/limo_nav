@@ -1,7 +1,8 @@
 import math
 from types import SimpleNamespace
 
-from mission_control.logic import cost_at, handover_pose, keep_up_wait, nearest_of_class, ray_free
+from mission_control.logic import (ahead, cost_at, handover_pose, keep_up_wait, nearest_of_class, nearest_tagged,
+                                   ray_free, vln_silence)
 
 NAN = float('nan')
 
@@ -58,3 +59,27 @@ def test_known_objects_nearest_first_without_the_ones_checked_in_vain():
     assert known_of_class(objects, 'chair', (0.0, 0.0)) == [(1.0, 0.0), (3.0, 0.0), (5.0, 0.0)]
     assert known_of_class(objects, 'chair', (0.0, 0.0), rejected=[(1.2, 0.1)]) == [(3.0, 0.0), (5.0, 0.0)]
     assert known_of_class(objects, 'sofa', (0.0, 0.0)) == []
+
+
+def test_nearest_tagged():
+    objects = [{'class': 'chair', 'x': 3.0, 'y': 0.0, 'color': 'red'}, {'class': 'chair', 'x': 1.0, 'y': 0.0, 'color': 'blue'},
+               {'class': 'cup', 'x': 0.1, 'y': 0.0, 'color': 'red'}]
+    assert nearest_tagged(objects, 'chair', (0.0, 0.0))['color'] == 'blue'
+    assert nearest_tagged(objects, 'chair', (0.0, 0.0), lambda o: o['color'] == 'red')['x'] == 3.0
+    assert nearest_tagged(objects, 'chair', (0.0, 0.0), within=0.5) is None
+
+
+def test_ahead_is_the_first_obstacle():
+    x, y = ahead(grid(walls=[(1.05, 0.05)]), (0.05, 0.05, 0.0))
+    assert 0.9 < x < 1.15 and math.isclose(y, 0.05)
+    x, _ = ahead(None, (0.0, 0.0, 0.0))
+    assert math.isclose(x, 0.761)
+
+
+def test_vln_silence():
+    assert vln_silence(10.0, 0.0, None, 'RUNNING', 12.0) == ''          # the model is still loading
+    assert 'did not answer' in vln_silence(13.0, 0.0, None, 'RUNNING', 12.0)
+    assert 'reached' in vln_silence(6.0, 0.0, None, 'ERROR', 12.0)
+    assert 'not set up' in vln_silence(4.0, 0.0, None, 'IDLE', 12.0)
+    assert vln_silence(20.0, 0.0, 18.0, 'RUNNING', 12.0) == ''
+    assert 'has not answered' in vln_silence(20.0, 0.0, 10.0, 'RUNNING', 12.0)

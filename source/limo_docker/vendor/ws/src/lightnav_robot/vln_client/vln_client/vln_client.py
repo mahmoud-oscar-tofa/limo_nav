@@ -25,6 +25,7 @@ OUTPUT_HEIGHT = 270
 JPEG_QUALITY = 80
 CONNECT_TIMEOUT_S = 3.0
 RESPONSE_TIMEOUT_S = 3.0
+FIRST_RESPONSE_TIMEOUT_S = 10.0     # LIMO: the model's first inference after a start takes longer
 RETRY_DELAY_S = 1.0
 
 IDLE = "IDLE"
@@ -368,6 +369,7 @@ class VlnClient:
 
                 pending_request: PendingRequest | None = None
                 receive_task: asyncio.Task | None = None
+                response_timeout = max(RESPONSE_TIMEOUT_S, FIRST_RESPONSE_TIMEOUT_S)
                 try:
                     while not self._stop.is_set():
                         instruction, active_session = self._active_session()
@@ -377,7 +379,7 @@ class VlnClient:
                         if (
                             pending_request is not None
                             and time.monotonic() - pending_request.sent_at
-                            >= RESPONSE_TIMEOUT_S
+                            >= response_timeout
                         ):
                             raise TimeoutError(
                                 "response timeout: "
@@ -402,6 +404,7 @@ class VlnClient:
                                     f"received={payload.sequence}"
                                 )
                             pending_request = None
+                            response_timeout = RESPONSE_TIMEOUT_S
                             self._set_runtime(
                                 session,
                                 in_flight=0,

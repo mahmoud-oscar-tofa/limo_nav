@@ -9,6 +9,10 @@ Find an object by visiting pre-mapped search points with Nav2 and turning a full
 - Confirmed when the target class has confidence ≥ 0.5 in at least 5 of the last 10 frames on
   `/detections` (`target_search.confirm`). Checked all the time, also while driving: Nav2 is
   cancelled at once.
+- `run(..., color='red')`: only an object of about that colour counts.
+- After the last point, or with no points at all (`load_points('none')`, what a mission without a map uses), it
+  explores on its own with limo_mapping's `Scout`: the edges of the map, then floor the camera has not
+  seen, never the same spot over and over, until nothing is left.
 - A point Nav2 cannot reach is skipped (the robot looks from where it stands instead). So is a point
   the robot gets stuck on: not 0.25 m closer in 30 s, or more than `point_time` (120 s) on the way
   (`target_search.progress`; Nav2's own recoveries could otherwise go on for minutes).

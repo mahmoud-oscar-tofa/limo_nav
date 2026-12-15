@@ -59,6 +59,41 @@ def handover_pose(obj, robot, costmap=None, distances=(1.5, 1.2, 1.0)):
     return None
 
 
+def nearest_tagged(objects, cls, at, fits=lambda o: True, within=math.inf):
+    """The object {"class", "x", "y", ...} of class cls with fits(o) nearest to at, at most within m
+    away, or None."""
+    near = [o for o in objects if o['class'] == cls and fits(o) and math.dist((o['x'], o['y']), at) <= within]
+    return min(near, key=lambda o: math.dist((o['x'], o['y']), at)) if near else None
+
+
+def ahead(costmap, pose, front=0.161, default=0.6, reach=1.5, step=0.05):
+    """(x, y) of the first obstacle straight ahead of the robot, at most reach m from its front edge;
+    nothing there (or no costmap): default m ahead of it."""
+    d = front + default
+    if costmap is not None:
+        for k in range(1, int(reach / step) + 1):
+            r = front + k * step
+            if cost_at(costmap, pose[0] + r * math.cos(pose[2]), pose[1] + r * math.sin(pose[2])) == 254:
+                d = r
+                break
+    return pose[0] + d * math.cos(pose[2]), pose[1] + d * math.sin(pose[2])
+
+
+def vln_silence(now, start, heard, status, wait, gap=5.0):
+    """Why LightNav-0, given its instruction at start, is not worth waiting for any longer, or ''.
+
+    heard: when its last answer came (None: none yet); status: vln_client's IDLE, RUNNING or ERROR.
+    Connecting takes up to 3 s and the model's first answer seconds more, so while it is RUNNING the
+    first one may take `wait` s. IDLE means that no server address is set."""
+    if heard is not None:
+        return f'has not answered for {now - heard:.0f} s' if now - heard > gap else ''
+    limit = {'RUNNING': wait, 'ERROR': gap}.get(status, 3.0)
+    if now - start <= limit:
+        return ''
+    return {'RUNNING': f'did not answer in {wait:.0f} s', 'ERROR': 'cannot be reached'}.get(
+        status, 'is not set up (no server address)')
+
+
 def mean_position(points):
     xs, ys = zip(*points)
     return sum(xs) / len(xs), sum(ys) / len(ys)

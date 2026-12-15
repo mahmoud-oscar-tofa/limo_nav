@@ -1,4 +1,5 @@
-vln_client/ and vln_mpc/ are copied unchanged from LightNav-0's robot_deploy:
+vln_client/ and vln_mpc/ are copied from LightNav-0's robot_deploy; changed for the LIMO: the first
+answer after connecting may take 10 s instead of 3 (vln_client.py, FIRST_RESPONSE_TIMEOUT_S):
 
   https://github.com/lightrobo/LightNav-0  (robot_deploy/src/vln_client, robot_deploy/src/vln_mpc)
   commit 3015508b70fb6e30bbd66701e94c9b916dcb8df8

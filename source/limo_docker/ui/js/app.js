@@ -1,6 +1,6 @@
 // The page: connects the streams to the map, the video and the controls.
 
-import { call, logIn } from "./api.js";
+import { call, getPhoto, logIn } from "./api.js";
 import { JobsPage } from "./jobs.js";
 import { COLORS, MapView } from "./map.js";
 import { lidarStream, stateStream, videoStream } from "./streams.js";
@@ -20,7 +20,6 @@ const PLACE = {
 let state = {};
 let chosen = null;         // {object} or {point}: picked on the map or in the list, with key, from and problem of its path
 let vla = false;
-let startNow = false;      // a mission has just begun: where the robot is, is its start
 
 // -------------------------------------------------- messages
 
@@ -81,11 +80,33 @@ async function plan() {
   showChosen();
 }
 
+// The picture of the picked object; a better one replaces it as soon as there is one
+const shown = { id: "", key: "", url: "" };
+async function showPhoto(object) {
+  const img = $("picked-photo"), id = object?.id ?? "", key = object?.photo || "";
+  $("picked-no-photo").hidden = !object || Boolean(key);
+  if (id !== shown.id || !key) img.hidden = true;
+  if (id === shown.id && key === shown.key) return;
+  Object.assign(shown, { id, key });
+  if (!key) return;
+  try {
+    const url = await getPhoto(key);
+    if (shown.id !== id || shown.key !== key) { URL.revokeObjectURL(url); return; }    // another one was picked meanwhile
+    URL.revokeObjectURL(shown.url);
+    shown.url = img.src = url;
+    img.alt = `The ${nameOf(object)}, seen by the robot`;
+    img.hidden = false;
+  } catch {
+    if (shown.id === id && shown.key === key) shown.key = "";      // the next click tries again
+  }
+}
+
 // The picked object with the path to it, and the path on the map (the one it drives comes first)
 function showChosen() {
   const route = state.route, mine = !route?.live && chosen?.key && route?.key === chosen.key ? route : null;
   map.set({ route: route?.live ? route : mine });
   $("picked").hidden = !chosen;
+  showPhoto(chosen?.object);
   if (!chosen) return;
   const { object, point } = chosen;
   $("picked-name").textContent = object ? nameOf(object) : `(${point.x.toFixed(1)}, ${point.y.toFixed(1)})`;
@@ -105,6 +126,7 @@ $("go-picked").onclick = () => tell(async () => {
 // What the robot is doing, in words: "Driving to the red chair". "" when it has no mission
 function doing(m) {
   if (!m?.state || RESTING.includes(m.state)) return "";
+  if (m.objective?.kind === "home") return "Driving back to the start";
   const o = m.objective, name = o?.target ? `the ${o.color || ""} ${o.target}`.replace(/ +/g, " ") : "the chosen spot";
   return `${DOING[m.state] || m.state} ${name}`;
 }
@@ -173,12 +195,11 @@ function onState(now, changed) {
     $("pause").classList.toggle("on", state.paused);
   }
   if (has("map_version") && state.map_version) { $("map-empty").hidden = true; map.load(); }
-  if (has("walls")) map.set({ walls: state.walls?.walls || [] });
   if (has("objects")) {
     map.set({ objects: state.objects || [] });
     if (chosen?.object) {
       const now = state.objects?.find((o) => o.id === chosen.object.id);
-      if (now) chosen.object = now;
+      if (now) { chosen.object = now; showPhoto(now); }
       else { toast(`The ${nameOf(chosen.object)} is not on the map any more`); unpick(); }
     }
     showObjects(state.objects);
@@ -186,12 +207,13 @@ function onState(now, changed) {
   let again = false;                                // the path to what is picked has to be worked out again
   if (has("mission")) {
     const busy = isBusy();
-    if (busy && !onState.busy) startNow = true;
+    map.set({ start: state.mission?.home ?? null });
+    $("go-home").disabled = busy || !state.mission?.home;
     if (!busy && onState.busy) again = true;
     onState.busy = busy;
     showMission(state.mission);
   }
-  if (startNow && state.pose) { map.set({ start: state.pose }); startNow = false; }
+  if (has("obstacles_version")) map.loadObstacles();
   if (has("pose") && state.pose) map.set({ robot: state.pose });
   if (has("localization")) {
     const l = state.localization, [text, kind] = PLACE[l?.state] || [l?.state];
@@ -292,7 +314,6 @@ $("start-map").onclick = () => tell(async () => {
     if (e.status !== 503) throw e;
     await call("run", { name: "robot", params: `map=${name}` });   // not up, or a stack that cannot change maps
   }
-  map.set({ start: null });
   toast(name === "new" ? "Empty map: ready to map" : `Opened ${name}, looking where the robot is on it`);
 });
 $("explore").onclick = () => tell(async () => {
@@ -331,13 +352,15 @@ $("vla").onsubmit = (e) => {
 $("fit").onclick = () => map.fit();
 $("follow").onchange = (e) => map.set({ follow: e.target.checked });
 $("show-lidar").onchange = (e) => map.set({ showLidar: e.target.checked });
+$("show-obstacles").onchange = (e) => { map.set({ showObstacles: e.target.checked }); map.loadObstacles(); };
+$("go-home").onclick = () => tell(() => call("go_home"));
 
 
-// Driving by hand: while a button or an arrow key is held, a short command again and again. The robot
-// stops by itself when they stop coming.
+// Driving by hand: while a button or a key is held, a short command again and again. The robot stops by
+// itself when they stop coming.
 let driving = null;
 function drive(v, w) {
-  stopDriving();
+  clearInterval(driving);                           // no stop in between: from W to W + A without a jerk
   const send = () => call("drive", { linear: 0.3 * v, angular: 0.8 * w, duration: 0.5 }).catch((e) => {
     stopDriving();
     toast(e.status ? e.message : "The robot does not answer");
@@ -355,15 +378,33 @@ for (const b of $("pad").children) {
   b.onpointerdown = (e) => { b.setPointerCapture(e.pointerId); drive(+b.dataset.v, +b.dataset.w); };
   b.onpointerup = b.onpointercancel = stopDriving;
 }
-const KEYS = { ArrowUp: [1, 0], ArrowDown: [-1, 0], ArrowLeft: [0.5, 1], ArrowRight: [0.5, -1] };
-$("map").onkeydown = (e) => {
-  if (!KEYS[e.key]) return;
+
+// WASD anywhere on the page, the arrow keys with the map selected (elsewhere they scroll and move sliders).
+// The codes are places on the keyboard, not letters: they work with any keyboard language and Caps Lock.
+const KEYS = { KeyW: [1, 0], KeyS: [-1, 0], KeyA: [0, 1], KeyD: [0, -1],
+               ArrowUp: [1, 0], ArrowDown: [-1, 0], ArrowLeft: [0, 1], ArrowRight: [0, -1] };
+const TYPING = "input:not([type=checkbox]):not([type=range]), select, textarea";
+const held = new Set();
+
+function driveByKeys() {
+  let v = 0, w = 0;
+  for (const code of held) { v += KEYS[code][0]; w += KEYS[code][1]; }
+  v = Math.sign(v);
+  w = Math.sign(w);
+  if (!v && !w) stopDriving();
+  else drive(v || 0.5, w);                          // only left or right: in a curve, it barely turns on the spot
+}
+window.addEventListener("keydown", (e) => {
+  if (!KEYS[e.code] || e.ctrlKey || e.altKey || e.metaKey) return;        // Ctrl + S and the like
+  if ($("page-drive").hidden || e.target.closest?.(TYPING)) return;
+  if (e.code.startsWith("Arrow") && e.target !== $("map")) return;
   e.preventDefault();
-  if (!e.repeat) drive(...KEYS[e.key]);
-};
-$("map").onkeyup = (e) => { if (KEYS[e.key]) stopDriving(); };
-$("map").onblur = stopDriving;
-window.onblur = stopDriving;
+  if (e.repeat || held.has(e.code)) return;
+  held.add(e.code);
+  driveByKeys();
+});
+window.addEventListener("keyup", (e) => { if (held.delete(e.code)) driveByKeys(); });
+window.onblur = () => { held.clear(); stopDriving(); };       // the key is let go where the page cannot see it
 
 for (const b of document.querySelectorAll("nav button")) {
   b.onclick = () => {
@@ -393,6 +434,7 @@ async function begin() {
     if (!up) return;
     jobs.clear();                                   // the log is sent again from the start
     if (map.map) map.map.version = 0;               // a restarted server counts from 1 again
+    if (map.obstacles) map.obstacles.version = 0;
   });
   videoStream($("video"), (n) => { $("fps").textContent = n ? `${n} fps` : ""; $("video-empty").hidden = n > 0; }, drawBoxes);
   lidarStream((scan) => map.set(scan.robot ? { scan, robot: scan.robot } : { scan }));

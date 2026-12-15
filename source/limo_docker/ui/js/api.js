@@ -40,9 +40,16 @@ export async function logIn() {
   }
 }
 
-// The map when it is newer than version `since`, else null
-export async function getMap(since) {
-  const r = await fetch(`/map?since=${since}`, { headers: headers() });
+// The picture of an object (its photo) as an address for an <img>, which cannot send the token itself
+export async function getPhoto(key) {
+  const r = await fetch(`/photo/${key}`, { headers: headers() });
+  if (!r.ok) throw new Error(`no picture (${r.status})`);
+  return URL.createObjectURL(await r.blob());
+}
+
+// The map when it is newer than version `since`, else null. layer "obstacles": the one it plans on
+export async function getMap(since, layer = "map") {
+  const r = await fetch(`/map?since=${since}&layer=${layer}`, { headers: headers() });
   if (r.status !== 200) return null;
   const info = JSON.parse(r.headers.get("X-Map"));
   const unpacked = r.body.pipeThrough(new DecompressionStream("deflate"));

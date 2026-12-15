@@ -41,11 +41,14 @@ main { flex: 1; min-height: 0; display: grid; }
 #map { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
 #map-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--soft);
              pointer-events: none; text-align: center; padding: 20px; }
-#map-tools { position: absolute; left: 12px; bottom: 12px; display: flex; gap: 12px; align-items: center;
+#map-tools { position: absolute; left: 12px; bottom: 12px; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center;
              background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
-#picked { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); display: flex; gap: 10px;
+#picked { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); display: flex; flex-wrap: wrap;
+          width: max-content; max-width: min(380px, calc(100% - 24px)); gap: 10px;
           align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
 
+#picked-photo { flex: 0 0 100%; min-width: 0; height: 200px; object-fit: contain; }
+#picked-no-photo { flex: 0 0 100%; color: var(--soft); }
 #picked-path { color: var(--soft); }
 #objective { font-weight: 600; max-width: 46ch; }
 

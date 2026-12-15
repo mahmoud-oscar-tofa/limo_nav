@@ -54,9 +54,13 @@ does not answer, or ends somewhere else, the explorer takes over. Things YOLO ha
 extinguisher") always need the VLA. It runs on a GPU computer, not on the robot: give its address under
 *Driving* or as `LIGHTNAV_URL`.
 
-**Map.** Only walls are drawn, with square corners; tables, chairs and boxes are left out, while Nav2 still drives
-around them. Every object the camera recognises is tagged, with its colour. A straight piece of furniture that
-stands against a wall cannot be told from a wall by the LiDAR and may be drawn.
+**Map.** It shows the points the LiDAR measured on the walls; no lines are drawn through them, so you can see how well
+the live LiDAR fits. Tables, chairs and boxes are left out, while Nav2 still drives around them and the robot uses them
+to find its place. A straight piece of furniture against a wall cannot be told from a wall and may be shown.
+Every object the camera recognises is tagged, with its colour: click one to see its picture and the way to it.
+
+**Obstacles** (a checkbox under the map) shows in red everything the robot drives around, furniture included.
+**Back to start** drives to where the robot was when this map began.
 
 **Another map.** *New map* or a saved one under *Map* → **Open** changes the map in the running stack (`/map/open`);
 nothing restarts. What was not saved is gone.
@@ -71,6 +75,9 @@ metres in common. In a room that looks the same from two sides it says so and do
 `data/settings.json`). Above about 20 cm it no longer gets between chairs. LightNav-0 does not know the padding;
 only the collision monitor stops it in front of obstacles.
 
+**Driving by hand.** Hold W, A, S or D (two at once for a curve), or the buttons under *Driving*; let go to stop. Not
+while you type in a text field.
+
 **Narrowest gap** (50 cm, 0 to 65): the robot does not drive between two things closer together than this, such as the
 legs of a chair or a table. Set it higher if it still goes under tables, lower if a passage you need is closed.
 
@@ -82,7 +89,7 @@ cd vendor/server && pip install -e . && python -m limo_server --backend mock --u
 
 ## The app
 
-`http://<robot-ip>:8000/app/` (or `.../app/?token=<token>` to skip the login): the map with straight
+`http://<robot-ip>:8000/app/` (or `.../app/?token=<token>` to skip the login): the map with the
 walls, the robot and the objects found so far. Tap an object (or long-press a spot) and press **Go**:
 the robot drives next to it, as close as is safe. **Find** starts a search for a class it has not
 seen yet; **STOP** is the e-stop. When the stack is not running, **Start** runs the job `robot` on

@@ -15,7 +15,8 @@ export class MapView {
     this.onPick = onPick;
     this.view = { x: 0, y: 0, scale: 60 };      // middle of the canvas (m), pixels per metre
     this.map = null;                            // {version, width, ..., picture}
-    this.walls = [];
+    this.obstacles = null;                      // the same, of what it drives around
+    this.showObstacles = false;
     this.objects = [];
     this.scan = null;
     this.robot = null;
@@ -60,21 +61,46 @@ export class MapView {
     if (this.again) { this.again = false; this.load(); }
   }
 
-  // the cells as a picture, one pixel per cell, north up
+  async loadObstacles() {
+    if (!this.showObstacles) return;
+    if (this.loadingObstacles) { this.obstaclesAgain = true; return; }
+    this.loadingObstacles = true;
+    try {
+      const map = await getMap(this.obstacles?.version || 0, "obstacles");
+      if (map) { this.obstacles = map; this.paint(); }
+    } catch { /* the next change tries again */ } finally {
+      this.loadingObstacles = false;
+    }
+    if (this.obstaclesAgain) { this.obstaclesAgain = false; this.loadObstacles(); }
+  }
+
   paint() {
     this.dirty = true;
-    if (!this.map) return;
-    const { width: w, height: h, cells } = this.map;
+    if (this.map) {
+      this.paintLayer(this.map, "--floor", "--floor");
+      const { width, cells, resolution: res, origin_x: x0, origin_y: y0 } = this.map;
+      this.map.points = [];                                   // what the LiDAR measured, drawn as dots
+      cells.forEach((v, i) => {
+        if (v < 65 || v === 255) return;
+        this.map.points.push([x0 + (i % width + 0.5) * res, y0 + (Math.floor(i / width) + 0.5) * res]);
+      });
+    }
+    if (this.obstacles) this.paintLayer(this.obstacles, null, "--danger");
+  }
+
+  // the cells as a picture, one pixel per cell, north up. No floor colour: see-through
+  paintLayer(map, floorColor, wallColor) {
+    const { width: w, height: h, cells } = map;
     const rgb = (name) => {
       const hex = getComputedStyle(this.canvas).getPropertyValue(name).trim();
       return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
     };
-    const floor = rgb("--floor"), wall = rgb("--wall");
+    const floor = floorColor && rgb(floorColor), wall = rgb(wallColor);
     const image = new ImageData(w, h);
     for (let row = 0; row < h; row++) {
       for (let col = 0; col < w; col++) {
         const v = cells[row * w + col];
-        if (v === 255) continue;                              // unknown: see-through
+        if (v === 255 || (v < 65 && !floor)) continue;        // unknown: see-through
         const i = ((h - 1 - row) * w + col) * 4;
         image.data.set(v >= 65 ? wall : floor, i);
         image.data[i + 3] = 255;
@@ -84,7 +110,7 @@ export class MapView {
     picture.width = w;
     picture.height = h;
     picture.getContext("2d").putImageData(image, 0, 0);
-    this.map.picture = picture;
+    map.picture = picture;
   }
 
   fit() {
@@ -194,19 +220,20 @@ export class MapView {
     g.setTransform(ratio, 0, 0, ratio, 0, 0);
     g.clearRect(0, 0, w, h);
 
-    const m = this.map;
-    if (m?.picture) {
+    for (const m of [this.map, this.showObstacles && this.obstacles]) {
+      if (!m?.picture) continue;
       g.imageSmoothingEnabled = false;
+      g.globalAlpha = m === this.map ? 1 : 0.45;
       const size = [m.width * m.resolution, m.height * m.resolution];
       g.drawImage(m.picture, X(m.origin_x), Y(m.origin_y + size[1]), size[0] * s, size[1] * s);
+      g.globalAlpha = 1;
     }
 
-    g.strokeStyle = color("--wall");
-    g.lineWidth = Math.max(2, 0.1 * s);
-    g.lineCap = "square";
-    g.beginPath();
-    for (const [x1, y1, x2, y2] of this.walls) { g.moveTo(X(x1), Y(y1)); g.lineTo(X(x2), Y(y2)); }
-    g.stroke();
+    if (this.map) {
+      const dot = Math.max(2, 0.6 * this.map.resolution * s);
+      g.fillStyle = color("--wall");
+      for (const [x, y] of this.map.points) g.fillRect(X(x) - dot / 2, Y(y) - dot / 2, dot, dot);
+    }
 
     if (this.showLidar && this.sure && this.scan?.laser) {     // not sure: it would be drawn anywhere
       g.fillStyle = color("--lidar");

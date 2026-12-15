@@ -29,8 +29,12 @@
       <button id="fit" title="Show the whole map">Fit</button>
       <label><input type="checkbox" id="follow"> Follow</label>
       <label><input type="checkbox" id="show-lidar" checked> LiDAR</label>
+      <label title="Everything it drives around: furniture and gaps that are too narrow"><input type="checkbox" id="show-obstacles"> Obstacles</label>
+      <button id="go-home" title="Drive back to where this map began" disabled>Back to start</button>
     </div>
     <div id="picked" hidden>
+      <img id="picked-photo" alt="" hidden>
+      <div id="picked-no-photo" hidden>No picture of it yet</div>
       <div><strong id="picked-name"></strong> <span id="picked-path" role="status"></span></div>
       <button id="go-picked" class="main">Go there</button>
       <button id="unpick" aria-label="Choose nothing">✕</button>
@@ -103,7 +107,7 @@
         <button>Set VLA</button>
         <span id="vla-status" class="chip"></span>
       </form>
-      <div id="pad" title="Hold to drive. Arrow keys work too, with the map selected.">
+      <div id="pad" title="Hold to drive. W, A, S and D work too, and the arrow keys with the map selected.">
         <button data-v="1" data-w="0" aria-label="Forward">▲</button>
         <button data-v="0.5" data-w="1" aria-label="Left">◀</button>
         <button data-v="-1" data-w="0" aria-label="Back">▼</button>

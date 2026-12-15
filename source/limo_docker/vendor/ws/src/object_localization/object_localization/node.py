@@ -2,7 +2,7 @@
 
 For every box: median depth over its inner 50 %, back-projected with the camera intrinsics, moved to
 the map with TF at the image's own time. Then:
-- /objects (vision_msgs/Detection3DArray, map frame, latched): every object seen at least min_hits
+- /objects (vision_msgs/Detection3DArray, map frame, latched): every object seen at least min_hits (2)
   times, so the map knows where the chairs, bottles, ... are, with its colour as a second hypothesis
   ("color:red"). Everything the detector knows except people, they move. Also /objects/markers.
 - /mission/target_pose: the object of /mission/target_class, once 5 sightings agree within 0.2 m,
@@ -38,11 +38,13 @@ from tf2_ros import Buffer, TransformException, TransformListener
 from vision_msgs.msg import Detection2DArray, Detection3D, Detection3DArray, ObjectHypothesisWithPose
 from visualization_msgs.msg import Marker, MarkerArray
 
-from limo_mapping.sessions_core import is_far
+from limo_mapping.sessions_core import part_of
 from object_detection import color as colors
 from object_localization.core import (ObjectMap, TargetTrack, back_project, box_depth, box_to_depth,
                                       depth_in_m, to_centre)
 
+# The detections of an image come 1-2 s after it, and need the depth image of that moment
+DEPTH_KEPT, DEPTH_EVERY = 4.0, 0.1      # s
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
 
 COLORS = {'bottle': (0.2, 0.6, 1.0), 'cup': (1.0, 0.6, 0.1), 'backpack': (0.6, 0.3, 0.9),
@@ -86,14 +88,11 @@ class ObjectLocalization(Node):
         self.max_object_depth = p('max_object_depth', 0.5).value   # front-to-centre correction at most half this
         self.classes = {c for c in p('classes', ['']).value if c}       # none: whatever is detected ...
         self.ignored = set(p('ignored', ['person', 'cat', 'dog', 'bird']).value)     # ... but what walks around
-        self.objects = ObjectMap(merge_dist=p('merge_dist', 0.5).value, min_hits=p('min_hits', 3).value,
-                                 max_misses=p('max_misses', 10).value)
-        objects_file = p('objects_file', '').value
-        if objects_file and os.path.isfile(objects_file):
-            with open(objects_file, encoding='utf-8') as f:
-                saved = (yaml.safe_load(f) or {}).get('objects') or []
-            self.objects.load(saved)
-            self.get_logger().info(f'{len(saved)} objects from {objects_file}')
+        # on the robot's CPU a frame can take 1-2 s: an object driven past is in two or three of them
+        self.objects = ObjectMap(merge_dist=p('merge_dist', 0.5).value, min_hits=p('min_hits', 2).value,
+                                 max_misses=p('max_misses', 10).value,
+                                 forget_unconfirmed=p('forget_unconfirmed', 30.0).value)
+        self.load(p('objects_file', '').value)
         self.had_map = False          # the map-lost clear is for a map that went away, not for the start
         self.target = TargetTrack(n=p('target_frames', 5).value, max_spread=p('target_spread', 0.2).value)
         self.target_class = self.target_color = ''
@@ -102,7 +101,7 @@ class ObjectLocalization(Node):
 
         self.color_k = self.depth_k = None
         self.depth_size = None
-        self.depths = deque(maxlen=15)
+        self.depths = deque()         # (stamp, frame, depth in m) of the last DEPTH_KEPT s
         self.tf = Buffer(cache_time=Duration(seconds=10.0))
         self.tf_listener = TransformListener(self.tf, self)
         self.create_subscription(CameraInfo, p('color_info_topic', '/camera/color/camera_info').value,
@@ -127,6 +126,13 @@ class ObjectLocalization(Node):
         self.create_timer(0.5, self.tick)
         self.get_logger().info(f'mapping {sorted(self.classes) or "everything"} in {self.map_frame}')
 
+    def load(self, path):
+        if path and os.path.isfile(path):
+            with open(path, encoding='utf-8') as f:
+                saved = (yaml.safe_load(f) or {}).get('objects') or []
+            self.objects.load(saved)
+            self.get_logger().info(f'{len(saved)} objects from {path}')
+
     def mapped(self, cls):
         return cls in self.classes if self.classes else cls not in self.ignored
 
@@ -138,9 +144,18 @@ class ObjectLocalization(Node):
         self.depth_k = intrinsics(msg)
 
     def on_depth(self, msg):
+        stamp = Time.from_msg(msg.header.stamp)
+        if self.depths:
+            since = (stamp - self.depths[-1][0]).nanoseconds * 1e-9
+            if 0 <= since < DEPTH_EVERY:
+                return
+            if since < 0:                   # the clock was set back (a simulation started again)
+                self.depths.clear()
+        while self.depths and (stamp - self.depths[0][0]).nanoseconds * 1e-9 > DEPTH_KEPT:
+            self.depths.popleft()
         dtype = np.uint16 if msg.encoding in ('16UC1', 'mono16') else np.float32
         data = np.frombuffer(msg.data, dtype).reshape(msg.height, msg.step // np.dtype(dtype).itemsize)
-        self.depths.append((Time.from_msg(msg.header.stamp), msg.header.frame_id,
+        self.depths.append((stamp, msg.header.frame_id,
                             depth_in_m(msg.encoding, data[:, :msg.width])))
 
     def on_target_class(self, msg):
@@ -172,10 +187,16 @@ class ObjectLocalization(Node):
     def on_map_event(self, msg):
         e = json.loads(msg.data)
         if e['event'] == 'joined':
-            self.objects.move(e['transform'], is_far)
+            self.objects.move(e['transform'], lambda x: part_of(x) == e['part'])
             self.target.reset()
         elif e['event'] == 'dropped':
-            self.objects.drop(is_far)
+            self.objects.drop(lambda x: part_of(x) == e['part'])
+        elif e['event'] == 'opened':
+            self.objects.clear()
+            self.target.reset()
+            self.had_map = False            # slam_toolbox starts again: no reason to clear what is loaded
+            if e['map']:
+                self.load(e['map'] + '.objects.yaml')
 
     def on_clear(self, request, response):
         self.objects.clear()

@@ -31,8 +31,9 @@ An object's colour is what most sightings said; it travels as a second hypothesi
 
 How the object map stays clean:
 - A sighting within `merge_dist` (0.5 m, or the object's size) of an object of the same class refines it; anything else is a new object.
-- An object is only published after `min_hits` (3) sightings, so one wrong detection never shows up.
-- Unconfirmed objects are forgotten after 10 s.
+- An object is only published after `min_hits` (2) sightings, so one wrong detection never shows up.
+- Unconfirmed objects are forgotten after `forget_unconfirmed` (30 s).
+- The depth images of the last 4 s are kept (10 a second): the detections of an image can come 2 s after it.
 - An object is dropped after `max_misses` (8) frames in which the camera clearly looked at its spot (in view, at most 3 m, nothing closer in front of it) and did not see it, for example because it was taken away.
 - With no `map -> base_footprint` for 5 s (mapping stopped, a new map started), the object map starts empty.
 

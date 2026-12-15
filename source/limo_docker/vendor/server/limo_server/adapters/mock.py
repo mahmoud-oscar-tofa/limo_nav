@@ -131,7 +131,7 @@ class MockAdapter(RobotAdapter):
         o = self.odom()       # the mock's scan is traced from the robot's centre, in both frames
         return {"x": o["x"], "y": o["y"], "yaw": o["yaw"]}
 
-    def grid(self) -> dict:
+    def grid(self, layer: str = "map") -> dict:
         if self._grid is None:
             x0, x1, y0, y1 = ROOM
             ox, oy = x0 - MAP_MARGIN, y0 - MAP_MARGIN
@@ -159,19 +159,22 @@ class MockAdapter(RobotAdapter):
     def objects(self) -> dict:
         return {"stamp": time.time(), "frame_id": "map",
                 "objects": [{"id": "chair_1", "class_id": "chair", "color": "red", "score": 0.8, "x": 1.0, "y": 0.5,
-                             "z": 0.4, "size": 0.45},
+                             "z": 0.4, "size": 0.45, "photo": "chair"},
                             {"id": "bottle_1", "class_id": "bottle", "color": "blue", "score": 0.7, "x": -0.8,
-                             "y": 1.2, "z": 0.1, "size": 0.08}]}
+                             "y": 1.2, "z": 0.1, "size": 0.08, "photo": ""}]}
+
+    def photo(self, key: str) -> tuple:
+        if key != "chair":
+            raise Unavailable("no such picture")
+        return self.image()
 
     def text(self, key: str, max_age: float = None) -> str:
-        x0, x1, y0, y1 = ROOM
-        if key == "walls":
-            return json.dumps({"frame": "map", "walls": [[x0, y0, x1, y0], [x1, y0, x1, y1], [x1, y1, x0, y1],
-                                                         [x0, y1, x0, y0]]})
         if key == "localization":
             return json.dumps({"state": "localized", "score": 0.9, "corrections": 0, "text": "mock: map = odom"})
         if key == "mission_state":
             return self.mission_state
+        if key == "home":
+            return json.dumps({"x": 0.0, "y": 0.0, "yaw": 0.0})
         if key in self._answers:
             return json.dumps(self._answers[key])
         raise Unavailable(f"the mock robot has no {key}")
@@ -186,8 +189,10 @@ class MockAdapter(RobotAdapter):
         if key in ("goto", "find"):
             said = json.loads(text)
             self._answers["objective"] = {"kind": key, "target": said.get("class") or "", "color": said.get("color") or ""}
-        if key in ("goto", "find", "target_class"):
-            self.mission_state = "DRIVE" if key == "goto" else "COMMAND"
+        if key == "home":
+            self._answers["objective"] = {"kind": "home", "target": "start", "color": ""}
+        if key in ("goto", "find", "target_class", "home"):
+            self.mission_state = {"goto": "DRIVE", "home": "HOME"}.get(key, "COMMAND")
         if key == "goto" and "x" in goal:
             self._route = {"received": time.monotonic(), "points": [[here["x"], here["y"]], [goal["x"], goal["y"]]]}
         self._emit("mission_state")

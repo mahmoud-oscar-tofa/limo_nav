@@ -14,18 +14,19 @@ MAP_FILES = (".posegraph", ".raw.npz", ".pgm")      # any of them makes a saved 
 class Maps:
     def __init__(self, adapter: RobotAdapter):
         self._adapter = adapter
-        self._packed = (None, b"")      # (version, compressed cells): packed once for every client
+        self._packed = {}               # layer -> (version, compressed cells): packed once for every client
         self._lock = threading.Lock()
 
-    def packed(self, since: int = 0):
-        """(description, zlib-compressed cells) of the map, or None while it is still version since."""
-        g = self._adapter.grid()
+    def packed(self, since: int = 0, layer: str = "map"):
+        """(description, zlib-compressed cells) of the map (layer map or obstacles), or None while it is
+        still version since."""
+        g = self._adapter.grid(layer)
         if since and since == g["version"]:
             return None
         with self._lock:
-            if self._packed[0] != g["version"]:
-                self._packed = (g["version"], zlib.compress(g["cells"], 3))
-            return {k: v for k, v in g.items() if k != "cells"}, self._packed[1]
+            if self._packed.get(layer, (None,))[0] != g["version"]:
+                self._packed[layer] = (g["version"], zlib.compress(g["cells"], 3))
+            return {k: v for k, v in g.items() if k != "cells"}, self._packed[layer][1]
 
     @expose("map", readonly=True)
     def map(self, since: int = 0) -> dict:
@@ -40,9 +41,9 @@ class Maps:
 
     @expose("map", readonly=True)
     def walls(self) -> dict:
-        """The map's walls as straight segments that meet in corners: walls [[x1, y1, x2, y2]] in m in
-        the map frame, for a clean vector map. Furniture is left out."""
-        return json.loads(self._adapter.text("walls"))
+        """Always empty: the map (map()) consists of the points the LiDAR measured, no lines are made of
+        them. Still here for the Android app, which draws these on top of the map."""
+        return {"frame": "map", "walls": []}
 
     @staticmethod
     def path(name: str = "") -> str:
@@ -89,14 +90,15 @@ class Maps:
 
     def status(self) -> dict:
         """For the state stream."""
-        out = {"localization": None, "sessions": None, "walls": None, "map_version": None}
-        for key in ("localization", "sessions", "walls"):
+        out = {"localization": None, "sessions": None, "map_version": None, "obstacles_version": None}
+        for key in ("localization", "sessions"):
             try:
                 out[key] = json.loads(self._adapter.text(key))
             except (Unavailable, ValueError):
                 pass
-        try:
-            out["map_version"] = self._adapter.grid()["version"]
-        except Unavailable:
-            pass
+        for key, layer in (("map_version", "map"), ("obstacles_version", "obstacles")):
+            try:
+                out[key] = self._adapter.grid(layer)["version"]
+            except Unavailable:
+                pass
         return out

@@ -51,6 +51,26 @@ def test_map_is_sent_once_per_version(client):
     assert client.get(f"/map?since={info['version']}", headers=AUTH).status_code == 204
 
 
+def test_obstacles_are_a_map_of_their_own(client):
+    r = client.get("/map?layer=obstacles", headers=AUTH)
+    assert r.status_code == 200 and json.loads(r.headers["X-Map"])["width"]
+    assert client.get("/map?layer=ceiling", headers=AUTH).status_code == 422
+
+
+def test_picture_of_an_object(client):
+    chair, bottle = call(client, "objects").json()["result"]["objects"]
+    r = client.get(f"/photo/{chair['photo']}", headers=AUTH)
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.content
+    assert bottle["photo"] == "" and client.get("/photo/none", headers=AUTH).status_code == 404
+    assert client.get(f"/photo/{chair['photo']}").status_code == 401
+
+
+def test_back_to_the_start(client, robot):
+    assert call(client, "mission").json()["result"]["home"] == {"x": 0.0, "y": 0.0, "yaw": 0.0}
+    assert call(client, "go_home").status_code == 200 and robot.adapter.sent[-1][0] == "home"
+    assert call(client, "go_home").status_code == 422           # on its way already
+
+
 def test_lidar_stream(client):
     with client.websocket_connect(f"/ws/lidar?token={TOKEN}") as ws:
         data = ws.receive_bytes()

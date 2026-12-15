@@ -20,6 +20,7 @@ import os
 import secrets
 import time
 from contextlib import asynccontextmanager
+from typing import Literal
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -106,14 +107,22 @@ def create_app(registry: Registry, robot, on_shutdown=None, token: str = None, p
             raise HTTPException(503, str(e))
 
     @app.get("/map", dependencies=[Depends(check_token)])
-    def map_cells(since: int = 0):
+    def map_cells(since: int = 0, layer: Literal["map", "obstacles"] = "map"):
         try:
-            got = robot.maps.packed(since)
+            got = robot.maps.packed(since, layer)
         except Unavailable as e:
             raise HTTPException(503, str(e))
         if got is None:
             return Response(status_code=204)
         return Response(got[1], media_type="application/octet-stream", headers={"X-Map": json.dumps(got[0])})
+
+    @app.get("/photo/{key}", dependencies=[Depends(check_token)])
+    def photo(key: str):
+        try:
+            fmt, data = robot.sensors.photo(key)
+        except Unavailable as e:
+            raise HTTPException(404, str(e))
+        return Response(data, media_type=f"image/{fmt}")
 
     async def let_in(ws: WebSocket) -> bool:
         auth = ws.headers.get("authorization", "")

@@ -50,25 +50,28 @@ DEFAULT_TOPICS = {
 }
 MAX_AGE = 1.0  # s; older sensor data counts as unavailable
 DETECTIONS_MAX_AGE = 2.0
-MAP_TOPICS = ("/map/clean", "/map")   # limo_nav2's map without furniture; everything the LiDAR saw
+# the first of them that runs. map: limo_nav2's map without furniture, else everything the LiDAR saw
+MAP_TOPICS = {"map": ("/map/clean", "/map"), "obstacles": ("/map_live",)}
 MOVED_SERVICES = ("/sessions/moved", "/relocalize/now")       # mapping; localization on a saved map
 COLOR = "color:"                      # object_detection sends an object's colour as a hypothesis "color:red"
+PHOTO, PHOTOS_KEPT = "photo:", 200    # object_localization names an object's picture on /objects/photos like this
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
 # text topics kept for text(): key -> (topic, latched)
 TEXT_IN = {
-    "walls": ("/map/walls", True),                     # limo_nav2 live_map: straight walls, JSON
     "localization": ("/localization/status", True),    # limo_mapping relocalize, JSON
     "sessions": ("/map/sessions", True),               # limo_mapping sessions, JSON
     "vla_status": ("/vln/status", True),               # vln_client: IDLE, RUNNING or ERROR
     "vla_url": ("/vln/server_url_status", True),
     "mission_state": ("/mission/state", True),
     "mission_result": ("/mission/result", True),       # JSON {"target", "result"[, "object"]}
+    "home": ("/mission/home_pose", True),              # JSON {"x", "y", "yaw"} or null
     "objective": ("/mission/objective", True),         # JSON {"kind", "target", "color"}
     "path": ("/mission/path", True),                   # the answer to preview: {"key", "points", "length"} or {"key", "error"}
     "heard": ("/speech/heard", False),                 # speech_command, JSON
 }
 # text topics send_text() publishes on
-TEXT_OUT = {"goto": ("/mission/goto", False), "preview": ("/mission/preview", False), "find": ("/mission/find", False),
+TEXT_OUT = {"goto": ("/mission/goto", False), "home": ("/mission/home", False),
+            "preview": ("/mission/preview", False), "find": ("/mission/find", False),
             "target_class": ("/mission/target_class", False), "speech": ("/speech/text", False),
             "vla_url": ("/vln/server_url", True), "open_map": ("/map/open", False)}
 # Nav2 actions that move the robot: the e-stop cancels their goals
@@ -105,12 +108,15 @@ class Ros2Adapter(RobotAdapter):
         self._last = {}
         for key, msg_type in (("odom", Odometry), ("scan", LaserScan), ("image", CompressedImage)):
             self._node.create_subscription(msg_type, self.topic[key], self._keeper(key), qos_profile_sensor_data)
+        self._photos = {}          # key -> JPEG
+        self._node.create_subscription(CompressedImage, "/objects/photos", self._keep_photo, QoSProfile(
+            depth=PHOTOS_KEPT, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE))
         self._maps = {}            # topic -> (receive order, OccupancyGrid)
         self._map_count = 0
-        self._grid_cache = None    # (version, dict)
+        self._grid_cache = {}      # layer -> (version, dict)
         self._route = None
         self._node.create_subscription(Path, "/plan", self._keep_route, 1)      # Nav2's planner
-        for topic in MAP_TOPICS:
+        for topic in (t for topics in MAP_TOPICS.values() for t in topics):
             self._node.create_subscription(OccupancyGrid, topic, self._map_keeper(topic), LATCHED)
         try:
             from vision_msgs.msg import Detection2DArray, Detection3DArray
@@ -152,6 +158,18 @@ class Ros2Adapter(RobotAdapter):
             self._maps[topic] = (self._map_count, msg)
             self._emit("map")
         return keep
+
+    def _keep_photo(self, msg) -> None:
+        self._photos.pop(msg.header.frame_id, None)
+        self._photos[msg.header.frame_id] = bytes(msg.data)
+        while len(self._photos) > PHOTOS_KEPT:
+            self._photos.pop(next(iter(self._photos)))          # the oldest
+
+    def photo(self, key: str) -> tuple:
+        data = self._photos.get(key)
+        if data is None:
+            raise Unavailable("no such picture")
+        return "jpeg", data
 
     def _keep_route(self, msg) -> None:
         poses = [*msg.poses[:-1:3], *msg.poses[-1:]]            # every 15 cm is enough to draw it
@@ -216,21 +234,21 @@ class Ros2Adapter(RobotAdapter):
         q, p = t.transform.rotation, t.transform.translation
         return {"x": p.x, "y": p.y, "yaw": math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))}
 
-    def grid(self) -> dict:
-        if not self._maps:
+    def grid(self, layer: str = "map") -> dict:
+        topic = next((t for t in MAP_TOPICS[layer] if t in self._maps), None)
+        if topic is None:
             raise Unavailable("no map: start mapping or localization")
         # /map/clean is rebuilt from every /map: whenever it runs it is the map (taking whichever came
         # last made the view jump to the raw map and back)
-        topic = next(t for t in MAP_TOPICS if t in self._maps)
         version, m = self._maps[topic]
-        if self._grid_cache is None or self._grid_cache[0] != version:
+        if self._grid_cache.get(layer, (None,))[0] != version:
             info = m.info
-            self._grid_cache = (version, {
+            self._grid_cache[layer] = (version, {
                 "version": version, "source": topic, "width": info.width, "height": info.height,
                 "resolution": info.resolution, "origin_x": info.origin.position.x,
                 "origin_y": info.origin.position.y,
                 "cells": bytes(m.data.tobytes() if hasattr(m.data, "tobytes") else bytes(v & 0xFF for v in m.data))})
-        return self._grid_cache[1]
+        return self._grid_cache[layer][1]
 
     def detections(self) -> dict:
         got = self._last.get("detections")
@@ -258,7 +276,10 @@ class Ros2Adapter(RobotAdapter):
         for d in m.detections:
             best = max(d.results, key=lambda r: r.hypothesis.score, default=None)
             c = d.bbox.center.position
-            out.append({"id": d.id, "class_id": best.hypothesis.class_id if best else d.id,
+            photo = next((r.hypothesis.class_id[len(PHOTO):] for r in d.results
+                          if r.hypothesis.class_id.startswith(PHOTO)), "")
+            out.append({"id": d.id, "photo": photo if photo in self._photos else "",
+                        "class_id": best.hypothesis.class_id if best else d.id,
                         "color": next((r.hypothesis.class_id[len(COLOR):] for r in d.results
                                        if r.hypothesis.class_id.startswith(COLOR)), ""),
                         "score": round(best.hypothesis.score, 3) if best else None,
@@ -391,7 +412,7 @@ class Ros2Adapter(RobotAdapter):
         return _plain(message_to_ordereddict(got[0], truncate_length=64))
 
     def _echo_qos(self, topic: str):
-        """QoS that hears every publisher of topic: latched topics (transient local, e.g. /map/walls,
+        """QoS that hears every publisher of topic: latched topics (transient local, e.g. /map/clean,
         /localization/status) need a transient local reliable subscriber to get their last message;
         everything else is read best effort so sensor publishers match too."""
         from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy

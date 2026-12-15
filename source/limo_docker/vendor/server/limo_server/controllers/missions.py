@@ -100,13 +100,14 @@ class Missions:
     @expose("mission", readonly=True)
     def mission(self) -> dict:
         """Mission state (STARTING, IDLE: ready, COMMAND, SEARCH, ..., ARRIVED, FAILED), what the last command
-        was about (objective: {kind: find or goto, target, color}), how the last mission ended
-        (result; FOUND: tagged on the map and back at the start), the last spoken command (heard), the
+        was about (objective: {kind: find, goto or home, target, color}), how the last mission ended
+        (result; FOUND: tagged on the map and back at the start), where go_home drives to (home: x, y, yaw on
+        the map), the last spoken command (heard), the
         command that waits for the robot to start up (starting) and why one was not sent (problem).
         None for what is not running."""
         pending = self._pending
         out = {"state": self._state(), "starting": pending["text"] if pending else None, "problem": self._problem}
-        for key, name in (("objective", "objective"), ("result", "mission_result"), ("heard", "heard")):
+        for key, name in (("objective", "objective"), ("home", "home"), ("result", "mission_result"), ("heard", "heard")):
             try:
                 out[key] = json.loads(self._adapter.text(name))
             except (Unavailable, ValueError):
@@ -162,6 +163,12 @@ class Missions:
     def goto_point(self, x: float, y: float) -> dict:
         """Drive next to the point x, y (m, map frame), as close as is safe, facing it."""
         return self._send("goto", json.dumps(self._point_goal(x, y)), f"go to ({x:.2f}, {y:.2f})")
+
+    @expose("mission")
+    def go_home(self) -> dict:
+        """Drive back to the start: where the robot was when this map began (on a saved map: where it first
+        found itself)."""
+        return self._send("home", "{}", "go back to the start")
 
     def _object_goal(self, object_id: str) -> dict:
         found = [o for o in self._adapter.objects()["objects"] if str(o["id"]) == str(object_id)]

@@ -56,9 +56,10 @@ python -m limo_server --backend ros2 --host 0.0.0.0 --token <secret>
 | mission | `command(text, vla=false)` | in words: "find the red backpack", "go to the red backpack", "stop" |
 | mission | `find(target, vla=false, home=true)` | find the first that fits, tag it, come back; starts what it needs, no map needed |
 | mission | `go_to(target)`, `goto(object_id)`, `goto_point(x, y)` | drive to something on the map |
+| mission | `go_home()` | back to where the robot was when this map began |
 | mission | `plan(object_id)`, `plan_point(x, y)`, `route()` | the path `goto` would take, without driving; while it drives, the one it is on |
 | mission | `cancel()`, `mission()` | stop it; its state and how the last one ended |
-| map | `maps()`, `map(since=0)`, `walls()` | saved maps; the current map; its walls as lines |
+| map | `maps()`, `map(since=0)`, `walls()` | saved maps; the current map; always empty (the map is points, not lines) |
 | map | `localization()`, `moved()` | does the robot know where it is; "I have just carried it elsewhere" |
 | safety | `estop(on=true)` | e-stop: blocks every velocity source, cancels Nav2 goals and the mission, zero to the base; `on=false` releases |
 | jobs | `jobs()` | the jobs this robot can run and their state (with `--jobs`) |
@@ -68,7 +69,7 @@ python -m limo_server --backend ros2 --host 0.0.0.0 --token <secret>
 | sensors | `odom()` | x, y, yaw in the odom frame, current speed |
 | sensors | `scan(step=1)` | LiDAR ranges (every `step`-th beam, no return = `null`) |
 | sensors | `snapshot()` | latest color image, base64 |
-| sensors | `objects()` | objects found on the map (object_localization): `id`, `class_id`, `score`, `x`, `y`, `z`, `size` in m; also in `live()` |
+| sensors | `objects()` | objects found on the map (object_localization): `id`, `class_id`, `score`, `x`, `y`, `z`, `size` in m, `photo` (the key for `GET /photo/<key>`); also in `live()` |
 
 Readonly functions (system, sensors) can also be streamed over WebSocket.
 
@@ -87,7 +88,8 @@ Readonly functions (system, sensors) can also be streamed over WebSocket.
 | `GET /stop` | a page with a big STOP button (phone); asks the token once |
 | `GET /funcs` | every function: `name`, `category`, `doc`, `params` (`name`, `type`, `default`, `required`), `readonly` |
 | `POST /call/{name}` | JSON body = keyword arguments → `{"result": ...}`; 404 unknown, 422 bad arguments, 503 data not available yet |
-| `GET /map?since=<version>` | the map: cells zlib-compressed, the rest as JSON in the header `X-Map`; 204 when unchanged |
+| `GET /photo/<key>` | the picture of an object (its `photo` in `objects()`); 404 without one |
+| `GET /map?since=<version>` | the map: cells zlib-compressed, the rest as JSON in the header `X-Map`; 204 when unchanged. `&layer=obstacles`: the one Nav2 plans on, with furniture and closed gaps |
 | `WS /ws/video` | every new camera image, as the camera compressed it (4 bytes frame number in front) |
 | `WS /ws/lidar` | every new scan, binary: where the LiDAR and the robot were on the map, then 2 bytes per beam (mm) |
 | `WS /ws/state` | JSON, only what changed: pose, objects, detections, mission, route, localization, jobs, log, ... |

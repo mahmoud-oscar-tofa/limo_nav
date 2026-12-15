@@ -53,8 +53,11 @@ class Sensors:
     @expose("sensors", readonly=True)
     def objects(self) -> dict:
         """Objects found so far on the map (each seen at least 3 times): objects [{id, class_id, color,
-        score, x, y, z, size}] in m in the map frame."""
+        score, x, y, z, size, photo}] in m in the map frame. GET /photo/<photo> is a picture of it."""
         return self._adapter.objects()
+
+    def photo(self, key: str) -> tuple:
+        return self._adapter.photo(key)
 
     @expose("sensors", readonly=True)
     def snapshot(self) -> dict:

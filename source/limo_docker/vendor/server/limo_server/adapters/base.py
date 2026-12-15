@@ -72,9 +72,10 @@ class RobotAdapter(ABC):
         """Where sensor_frame was in frame at stamp (x, y, yaw). Unavailable without that transform."""
         raise Unavailable(f"no {frame} -> {sensor_frame}")
 
-    def grid(self) -> dict:
-        """The map: version (changes with every new map), source, width, height, resolution,
-        origin_x, origin_y and cells (bytes, row by row from origin_x/origin_y: 0-100 occupied
+    def grid(self, layer: str = "map") -> dict:
+        """The map (layer obstacles: the one Nav2 plans on, with furniture and closed gaps): version
+        (changes with every new map), source, width, height, resolution, origin_x, origin_y and cells
+        (bytes, row by row from origin_x/origin_y: 0-100 occupied
         percentage, 255 unknown)."""
         raise Unavailable("no map")
 
@@ -84,9 +85,13 @@ class RobotAdapter(ABC):
         raise Unavailable("no detector running")
 
     def objects(self) -> dict:
-        """Objects on the map: stamp, frame_id and objects [{id, class_id, color, score, x, y, z, size}]
-        in the map frame. Unavailable while no object localization publishes."""
+        """Objects on the map: stamp, frame_id and objects [{id, class_id, color, score, x, y, z, size,
+        photo}] in the map frame; photo is the key of its picture, "" without one. Unavailable while no object localization publishes."""
         raise Unavailable("no object map")
+
+    def photo(self, key: str) -> tuple:
+        """The picture of an object (its photo in objects()) as (format, encoded bytes), like image()."""
+        raise Unavailable("no such picture")
 
     def route(self) -> dict:
         """The last path Nav2 planned: points [[x, y]] in m in the map frame, and received (time.monotonic())."""
@@ -95,13 +100,13 @@ class RobotAdapter(ABC):
     # Text topics (std_msgs/String, mostly JSON) of the stack, by key (see TEXT_IN / TEXT_OUT).
 
     def text(self, key: str, max_age: float = None) -> str:
-        """Latest message of the text topic key (walls, localization, sessions, mission_state,
-        mission_result, objective, path, vla_status, vla_url, heard). Unavailable while nothing publishes
+        """Latest message of the text topic key (localization, sessions, mission_state,
+        mission_result, objective, home, path, vla_status, vla_url, heard). Unavailable while nothing publishes
         it, or when the last one is older than max_age s: the node that sent it is gone."""
         raise Unavailable(f"no {key}: the stack that publishes it does not run")
 
     def send_text(self, key: str, text: str) -> None:
-        """Publish text on the text topic key (goto, preview, find, target_class, speech, vla_url)."""
+        """Publish text on the text topic key (goto, home, preview, find, target_class, speech, vla_url)."""
         raise Unavailable(f"cannot send {key} without ROS 2")
 
     def cancel_mission(self) -> None:

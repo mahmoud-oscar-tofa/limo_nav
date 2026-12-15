@@ -1,0 +1,227 @@
+// The map on a canvas: floor, walls, objects, LiDAR and robot, in metres. Drag to move, wheel to zoom,
+// click an object to pick it.
+
+import { getMap } from "./api.js";
+
+export const COLORS = {
+  red: "#d33", orange: "#f08020", yellow: "#e8c020", green: "#2e9b4f", blue: "#2f6fd0", purple: "#7d4bc0",
+  pink: "#ec7fb0", brown: "#8a5a35", black: "#222", grey: "#999", white: "#fff",
+};
+
+export class MapView {
+  constructor(canvas, onPick) {
+    this.canvas = canvas;
+    this.g = canvas.getContext("2d");
+    this.onPick = onPick;
+    this.view = { x: 0, y: 0, scale: 60 };      // middle of the canvas (m), pixels per metre
+    this.map = null;                            // {version, width, ..., picture}
+    this.walls = [];
+    this.objects = [];
+    this.scan = null;
+    this.robot = null;
+    this.start = null;
+    this.picked = null;
+    this.showLidar = true;
+    this.follow = false;
+    this.dirty = true;
+    new ResizeObserver(() => this.resize()).observe(canvas);
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => this.paint());
+    this.controls();
+    const frame = () => { if (this.dirty) this.draw(); requestAnimationFrame(frame); };
+    requestAnimationFrame(frame);
+  }
+
+  set(values) {
+    Object.assign(this, values);
+    if (this.follow && this.robot) Object.assign(this.view, { x: this.robot.x, y: this.robot.y });
+    this.dirty = true;
+  }
+
+  async load() {
+    if (this.loading) { this.again = true; return; }
+    this.loading = true;
+    try {
+      const map = await getMap(this.map?.version || 0);
+      if (map) {
+        // another map, or another piece of it (parts that are not joined yet lie far away)
+        const jumped = !this.map || Math.abs(map.origin_x - this.map.origin_x) > 30;
+        this.map = map;
+        this.paint();
+        if (jumped) this.fit();
+      }
+    } catch { /* the next change tries again */ } finally {
+      this.loading = false;
+    }
+    if (this.again) { this.again = false; this.load(); }
+  }
+
+  // the cells as a picture, one pixel per cell, north up
+  paint() {
+    this.dirty = true;
+    if (!this.map) return;
+    const { width: w, height: h, cells } = this.map;
+    const rgb = (name) => {
+      const hex = getComputedStyle(this.canvas).getPropertyValue(name).trim();
+      return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    };
+    const floor = rgb("--floor"), wall = rgb("--wall");
+    const image = new ImageData(w, h);
+    for (let row = 0; row < h; row++) {
+      for (let col = 0; col < w; col++) {
+        const v = cells[row * w + col];
+        if (v === 255) continue;                              // unknown: see-through
+        const i = ((h - 1 - row) * w + col) * 4;
+        image.data.set(v >= 65 ? wall : floor, i);
+        image.data[i + 3] = 255;
+      }
+    }
+    const picture = document.createElement("canvas");
+    picture.width = w;
+    picture.height = h;
+    picture.getContext("2d").putImageData(image, 0, 0);
+    this.map.picture = picture;
+  }
+
+  fit() {
+    if (!this.map) return;
+    const m = this.map, box = this.canvas.getBoundingClientRect();
+    let c0 = m.width, c1 = 0, r0 = m.height, r1 = 0;          // only the known part
+    for (let i = 0; i < m.cells.length; i++) {
+      if (m.cells[i] === 255) continue;
+      const c = i % m.width, r = (i / m.width) | 0;
+      c0 = Math.min(c0, c); c1 = Math.max(c1, c); r0 = Math.min(r0, r); r1 = Math.max(r1, r);
+    }
+    if (c1 < c0) return;
+    const w = (c1 - c0 + 1) * m.resolution, h = (r1 - r0 + 1) * m.resolution;
+    this.view = {
+      x: m.origin_x + c0 * m.resolution + w / 2,
+      y: m.origin_y + r0 * m.resolution + h / 2,
+      scale: Math.max(8, Math.min(200, 0.9 * Math.min(box.width / w, box.height / h))),
+    };
+    this.dirty = true;
+  }
+
+  resize() {
+    const box = this.canvas.getBoundingClientRect(), ratio = devicePixelRatio || 1;
+    this.canvas.width = box.width * ratio;
+    this.canvas.height = box.height * ratio;
+    this.dirty = true;
+  }
+
+  // canvas pixels (CSS) -> metres
+  toMap(px, py) {
+    const box = this.canvas.getBoundingClientRect(), v = this.view;
+    return { x: v.x + (px - box.width / 2) / v.scale, y: v.y - (py - box.height / 2) / v.scale };
+  }
+
+  controls() {
+    let from = null, moved = 0;
+    this.canvas.addEventListener("pointerdown", (e) => {
+      this.canvas.setPointerCapture(e.pointerId);
+      from = { x: e.offsetX, y: e.offsetY };
+      moved = 0;
+    });
+    this.canvas.addEventListener("pointermove", (e) => {
+      if (!from) return;
+      const dx = e.offsetX - from.x, dy = e.offsetY - from.y;
+      moved += Math.abs(dx) + Math.abs(dy);
+      this.view.x -= dx / this.view.scale;
+      this.view.y += dy / this.view.scale;
+      from = { x: e.offsetX, y: e.offsetY };
+      this.dirty = true;
+    });
+    this.canvas.addEventListener("pointerup", (e) => {
+      from = null;
+      if (moved > 5) return;
+      const p = this.toMap(e.offsetX, e.offsetY);
+      const reach = 18 / this.view.scale;
+      let best = null, nearest = Infinity;
+      for (const o of this.objects) {
+        const d = Math.hypot(o.x - p.x, o.y - p.y);
+        if (d <= Math.max(reach, o.size / 2) && d < nearest) { best = o; nearest = d; }
+      }
+      this.onPick(best ? { object: best } : { point: p });
+    });
+    this.canvas.addEventListener("pointercancel", () => { from = null; });
+    this.canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const before = this.toMap(e.offsetX, e.offsetY);
+      this.view.scale = Math.max(5, Math.min(400, this.view.scale * Math.exp(-e.deltaY / 500)));
+      const after = this.toMap(e.offsetX, e.offsetY);
+      this.view.x += before.x - after.x;
+      this.view.y += before.y - after.y;
+      this.dirty = true;
+    }, { passive: false });
+  }
+
+  draw() {
+    this.dirty = false;
+    const { g, canvas, view } = this, ratio = devicePixelRatio || 1;
+    const css = getComputedStyle(canvas), color = (name) => css.getPropertyValue(name).trim();
+    const s = view.scale, w = canvas.width / ratio, h = canvas.height / ratio;
+    const X = (x) => w / 2 + (x - view.x) * s, Y = (y) => h / 2 - (y - view.y) * s;
+    g.setTransform(ratio, 0, 0, ratio, 0, 0);
+    g.clearRect(0, 0, w, h);
+
+    const m = this.map;
+    if (m?.picture) {
+      g.imageSmoothingEnabled = false;
+      const size = [m.width * m.resolution, m.height * m.resolution];
+      g.drawImage(m.picture, X(m.origin_x), Y(m.origin_y + size[1]), size[0] * s, size[1] * s);
+    }
+
+    g.strokeStyle = color("--wall");
+    g.lineWidth = Math.max(2, 0.1 * s);
+    g.lineCap = "square";
+    g.beginPath();
+    for (const [x1, y1, x2, y2] of this.walls) { g.moveTo(X(x1), Y(y1)); g.lineTo(X(x2), Y(y2)); }
+    g.stroke();
+
+    if (this.showLidar && this.scan?.laser) {
+      g.fillStyle = color("--lidar");
+      const p = this.scan.points;
+      for (let i = 0; i < p.length; i += 2) g.fillRect(X(p[i]) - 1.5, Y(p[i + 1]) - 1.5, 3, 3);
+    }
+
+    g.font = "12px system-ui, sans-serif";
+    g.textAlign = "center";
+    for (const o of this.objects) {
+      const r = Math.max(5, (o.size / 2) * s);
+      g.beginPath();
+      g.arc(X(o.x), Y(o.y), r, 0, 2 * Math.PI);
+      g.globalAlpha = 0.85;
+      g.fillStyle = COLORS[o.color] || color("--soft");
+      g.fill();
+      g.globalAlpha = 1;
+      g.lineWidth = this.picked === o.id ? 4 : 1.5;
+      g.strokeStyle = color(this.picked === o.id ? "--main" : "--text");
+      g.stroke();
+      g.fillStyle = color("--text");
+      g.fillText(`${o.color || ""} ${o.class_id}`.trim(), X(o.x), Y(o.y) - r - 5);
+    }
+
+    if (this.start) {
+      g.fillStyle = color("--start");
+      g.fillText("start", X(this.start.x), Y(this.start.y) + 20);
+      g.beginPath();
+      g.arc(X(this.start.x), Y(this.start.y), 5, 0, 2 * Math.PI);
+      g.fill();
+    }
+
+    if (this.robot) {                           // 0.32 x 0.22 m, the arrow is its front
+      const { x, y, yaw } = this.robot, k = Math.max(s, 45);
+      g.save();
+      g.translate(X(x), Y(y));
+      g.rotate(-yaw);
+      g.fillStyle = color("--robot");
+      g.fillRect(-0.16 * k, -0.11 * k, 0.32 * k, 0.22 * k);
+      g.fillStyle = color("--on-main");
+      g.beginPath();
+      g.moveTo(0.12 * k, 0);
+      g.lineTo(-0.02 * k, -0.07 * k);
+      g.lineTo(-0.02 * k, 0.07 * k);
+      g.fill();
+      g.restore();
+    }
+  }
+}

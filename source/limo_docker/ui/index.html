@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LIMO</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1 id="name">LIMO</h1>
+  <span id="link" class="chip">connecting</span>
+  <span id="place" class="chip" hidden></span>
+  <nav>
+    <button data-page="drive" class="on">Robot</button>
+    <button data-page="jobs">Jobs</button>
+  </nav>
+  <button id="pause">Pause</button>
+  <button id="estop" class="danger">STOP</button>
+</header>
+
+<main id="page-drive">
+  <section id="map-box">
+    <canvas id="map" tabindex="0" aria-label="Map"></canvas>
+    <p id="map-empty">No map yet. Type what to find, or start mapping.</p>
+    <div id="map-tools">
+      <button id="fit" title="Show the whole map">Fit</button>
+      <label><input type="checkbox" id="follow"> Follow</label>
+      <label><input type="checkbox" id="show-lidar" checked> LiDAR</label>
+    </div>
+    <div id="picked" hidden>
+      <span></span>
+      <button id="go-picked" class="main">Go there</button>
+    </div>
+  </section>
+
+  <aside>
+    <section id="video-box">
+      <canvas id="video" aria-label="Camera"></canvas>
+      <p id="video-empty">No camera image</p>
+      <span id="fps"></span>
+    </section>
+
+    <section>
+      <form id="command">
+        <input id="words" placeholder="find the red backpack" aria-label="Command" autocomplete="off">
+        <button class="main">Send</button>
+      </form>
+      <div class="row">
+        <span>Who looks for it?</span>
+        <div class="switch" id="looker">
+          <button data-vla="" class="on" title="Explores the room, the camera detector spots the object">Explorer</button>
+          <button data-vla="1" title="LightNav-0 drives on the words alone; the explorer takes over when it does not answer">VLA</button>
+        </div>
+      </div>
+      <p id="mission" role="status"></p>
+      <button id="cancel" hidden>Cancel</button>
+    </section>
+
+    <section>
+      <h2>Objects</h2>
+      <ul id="objects"></ul>
+    </section>
+
+    <section>
+      <h2>Map</h2>
+      <div class="row">
+        <select id="maps" aria-label="Saved map"></select>
+        <button id="start-map">Start</button>
+        <button id="explore" title="Drive around and map everything it can reach">Map the room</button>
+      </div>
+      <form class="row" id="save">
+        <input id="save-name" placeholder="name" pattern="[A-Za-z0-9_\-]+" title="letters, digits, _ and -" required aria-label="Map name">
+        <button>Save map</button>
+      </form>
+      <details>
+        <summary>Join two saved maps</summary>
+        <form class="row" id="join">
+          <select id="join-a" aria-label="First map"></select>
+          <select id="join-b" aria-label="Second map"></select>
+          <input id="join-out" placeholder="new name" pattern="[A-Za-z0-9_\-]+" required aria-label="Joined map name">
+          <button>Join</button>
+        </form>
+      </details>
+      <button id="moved" title="It usually notices by itself">I moved the robot</button>
+    </section>
+
+    <section>
+      <h2>Driving</h2>
+      <label class="row">Distance to walls
+        <input type="range" id="padding" min="0" max="30" step="1">
+        <output id="padding-value"></output>
+      </label>
+      <form class="row" id="vla">
+        <input id="vla-url" placeholder="ws://gpu-host:8051" aria-label="VLA address">
+        <button>Set VLA</button>
+        <span id="vla-status" class="chip"></span>
+      </form>
+      <div id="pad" title="Hold to drive. Arrow keys work too, with the map selected.">
+        <button data-v="1" data-w="0" aria-label="Forward">▲</button>
+        <button data-v="0.5" data-w="1" aria-label="Left">◀</button>
+        <button data-v="-1" data-w="0" aria-label="Back">▼</button>
+        <button data-v="0.5" data-w="-1" aria-label="Right">▶</button>
+      </div>
+    </section>
+  </aside>
+</main>
+
+<main id="page-jobs" hidden>
+  <div id="job-list"></div>
+  <pre id="log" tabindex="0"></pre>
+</main>
+
+<div id="toast" role="alert" hidden></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

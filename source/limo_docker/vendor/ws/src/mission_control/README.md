@@ -22,6 +22,8 @@ IDLE → COMMAND → SEARCH ───→ LOCALIZE → TAG → HOME → ARRIVED (
 `{"x", "y"}`, then drives there: DRIVE → APPROACH → ARRIVED. `/nav/padding` (Float32) is the distance Nav2 keeps; goals
 next to an object are chosen with it.
 
+`/mission/home` (any String) drives back to where the robot first knew its place on this map (`/mission/home_pose`).
+
 `/mission/preview`, the same JSON with a `"key"`, only asks for the path: `/mission/path` then has
 `{"key", "points": [[x, y], ...], "length"}` or `{"key", "error"}`. The goals and the planner are those of DRIVE.
 Answered while no mission runs. `/mission/objective` (latched) is what the last command was about:

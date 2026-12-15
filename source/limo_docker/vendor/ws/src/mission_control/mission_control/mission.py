@@ -21,6 +21,9 @@
 "class", "color", "z", "size"]}): IDLE -> COMMAND -> DRIVE -> APPROACH -> ARRIVED. DRIVE goes with Nav2
 to the closest safe pose facing the object (approach.py), trying up to 4 spread-out poses.
 
+"Back to the start" (/mission/home): IDLE -> COMMAND -> HOME -> ARRIVED, to where the robot first knew its
+place on this map. /mission/home_pose (JSON {"x", "y", "yaw"} or null, every second) is that place.
+
 "How would you get there?" (/mission/preview, the same JSON with a "key"; only while no mission runs):
 the path to the first of those poses Nav2 finds one to, on /mission/path (JSON {"key", "points": [[x, y]],
 "length"} or {"key", "error"}). Nothing moves. /mission/objective (JSON {"kind", "target", "color"}) is
@@ -150,7 +153,9 @@ class MissionControl:
         self.vln_status = ''                   # IDLE, RUNNING or ERROR, from vln/status
         self.vln_heard = None                  # node time of the last vln/response
         self.cancel = False
-        self.start_pose = None
+        self.start_pose = None                 # of the mission: where the command was given
+        self.home_pose = None                  # of the map: where the robot was first
+        self.homing = False                    # the mission is only to go to home_pose
         self.target_poses = deque(maxlen=200)  # (receive time, (x, y)) in the map frame
         self.user = (None, 0.0)                # (distance, receive time)
         self.vln_stop = False
@@ -170,6 +175,8 @@ class MissionControl:
         self.state_pub = n.create_publisher(String, '/mission/state', latched)
         self.start_pub = n.create_publisher(PoseStamped, '/mission/start_pose', latched)
         self.result_pub = n.create_publisher(String, '/mission/result', latched)
+        self.home_pub = n.create_publisher(String, '/mission/home_pose', latched)
+        n.create_subscription(String, '/mission/home', lambda m: self.take({'kind': 'home', 'class': 'start'}), 10)
         self.path_pub = n.create_publisher(String, '/mission/path', latched)
         self.objective_pub = n.create_publisher(String, '/mission/objective', latched)
         self.instr_pub = n.create_publisher(String, 'vln/instruction', 10)
@@ -227,6 +234,15 @@ class MissionControl:
         self.state_pub.publish(String(data=self.state))
         if self.result:     # every second too: ARRIVED lasts 5 s, a client that polls can miss it
             self.result_pub.publish(String(data=self.result))
+        # while starting up, no word from the localization does not mean that there is none
+        if self.home_pose is None and self.localized() and (self.loc_state or self.state != 'STARTING'):
+            try:                # not robot_pose(): that spins, and this is a timer
+                t = self.tf.lookup_transform(self.p('map_frame'), self.p('base_frame'), Time()).transform
+                self.home_pose = (t.translation.x, t.translation.y, 2 * math.atan2(t.rotation.z, t.rotation.w))
+            except TransformException:
+                pass
+        home = dict(zip(('x', 'y', 'yaw'), self.home_pose)) if self.home_pose else None
+        self.home_pub.publish(String(data=json.dumps(home)))        # null: not known (any more)
 
     def _end(self, result, reason=''):
         """Remember how the mission ended (ARRIVED, FOUND: tagged and back at the start, FAILED or
@@ -306,6 +322,8 @@ class MissionControl:
             on_it = lambda x: part_of(x) == event['part']             # noqa: E731
             if self.start_pose and on_it(self.start_pose[0]):
                 self.start_pose = compose(t, self.start_pose)
+            if self.home_pose and on_it(self.home_pose[0]):
+                self.home_pose = compose(t, self.home_pose)
             if self.target_xy and on_it(self.target_xy[0]):
                 self.target_xy = move(self.target_xy)
             if self.found and on_it(self.found['x']):
@@ -317,7 +335,8 @@ class MissionControl:
                 self.pause_hit = True         # the goal that is being driven to lies elsewhere now
                 self.search.cancel()
         elif event['event'] == 'opened':      # another map: nothing remembered holds on it
-            self.start_pose = self.target_xy = self.found = None
+            self.start_pose = self.home_pose = self.target_xy = self.found = None
+            self.loc_state = 'searching'      # until sessions says otherwise: home_pose waits for it
             self.candidates, self.rejected = [], []
             self.target_poses.clear()
             if self.state in ACTIVE:
@@ -327,6 +346,8 @@ class MissionControl:
             on_it = lambda x: part_of(x) == event['part']             # noqa: E731
             if self.start_pose and on_it(self.start_pose[0]):
                 self.start_pose = None
+            if self.home_pose and on_it(self.home_pose[0]):
+                self.home_pose = None
             self.candidates = [c for c in self.candidates if not on_it(c[0])]
             if self.target_xy and on_it(self.target_xy[0]):
                 self.target_xy = self.found = None
@@ -572,7 +593,8 @@ class MissionControl:
                 self.show_path()
         request, self.request = self.request, None
         self.preview = None
-        self.goto = request if request['kind'] == 'goto' else None
+        self.homing = request['kind'] == 'home'
+        self.goto = request if request['kind'] in ('goto', 'home') else None
         self.target_class = request.get('class') or 'object'
         self.color = str(request.get('color') or '')
         self.home = bool(request.get('home'))
@@ -610,6 +632,11 @@ class MissionControl:
         self.set_speed(self.p('normal_speed'))
         self.log(f'target "{self.target_class}", start pose ({pose[0]:.2f}, {pose[1]:.2f}, {pose[2]:.2f})')
         self.look_around(pose)
+        if self.homing:
+            if self.home_pose is None:
+                return self.fail('the start is not known', go_home=False)
+            self.start_pose, self.target_xy = self.home_pose, self.home_pose[:2]
+            return 'HOME'
         if self.goto is not None:
             if 'x' not in self.goto:
                 tagged = nearest_tagged([o for o in self.objects if part_of(o['x']) == part_of(pose[0])],
@@ -768,8 +795,9 @@ class MissionControl:
         """Back to where the command was given. Carried away meanwhile and not joined to that map yet:
         explore until it is (the join moves found and start_pose, _on_map_event, and runs this again)."""
         robot = self.robot_pose()
+        but = '' if self.homing else 'found it, but '
         if self.start_pose is None or robot is None:
-            return self.fail('found it, but the way back is not known any more', go_home=False)
+            return self.fail(f'{but}the way back is not known any more', go_home=False)
         if part_of(robot[0]) != part_of(self.start_pose[0]):
             self.log('not on the map it started on: exploring until the two overlap')
             self.search_index = max(self.search_index, len(self.search.points))
@@ -778,10 +806,10 @@ class MissionControl:
                 raise Cancelled() if self.cancel else Paused()
             if result == TIMEOUT:
                 raise TooLong()
-            return self.fail('found it, but this place could not be joined to the map it started on', go_home=False)
-        if self.go_to(*self.start_pose, tries=3):
-            return 'ARRIVED'
-        return self.fail('found it, but the way back is blocked', go_home=False)
+            return self.fail(f'{but}this place could not be joined to the map it started on', go_home=False)
+        if self.go_to(*self.start_pose, tries=3) or (self.homing and self.drive_close()):
+            return 'ARRIVED'                # homing: something stands on the spot, next to it will do
+        return self.fail(f'{but}the way back is blocked', go_home=False)
 
     def state_localize(self):
         """Average the target poses heard shortly before and after the target was confirmed."""

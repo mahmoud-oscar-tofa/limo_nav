@@ -41,8 +41,9 @@ class Activator(Node):
         result = self.call(self.get_clients[name], GetState.Request())
         return None if result is None else result.current_state.id
 
-    def step(self, name):
-        """One attempt to move name towards active. True once it is active."""
+    def step(self, name, may_activate=True):
+        """One attempt to move name towards active. True once it is active. may_activate false: only
+        configure it, a node before it in the list is not active yet."""
         state = self.state(name)
         if state == State.PRIMARY_STATE_ACTIVE:
             return True
@@ -50,6 +51,8 @@ class Activator(Node):
             self.get_logger().info(f'{name}: state {state}, waiting')
             return False
         transition = NEXT[state]
+        if transition == Transition.TRANSITION_ACTIVATE and not may_activate:
+            return False
         self.get_logger().info(f'{name}: {"configure" if transition == Transition.TRANSITION_CONFIGURE else "activate"}')
         self.call(self.change_clients[name], ChangeState.Request(transition=Transition(id=transition)))
         return False
@@ -57,9 +60,14 @@ class Activator(Node):
     def run(self):
         pending = list(self.names)
         while rclpy.ok() and pending:
-            pending = [n for n in pending if not self.step(n)]
+            # in order: bt_navigator fails when the planner is not active yet, and starts all over
+            left = []
+            for n in pending:
+                if not self.step(n, may_activate=not left):
+                    left.append(n)
+            pending = left
             if pending:
-                rclpy.spin_once(self, timeout_sec=1.0)
+                rclpy.spin_once(self, timeout_sec=0.3)
         self.get_logger().info(f'active: {", ".join(self.names)}')
 
 

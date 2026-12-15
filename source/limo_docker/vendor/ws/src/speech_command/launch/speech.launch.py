@@ -10,6 +10,7 @@ def generate_launch_description():
         DeclareLaunchArgument('device', default_value='', description='ALSA capture device, "" = default'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
         Node(package='speech_command', executable='speech_command', output='screen',
+             prefix='nice -n 10',       # loading the model must not slow down SLAM and Nav2
              parameters=[{'device': LaunchConfiguration('device'),
                           'use_sim_time': LaunchConfiguration('use_sim_time')}]),
     ])

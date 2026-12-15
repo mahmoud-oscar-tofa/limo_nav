@@ -19,6 +19,7 @@ def generate_launch_description():
         DeclareLaunchArgument('max_rate', default_value='10.0'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
         Node(package='object_detection', executable='object_detection', output='screen',
+             prefix='nice -n 5',        # SLAM and Nav2 go first
              parameters=[{'model_path': arg('model'),
                           'conf': ParameterValue(arg('conf'), value_type=float),
                           'target_conf': ParameterValue(arg('target_conf'), value_type=float),

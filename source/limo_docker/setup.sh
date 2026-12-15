@@ -138,8 +138,18 @@ case "$r" in
   *) echo "  camera: no image yet (docker compose logs camera). Driving works; the camera view, the object"
      echo "          search and obstacles lower than the LiDAR need it." ;;
 esac
+# SLAM, Nav2, the detector and speech start with the server: wait until a command is carried out at once
+if [ -n "$good" ]; then
+  echo "  loading SLAM, Nav2, the detector and the models (1-3 min; they then stay loaded) ..."
+  up=''
+  for _ in $(seq 1 120); do
+    case "$(call mission)" in *'"state":"IDLE"'*) up=1; break ;; esac; sleep 2
+  done
+  [ -n "$up" ] && echo "  missions: ready" || echo "  missions: not ready after 4 min: see Jobs on the page, or docker compose logs limo"
+fi
 echo
 if [ -n "$good" ]; then
+  echo "web page: http://$(hostname -I | awk '{print $1}'):$PORT/"
   echo "ready. On the laptop: python3 testing/limo_navigation/scripts/run_irl.py   (token: LIMO_TOKEN in .env)"
   echo "When you are done: docker compose down   (frees the robot for other groups)"
 else

@@ -121,11 +121,11 @@ class LiveMap(Node):
         self.create_subscription(PointCloud2, '/depth/floor', self.on_floor, 5)
         self.create_subscription(PointCloud2, '/depth/low_obstacles', self.on_low, 5)
         self.create_service(Trigger, '~/clear_virtual', self.on_clear)
+        self.create_subscription(String, '/map/event', self.on_map_event, 10)
         self.walls_pub = self.create_publisher(String, '/map/walls', LATCHED)
         self.clean_pub = self.create_publisher(OccupancyGrid, '/map/clean', LATCHED)
         self.create_timer(self.publish_period, self.publish_if_changed)
-        if self.edits_file:
-            self.create_timer(p('edits_period', 30.0).value, self.save_edits)
+        self.create_timer(p('edits_period', 30.0).value, self.save_edits)     # without a file: nothing
 
     # -------------------------------------------------- input
 
@@ -154,6 +154,18 @@ class LiveMap(Node):
             except (OSError, ValueError) as e:
                 self.get_logger().warn(f'map edits not read ({e})')
         self.publish()
+
+    def on_map_event(self, msg):
+        """Another map was opened (limo_mapping sessions): what was learnt about the old one is void."""
+        event = json.loads(msg.data)
+        if event['event'] != 'opened':
+            return
+        self.save_edits()
+        self.live.clear_virtual()
+        self.live.grid = None               # set_map starts counting from nothing
+        self.low_count, self.dirty = 0, False
+        self.edits_file = event['map'] + '.edits.json' if event['map'] else ''
+        self.edits_loaded, self.saved_edits = False, None
 
     def save_edits(self):
         if not self.edits_file or self.live.grid is None:

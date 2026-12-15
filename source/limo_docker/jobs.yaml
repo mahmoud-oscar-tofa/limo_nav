@@ -6,7 +6,10 @@
 # kind: stack = keeps running (safety, SLAM, Nav2). task = a test or a mission: STOP on the laptop
 #       halts it, and so does the watchdog when no laptop has been watching for `watchdog` s.
 # needs: refused unless these run. replaces: these are stopped first (the autostart ones come back
-#        when this job ends).
+#        when this job ends). provides: jobs whose work this one does too (for `needs`).
+# autostart: starts with the server. `robot` does, so that SLAM, Nav2, the detector and speech are up
+#        before anyone asks for something; safety, teleop and objects are in it, and only run by
+#        themselves while a job that replaced robot does.
 # cmd: one command, or a list that runs side by side (when one part ends, the rest is stopped).
 #      Not "a & b": background commands ignore Ctrl+C, so halt would hang.
 # {name} in cmd = a param. Quote cmd when it starts with { or contains ": ".
@@ -39,7 +42,7 @@ jobs:
   mapping:
     kind: stack
     needs: [safety]
-    replaces: [localization]
+    replaces: [localization, robot]
     doc: build a new map (slam_toolbox + gyro odometry) with Nav2 for goals; carry the robot elsewhere and it joins the parts
     params: {imu: /imu}
     cmd:
@@ -67,7 +70,7 @@ jobs:
   localization:
     kind: stack
     needs: [safety]
-    replaces: [mapping]
+    replaces: [mapping, robot]
     doc: localize on a saved map + Nav2; relocalize finds the robot on the map by itself (x y yaw are only a first guess)
     params: {map: test_area, x: "0.0", y: "0.0", yaw: "0.0", imu: /imu}
     cmd:
@@ -127,7 +130,7 @@ jobs:
 
   mission:
     kind: task
-    replaces: [safety, teleop, mapping, localization, brain]
+    replaces: [safety, teleop, mapping, localization, brain, robot]
     doc: the whole system (safety, teleop, SLAM, Nav2, mission control); send a target with find
     params: {map: test_area}
     cmd: ros2 launch mission_control limo_mission.launch.py map:=/data/maps/{map}
@@ -139,9 +142,11 @@ jobs:
 
   robot:
     kind: stack
+    autostart: true
     replaces: [safety, teleop, mapping, localization, brain, mission, objects]
+    provides: [safety, teleop, objects, brain]
     doc: "the robot for the app: everything (safety, SLAM, Nav2, LightNav-0, user tracking, speech, mission, objects); map=new: no map needed, it maps while it searches"
-    params: {map: test_area, speech: "true", model: yolo26n.onnx}
+    params: {map: new, speech: "true", model: yolo26n.onnx}
     # objects as in the objects job, but starting with the objects saved with the map
     cmd:
       - ros2 launch mission_control limo_mission.launch.py map:=/data/maps/{map} speech:={speech}

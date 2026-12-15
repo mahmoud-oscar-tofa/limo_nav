@@ -264,7 +264,10 @@ planner_server:
       non_straight_penalty: 1.2
       cost_penalty: 2.0
       retrospective_penalty: 0.015
-      lookup_table_size: 20.0
+      # m: the table of turning paths it computes before it can start. 20 m took the robot's CPU far
+      # over half a minute with all of Nav2 waiting; the work grows with the square of it. Farther
+      # than this the obstacle heuristic (the way around the walls) guides the search anyway
+      lookup_table_size: 5.0
       cache_obstacle_heuristic: false
       debug_visualizations: false
       use_quadratic_cost_penalty: false

@@ -23,6 +23,8 @@ Jobs file (YAML)::
         needs: [localization]   # refused unless these are running
         replaces: []            # stopped first (e.g. a launch file that already includes them);
                                 # the autostart ones among them start again when this job ends
+        provides: []            # jobs whose work this one does as well: they count as running for
+                                # `needs`, and do not start with the server when this one does
         cwd: /data
         cmd: python3 -u /opt/limo/testing/scripts/nav_goals.py return --runs 5
 
@@ -63,6 +65,7 @@ class JobSpec:
     doc: str = ""
     needs: list = field(default_factory=list)
     replaces: list = field(default_factory=list)
+    provides: list = field(default_factory=list)
     params: dict = field(default_factory=dict)
     cwd: str = None
     autostart: bool = False
@@ -96,6 +99,7 @@ def load_jobs(path: str) -> tuple:
             raise ValueError(f"job {name}: cmd must be a command or a list of commands")
         spec.params = {str(k): str(v) for k, v in (spec.params or {}).items()}
         spec.needs, spec.replaces = list(spec.needs or []), list(spec.replaces or [])
+        spec.provides = list(spec.provides or [])
         if spec.kind not in KINDS:
             raise ValueError(f"job {name}: kind must be one of {', '.join(KINDS)}")
         for value in spec.params.values():
@@ -103,9 +107,9 @@ def load_jobs(path: str) -> tuple:
                 raise ValueError(f"job {name}: default {value!r} has characters that are not allowed")
         specs[name] = spec
     for spec in specs.values():
-        for other in spec.needs + spec.replaces:
+        for other in spec.needs + spec.replaces + spec.provides:
             if other not in specs:
-                raise ValueError(f"job {spec.name}: no job {other!r} (in needs / replaces)")
+                raise ValueError(f"job {spec.name}: no job {other!r} (in needs / replaces / provides)")
     return specs, float(data.get("watchdog", 3.0))
 
 
@@ -116,6 +120,7 @@ class _Run:
         self.started = time.time()
         self.halted = False       # stopped by halt / watchdog / replaces, not by itself
         self.stopping = False
+        self.by = None            # the job it was stopped for (replaces)
         self.codes = []           # exit codes of the parts that ended, in that order
         self.code = None          # the job's exit code once every part has ended
 
@@ -140,8 +145,9 @@ class Jobs:
         self._watcher = threading.Thread(target=self._watch, daemon=True)
         self._watcher.start()
         _catch_sigint()
+        included = {p for s in specs.values() if s.autostart for p in s.provides}
         for name, spec in specs.items():
-            if spec.autostart:
+            if spec.autostart and name not in included:
                 self.run(name)
 
     # ------------------------------------------------------------------ client functions
@@ -166,13 +172,21 @@ class Jobs:
                 raise ValueError(f"{key}: only letters, digits and _ . , / - are allowed")
             values[key] = value
         with self._lock:
-            if self._running(name):
+            again = self._running(name)
+            if again and self._runs[name].params == values:
                 raise ValueError(f"{name} is already running")
-            missing = [n for n in spec.needs if not self._running(n)]
-            if missing:
-                raise ValueError(f"{name} needs {', '.join(missing)}: start that first")
+            # what a job that is about to be replaced had replaced itself comes back by itself
+            back = {n for o in spec.replaces if self._running(o) for n in self._specs[o].replaces
+                    if self._specs[n].autostart}
+            self._check_needs(spec, also=back)
+        if again:                               # other params: start it again with those
+            self._halt_and_wait(name, by=name)
         for other in spec.replaces:
-            self._halt_and_wait(other)
+            self._halt_and_wait(other, by=name)
+        end = time.monotonic() + 10.0
+        while self._missing(spec) and time.monotonic() < end:
+            time.sleep(0.1)
+        self._check_needs(spec)
         commands = spec.commands(values)
         with self._lock:
             if spec.kind == "task":
@@ -244,6 +258,28 @@ class Jobs:
             raise ValueError(f"no job {name!r}; jobs: {', '.join(self._specs)}")
         return spec
 
+    def _missing(self, spec: JobSpec) -> list:
+        """What spec needs and neither runs nor is provided by a running job."""
+        with self._lock:
+            there = {n for n in self._specs if self._running(n) and not self._runs[n].stopping}
+        return [n for n in spec.needs if n not in there and not any(n in self._specs[t].provides for t in there)]
+
+    def _check_needs(self, spec: JobSpec, also=()) -> None:
+        missing = [n for n in self._missing(spec) if n not in also]
+        if missing:
+            raise ValueError(f"{spec.name} needs {', '.join(missing)}: start that first")
+
+    def _gives_back(self, name: str, run: _Run, other: str) -> bool:
+        """Should other, which name had replaced, start again now that run (of name) has ended? Not when
+        name had to make way for a job that does not go together with other, nor when a job that
+        includes other comes back as well."""
+        if not self._specs[other].autostart or self._running(other) or self._closed.is_set():
+            return False
+        if any(self._specs[o].autostart and other in self._specs[o].provides for o in self._specs[name].replaces):
+            return False
+        return not run.by or (other != run.by and run.by != name and other not in self._specs[run.by].replaces
+                              and run.by not in self._specs[other].replaces)
+
     def _running(self, name: str) -> bool:
         run = self._runs.get(name)
         return run is not None and not run.ended
@@ -280,27 +316,27 @@ class Jobs:
             run.code = 0 if run.halted else run.codes[0]
             self._add(f"[{name}] " + ("stopped" if run.halted else f"ended with code {run.code}"))
         for other in self._specs[name].replaces:   # give back what this job had replaced
-            if self._specs[other].autostart and not self._running(other) and not self._closed.is_set():
+            if self._gives_back(name, run, other):
                 try:
                     self.run(other)
                 except ValueError as e:
                     self._add(f"[{other}] could not restart: {e}")
 
-    def _stop(self, name: str, halted: bool) -> bool:
+    def _stop(self, name: str, halted: bool, by: str = None) -> bool:
         with self._lock:
             run = self._runs.get(name)
             if run is None or run.ended or run.stopping:
                 return False
             run.stopping = True
-            run.halted = halted
+            run.halted, run.by = halted, by
             if halted:
                 self._add(f"[{name}] stopping")
         for proc in run.procs:
             threading.Thread(target=_terminate, args=(proc,), daemon=True).start()
         return True
 
-    def _halt_and_wait(self, name: str) -> None:
-        self._stop(name, halted=True)
+    def _halt_and_wait(self, name: str, by: str = None) -> None:
+        self._stop(name, halted=True, by=by)
         run = self._runs.get(name)
         if run is not None:
             end = time.monotonic() + SIGINT_WAIT + SIGTERM_WAIT + 1.0

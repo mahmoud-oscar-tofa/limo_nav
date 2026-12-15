@@ -49,6 +49,7 @@ import time
 
 import rclpy
 from geometry_msgs.msg import PoseStamped
+from lifecycle_msgs.srv import GetState
 from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
 from nav_msgs.msg import OccupancyGrid
 from rcl_interfaces.msg import Parameter, ParameterType
@@ -60,8 +61,9 @@ from std_msgs.msg import Bool, Float32, String
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from limo_mapping.frontier import Grid
+from limo_mapping.ready import nav_active
 from limo_mapping.scout import Scout
-from limo_mapping.sessions_core import is_far
+from limo_mapping.sessions_core import part_of
 
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
 DEFAULTS = {'full': {'min_frontier': 0.3, 'time_limit': 1800.0, 'speed': 0.3, 'spin_at_goals': True},
@@ -275,8 +277,12 @@ class Explorer:
     def run(self):
         say(f'explore ({self.mode}): frontiers from {self.min_frontier} m, at {self.speed} m/s, '
             f'at most {self.time_limit:.0f} s' + (', a full turn at every goal' if self.spin_at_goals else ''))
-        while not self.nav.nav_to_pose_client.wait_for_server(timeout_sec=2.0):
-            say('waiting for Nav2 (navigate_to_pose)')
+        client, told = self.nav.create_client(GetState, '/bt_navigator/get_state'), False
+        while not nav_active(self.nav, client):
+            if not told:
+                say('waiting until Nav2 is active')
+                told = True
+            time.sleep(0.3)
         if not self.wait(lambda: self.map is not None and self.pose() is not None, 60.0):
             raise SystemExit('no /map or no map -> base_link after 60 s: is mapping running?')
         start, t0, wall0 = self.pose(), self.now(), time.monotonic()
@@ -339,7 +345,7 @@ class Explorer:
 
         back = None
         here = self.pose()
-        apart = here is not None and is_far(here[0]) != is_far(start[0])
+        apart = here is not None and part_of(here[0]) != part_of(start[0])
         if apart:
             say('this part is not joined to the map it started on: not driving back')
         if self.return_home and not apart:

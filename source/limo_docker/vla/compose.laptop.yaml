@@ -1,0 +1,26 @@
+# The backup VLA on a laptop with an NVIDIA GPU (README: A backup VLA on a laptop). laptop.ps1 does this and
+# more; by hand, in this folder:
+#   docker compose -f compose.laptop.yaml up -d --build      start / update
+#   docker compose -f compose.laptop.yaml logs -f            what it does
+#   docker compose -f compose.laptop.yaml down               stop
+name: limo-vla-laptop
+
+services:
+  vla:
+    build:
+      context: .
+      dockerfile: Dockerfile.laptop
+    image: limo_vla:laptop
+    container_name: limo_vla_laptop
+    gpus: all
+    init: true
+    ports:
+      - "${VLA_PORT:-8051}:8051"               # reachable from the network, without a password: see the README
+    environment:
+      VLA_MODEL: ${VLA_MODEL:-Q3_K_S}          # the smallest: fits in about 4 GB of video memory
+      VLA_GPU_LAYERS: ${VLA_GPU_LAYERS:-999}   # of 36; fewer = less video memory, slower
+    volumes:
+      - models:/models                         # a docker volume: much faster than a Windows folder
+
+volumes:
+  models:

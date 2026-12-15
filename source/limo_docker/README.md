@@ -41,6 +41,28 @@ code does the rest, so the protocol is the same.
 
 Without an answer the mission drives the last metres to an object with Nav2 instead.
 
+### A backup VLA on a laptop
+
+When the VLA on the robot is not there or stops answering, the robot goes on with a second one by itself. Every new
+command tries the robot's own first. The laptop needs Docker Desktop, an NVIDIA GPU with 4 GB of video memory or more,
+12 GB of free disk, and the same network as the robot. In PowerShell, in `source/limo_docker/vla`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File laptop.ps1 -Robot <robot-ip>
+```
+
+It builds and starts the server (no compiling, but about 5 GB to download the first time), opens port 8051 for the
+robot's address only, waits until the model answers, and prints the line for the robot's `.env` (`LIGHTNAV_BACKUP`).
+`laptop.ps1 -Stop` stops it.
+
+- **No password:** LightNav-0's protocol has none. Whoever reaches port 8051 can use the model, so give `-Robot` and
+  do not open the port for everyone on a school network.
+- **Does the robot reach it?** On the robot: `timeout 3 bash -c '</dev/tcp/<laptop-ip>/8051' && echo reachable`. If not: another
+  address since the last time, a Windows rule that blocks Docker (*Windows Defender Firewall* → *Inbound Rules*), or
+  a Wi-Fi that keeps devices apart; a phone hotspot for both gets around the last one.
+- **Out of video memory:** `-GpuLayers 28` moves part of the model to the CPU, which is slower.
+- **Laptop first:** put its address under *Driving* on the page, or in `LIGHTNAV_URL`, instead.
+
 ## The web page
 
 `http://<robot-ip>:8000/` opens the operator's page ([ui/](ui/): plain HTML, CSS and JavaScript, nothing to
@@ -60,6 +82,11 @@ pushed over WebSockets, and a slow Wi-Fi gives fewer frames, not older ones.
 **Drive to something on the map.** Click an object on the map or its name in the list, or any spot. The path Nav2
 would take from the robot is drawn dashed, with its length; **Go there** drives it, and the line is solid while it
 does. What the robot is doing stands at the top, next to whether it knows where it is.
+
+**Collect data for the VLA.** Click an object or a spot and press **Collect data**. The robot drives up to it from 8 sides,
+3 rounds long (both can be changed), each time from another angle, and saves 4 pictures per second with its position. It
+takes about half a minute per pass. **Cancel** stops it; what was recorded stays. Keep the page open: without anyone watching,
+the robot stops. Everything is in `data/demos/`, with one line per pass in `passes_<date>_<time>.csv`.
 
 **Explorer or VLA.** *Explorer* drives along the edges of the known map and past floor the camera has not
 seen. *VLA* gives LightNav-0 the words ("Find the red backpack, go to it and stop.") and lets it drive. If it
@@ -298,6 +325,7 @@ by STOP and by the watchdog.
 | `test_obstacles` | task | a box that is taken away (the map must follow), a board and a stick lower than the LiDAR (marked by the depth camera, or after a bump) |
 | `mission` | task | the whole system (replaces safety, teleop, SLAM while it runs) |
 | `robot` | stack, autostart | everything for the page and the app, on a saved map (`map`) or without one (`map=new`): safety, localization, Nav2, detection with the saved objects, LightNav-0 client, user tracking, speech (`speech=false` to leave it out), mission control |
+| `collect_point` | task | LightNav-0 training data of one point (**Collect data** on the page): drives up to `x`, `y` `angles` x `rounds` times, each time from another side, saving `rate` frames per second and the positions in `data/demos/` |
 | `collect` | task | LightNav-0 training data (the app's **Record**): frames and positions while the robot heads for `target`. `mode=mission`: it drives itself. `mode=manual`: you drive, then halt the job. Saved in `data/demos/` |
 | `test_units` | task | every unit test suite (`suite=all`, or one suite's name); nothing moves |
 | `find` | task | sends a target class to the running mission (job `mission` or `robot`) |
@@ -318,6 +346,7 @@ To change a job without rebuilding: `cp jobs.yaml data/`, edit `data/jobs.yaml`,
 | `ROS_DOMAIN_ID` | 0 | must match the base driver |
 | `LIMO_PORT` | 8000 | the robot's one open port: app, API, STOP page |
 | `LIGHTNAV_URL` | `ws://vla:8051` on a Jetson | or `ws://<gpu-host>:8051` (lightnav-serve); empty = Nav2 does the final approach |
+| `LIGHTNAV_BACKUP` | — | `ws://<laptop>:8051`: used when the VLA at `LIGHTNAV_URL` does not answer |
 | `LIMO_VLA` | — | `off`: do not build and run the VLA on the robot |
 | `VLA_MODEL` | `Q3_K_L` | `Q3_K_S` (least memory), `Q4_K_M` (most exact) |
 | `CAMERA_POSE` | `0.170 0 0.190 0 0 0` | where the camera sits: `base_footprint -> camera_link`, x y z (m) yaw pitch roll (rad) |
@@ -374,7 +403,7 @@ stage, to export `yolo26n.onnx`; only the `.onnx` file (10 MB) goes into the rob
 
 Not run yet, neither on the robot nor in the simulation: the web page, the pushed streams, missions without
 a map, the VLA search, tagging, teleport detection, joining maps, the colours and the padding. Their unit tests
-are written but have not been run either. The VLA image (`vla/`) has not been built or run.
+are written but have not been run either. The VLA images (`vla/`) have not been run, the one for a laptop has not been built either.
 
 Camera: the driver at that commit compiles against Jazzy (checked on amd64) and `start.py` was run
 against it with a discovery server like here (TF, start, stop); the image itself and the camera on

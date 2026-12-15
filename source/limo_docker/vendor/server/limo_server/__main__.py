@@ -57,7 +57,7 @@ def main(argv=None) -> int:
             specs, watchdog = load_jobs(a.jobs)
         except (OSError, ValueError) as e:
             p.error(f"--jobs {a.jobs}: {e}")
-    defaults = {**DEFAULTS, "lightnav_url": os.environ.get("LIGHTNAV_URL", "")}
+    defaults = {**DEFAULTS, "lightnav_url": os.environ.get("LIGHTNAV_URL") or os.environ.get("LIGHTNAV_BACKUP", "")}
     robot = Controllers(adapter, Settings(a.settings, **defaults), a.max_linear, a.max_angular)
     if a.jobs:
         jobs = Jobs(specs, state=robot.state, on_lost=lambda: robot.motion.estop(True),

@@ -14,6 +14,9 @@ VLN client node.
 | `vln/server_url` | `std_msgs/String` | subscribe | Switches the VLN WebSocket URL; `ws://` is added when the scheme is omitted, and an active task reconnects automatically |
 | `vln/server_url_status` | `std_msgs/String` | publish | The VLN WebSocket URL currently in effect, Transient Local |
 
+Parameter `backup_url` (default: the environment variable `LIGHTNAV_BACKUP`): a second server, used as soon as the
+first one cannot be reached or stops answering. Every new instruction tries the first one again.
+
 ## Layout
 
 - `vln_node.py`: ROS interface and message conversion.

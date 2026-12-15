@@ -2,6 +2,7 @@
 // llama.cpp's structs safely: they change with every version).
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -38,11 +39,14 @@ void vla_free(Vla *v) {
 Vla *vla_load(const char *model, const char *mmproj, int n_ctx, int threads) {
     llama_log_set(log_problems, nullptr);
     mtmd_log_set(log_problems, nullptr);
+    // Dockerfile.laptop: llama.cpp's ready-made build has the GPU part in a file of its own
+    if (const char *folder = getenv("VLA_BACKENDS")) ggml_backend_load_all_from_path(folder);
     llama_backend_init();
     auto *v = new Vla;
 
     auto mp = llama_model_default_params();
-    mp.n_gpu_layers = 999;
+    const char *layers = getenv("VLA_GPU_LAYERS");
+    mp.n_gpu_layers = layers && *layers ? atoi(layers) : 999;       // the rest runs on the CPU
     v->model = llama_model_load_from_file(model, mp);
     if (!v->model) { vla_free(v); return nullptr; }
 

@@ -96,7 +96,7 @@ services:
     ports:
       - "${LIMO_PORT:-8000}:8000"              # the only port open to the network
     restart: on-failure
-    env_file: .env                             # LIMO_TOKEN, LIMO_NAME, LIMO_PORT, LIGHTNAV_URL
+    env_file: .env                             # LIMO_TOKEN, LIMO_NAME, LIMO_PORT, LIGHTNAV_URL, LIGHTNAV_BACKUP
     environment:
       <<: *ros
       LIMO_PORT: 8000                          # inside; the robot's port is the mapping above

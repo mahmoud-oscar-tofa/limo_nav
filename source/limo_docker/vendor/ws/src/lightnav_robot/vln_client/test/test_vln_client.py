@@ -119,6 +119,22 @@ def test_switches_server_url_without_stopping_active_instruction():
         client.close()
 
 
+def test_backup_is_next_when_the_server_fails():
+    client = VlnClient.__new__(VlnClient)
+    client._lock = threading.Lock()
+    client._session, client._on_backup = 1, False
+    client._server_url, client._backup_url = "ws://vla:8051", "ws://laptop:8051"
+
+    assert client._server_url_for_session(1) == "ws://vla:8051"
+    assert client._use_backup(1) is True
+    assert client._server_url_for_session(1) == "ws://laptop:8051"
+    assert client._use_backup(1) is False           # the backup failed too: the first one again
+    assert client._server_url_for_session(1) == "ws://vla:8051"
+
+    client._backup_url = ""
+    assert client._use_backup(1) is False
+
+
 def test_parses_strict_inference_response():
     payload = VlnClient._parse_inference(
         json.dumps(

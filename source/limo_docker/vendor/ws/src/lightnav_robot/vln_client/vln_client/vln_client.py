@@ -132,9 +132,13 @@ class VlnClient:
         *,
         logger: Logger,
         server_url: str = SERVER_URL,
+        backup_url: str = "",
     ) -> None:
         self._logger = logger
         self._server_url = normalize_server_url(server_url)
+        # LIMO: used when server_url does not answer; every instruction tries server_url first
+        self._backup_url = normalize_server_url(backup_url)
+        self._on_backup = False
         self._lock = threading.Lock()
         self._instruction: str | None = None
         self._state = IDLE
@@ -168,6 +172,7 @@ class VlnClient:
             self._episode += 1
             self._session += 1
             self._instruction = instruction
+            self._on_backup = False
             self._state = RUNNING
             self._connected = False
             self._in_flight = 0
@@ -196,6 +201,7 @@ class VlnClient:
             if normalized == self._server_url:
                 return False
             self._server_url = normalized
+            self._on_backup = False
             self._session += 1
             self._connected = False
             self._in_flight = 0
@@ -322,6 +328,9 @@ class VlnClient:
                 raise
             except Exception as exc:
                 if not self._session_is_active(session):
+                    continue
+                if self._use_backup(session):
+                    self._logger.warning(f"VLN: {exc}; trying the backup")
                     continue
                 self._set_runtime(
                     session,
@@ -482,7 +491,20 @@ class VlnClient:
         with self._lock:
             if self._session != session:
                 raise RuntimeError("VLN session changed")
-            return self._server_url
+            return self._backup_url if self._on_backup else self._server_url
+
+    def _use_backup(self, session: int) -> bool:
+        """The server failed. True: go on with the backup at once. False: there is none, or it was the
+        backup that failed; then server_url is next, after a moment."""
+        with self._lock:
+            if self._session != session:
+                return False
+            self._on_backup = not self._on_backup and self._backup_url not in ("", self._server_url)
+            if self._on_backup:
+                self._connected = False
+                self._in_flight = 0
+                self._pending_frame = None
+            return self._on_backup
 
     def _episode_for_session(self, session: int) -> int:
         with self._lock:

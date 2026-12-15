@@ -10,6 +10,7 @@ text generation (Brain.answer), both run on the GPU by libvla.so (shim.cpp).
 Quick because: 3-bit weights, a frame pair is looked at once (LightNav-0's cache), and the part of
 the prompt that did not change since the last answer is not read again.
 
+VLA_GPU_LAYERS  how many of the 36 layers run on the GPU (all)
 VLA_MODEL  Q3_K_L (2.4 GB) | Q3_K_S (2.1 GB, the least memory) | Q4_K_M (2.7 GB, the most exact)
 """
 import ctypes

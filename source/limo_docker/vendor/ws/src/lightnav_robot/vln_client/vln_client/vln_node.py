@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import time
 
 import rclpy
@@ -35,6 +36,8 @@ class VlnClientNode(Node):
     def __init__(self) -> None:
         super().__init__("vln_client")
         self.declare_parameter("server_url", SERVER_URL)
+        # LIMO: a second server for when the first does not answer (env LIGHTNAV_BACKUP)
+        self.declare_parameter("backup_url", os.environ.get("LIGHTNAV_BACKUP", ""))
         self.declare_parameter("image_topic", IMAGE_TOPIC)
         self.declare_parameter("image_transport", IMAGE_TRANSPORT)
 
@@ -123,7 +126,8 @@ class VlnClientNode(Node):
 
         self._client = VlnClient(
             logger=self.get_logger(),
-            server_url=str(self.get_parameter("server_url").value),
+            server_url=str(self.get_parameter("server_url").value or self.get_parameter("backup_url").value),
+            backup_url=str(self.get_parameter("backup_url").value),
         )
         self._last_invalid_encoding = ""
         self._metrics_started_at = time.monotonic()

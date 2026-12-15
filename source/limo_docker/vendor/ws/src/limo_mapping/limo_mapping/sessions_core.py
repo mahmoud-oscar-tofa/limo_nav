@@ -150,7 +150,7 @@ class FitCheck:
         ok[ok] = m.known[r[ok], c[ok]]
         if ok.sum() < self.min_known * len(points):
             return None
-        return float(m.like[r[ok], c[ok]].mean())
+        return float(m.close[r[ok], c[ok]].mean())
 
     def closest(self, layer, points, pose):
         """The pose up to 0.6 m and 12 deg from this one where points fit layer best."""

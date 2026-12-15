@@ -52,6 +52,17 @@ def test_global_search_finds_the_pose():
     assert Verdict().accept_global(best, other)
 
 
+def test_a_few_cm_off_fits_clearly_worse():
+    g = l_room()
+    model, truth = MapModel(g, RES, 0.0, 0.0), (2.3, 3.6, math.radians(-70))
+    ranges, a0, inc = raycast(g, truth)
+    pts = scan_points(ranges, a0, inc, 0.05, 8.0)
+    off = (truth[0] - 0.08, truth[1] + 0.08, truth[2])
+    assert model.score(pts, truth) - model.score(pts, off) > 0.2
+    best = local_search(model, pts, off)
+    assert math.hypot(best.x - truth[0], best.y - truth[1]) < 0.08
+
+
 def test_symmetric_room_is_ambiguous():
     g = np.zeros((80, 80), np.int8)
     g[0, :] = g[-1, :] = 100

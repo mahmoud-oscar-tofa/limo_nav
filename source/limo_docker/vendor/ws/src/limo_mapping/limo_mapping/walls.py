@@ -1,21 +1,18 @@
-"""Straight walls instead of scattered pixels (pure numpy, no ROS).
+"""Which points of a LiDAR map are walls, and which are furniture (pure numpy, no ROS).
 
-A LiDAR map draws a wall as a band of occupied cells that wanders by a cell or two. straighten()
-finds the walls as line segments and draws each one as a straight line of even thickness:
+wall_points() gives the map without its furniture. Every point on it is one the LiDAR measured: lines
+are only used to tell what is a wall, they are never drawn.
 
 1. Specks: occupied groups smaller than `min_blob` cells with nothing else occupied within 2 cells
-   are free (a stray return, a person walking past).
+   are left out (a stray return, a person walking past).
 2. Lines (Hough transform): the angle / offset with the most occupied cells, its cells within
    `tol` m, split into runs where the gap along the line is at most `max_gap` m. A run of at least
-   `min_len` m that covers at least `density` of its length is a wall. Its cells are taken out and
+   `min_len` m that covers at least `density` of its length is a line. Its cells are taken out and
    the next line is searched, until no run qualifies.
-3. Square: the room's main direction is the length-weighted mean of the segment angles modulo
-   90 deg. A segment within `snap_deg` of it or of its perpendicular is turned onto it around its
-   middle. Collinear segments (same direction, offset within `tol`) with a gap up to `merge_gap` m
-   are joined; a door (a wider gap) stays open.
-4. Drawing: the walls' cells are cleared and each segment is drawn `thickness` m thick. Occupied
-   cells that belong to no wall (furniture) stay when their group has at least `min_blob` cells.
-   Unknown holes of at most `max_hole` cells surrounded by free space are free.
+3. Walls or furniture: what stands free in the room (island) and what does not look like the wall of
+   a room with square corners (only_walls) is furniture. To compare them, lines are turned onto the
+   room's main direction and joined across small gaps.
+4. The measured points next to a line that is a wall stay, all others become free floor.
 
 Values: -1 unknown, 0 free, 100 occupied (nav_msgs/OccupancyGrid). x = column, y = row, in metres
 from the grid's corner (add the map origin for map coordinates).
@@ -280,80 +277,7 @@ def fill_holes(grid, max_hole=6):
     return out
 
 
-def straighten(grid, res, tol=0.06, min_len=0.3, max_gap=0.15, density=0.6, snap_deg=6.0,
-               merge_gap=0.25, thickness=0.1, min_blob=3, max_hole=6):
-    """Returns (new grid, [Segment]) for an int8/int grid (-1, 0..100)."""
-    grid = np.asarray(grid).astype(np.int16)
-    occ = grid >= OCC
-    occ = remove_specks(occ, min_blob)
-    rr, cc = np.nonzero(occ)
-    points = np.stack([(cc + 0.5) * res, (rr + 0.5) * res], axis=1) if len(rr) else np.zeros((0, 2))
-    found = find_segments(points, res, tol, min_len, max_gap, density)
-    direction = main_direction([s for s, _ in found])
-    lim = math.radians(snap_deg)
-    in_wall = np.zeros(len(points), bool)
-    segs = []
-    for seg, run in found:
-        square = any(abs((seg.angle - t + math.pi / 2) % math.pi - math.pi / 2) <= lim
-                     for t in (direction, direction + math.pi / 2))
-        if not square and seg.length < 2 * min_len:
-            continue                     # a short slanted piece: the edge of furniture, kept as it is
-        in_wall[run] = True
-        segs.append(seg)
-    segs = drop_shadows(merge(snap(segs, direction, snap_deg), 2 * tol, merge_gap))
-
-    out = grid.copy()
-    out[(grid >= OCC) & ~occ] = 0                                    # specks
-    out[rr[in_wall], cc[in_wall]] = 0                                # walls are redrawn below
-    rest = np.zeros(grid.shape, bool)
-    rest[rr[~in_wall], cc[~in_wall]] = True                          # furniture and the like
-    labels, sizes = components(rest)
-    keep = rest & np.isin(labels, np.nonzero(sizes >= min_blob)[0])
-    walls = draw(grid.shape, res, segs, thickness)
-    near_wall = draw(grid.shape, res, segs, thickness + 2 * tol)
-    keep &= ~near_wall                                               # the rest of a wall's band
-    out[rest & ~keep] = 0
-    out[keep | walls] = 100
-    out = fill_holes(out, max_hole)
-    return out.astype(np.int8), segs
-
-
 # -------------------------------------------------- walls or furniture
-
-def close_corners(segments, reach=0.35):
-    """Walls that meet at 90 deg get a real corner: where two perpendicular segments almost touch
-    (both reach the crossing point within `reach` m, or one ends next to the middle of the other),
-    the ends are moved onto the crossing point. Wider gaps (a door next to a corner) stay open."""
-    segs = [Segment(s.x1, s.y1, s.x2, s.y2) for s in segments]
-
-    def ends(s, p):
-        """(distance from p to the nearest end of s, is that end the second one, p lies on s)"""
-        d1, d2 = math.dist((s.x1, s.y1), p), math.dist((s.x2, s.y2), p)
-        ux, uy = math.cos(math.atan2(s.y2 - s.y1, s.x2 - s.x1)), math.sin(math.atan2(s.y2 - s.y1, s.x2 - s.x1))
-        t = (p[0] - s.x1) * ux + (p[1] - s.y1) * uy
-        return min(d1, d2), d2 < d1, 0.0 <= t <= s.length
-
-    def move(s, second, p):
-        if second:
-            s.x2, s.y2 = p
-        else:
-            s.x1, s.y1 = p
-
-    for i, a in enumerate(segs):
-        for b in segs[i + 1:]:
-            if a.length == 0 or b.length == 0 or abs(math.cos(a.angle - b.angle)) > 0.1:
-                continue
-            ax, ay, bx, by = a.x2 - a.x1, a.y2 - a.y1, b.x2 - b.x1, b.y2 - b.y1
-            t = ((b.x1 - a.x1) * by - (b.y1 - a.y1) * bx) / (ax * by - ay * bx)
-            p = (a.x1 + t * ax, a.y1 + t * ay)
-            (da, a2, on_a), (db, b2, on_b) = ends(a, p), ends(b, p)
-            if (da <= reach or on_a) and (db <= reach or on_b):
-                if da <= reach:
-                    move(a, a2, p)
-                if db <= reach:
-                    move(b, b2, p)
-    return segs
-
 
 def island(solid, seg, res, reach=2.5):
     """The cells of the thing seg belongs to when it stands free in the room, else None.
@@ -390,25 +314,53 @@ def island(solid, seg, res, reach=2.5):
     return list(seen)
 
 
-def room_walls(grid, res, segments, min_wall=0.4, thickness=0.1):
-    """The room without its furniture: (clean grid, wall segments with closed corners).
+def distance_to(p, s):
+    """From point p to the segment s (m)."""
+    dx, dy = s.x2 - s.x1, s.y2 - s.y1
+    t = min(1.0, max(0.0, ((p[0] - s.x1) * dx + (p[1] - s.y1) * dy) / (dx * dx + dy * dy)))
+    return math.dist(p, (s.x1 + t * dx, s.y1 + t * dy))
 
-    grid, segments: what straighten() returned. Table and chair legs are no segments and table edges,
-    boxes and cupboards are islands in free space (see island): both become free floor. Only for
-    showing and saving: planning and localization keep using the grid with the furniture in it."""
+
+def only_walls(segments, long_wall=0.8, slanted=2.5, near=0.4, apart=0.35):
+    """The segments that look like walls of a room with square corners, not like furniture:
+    - at an angle to the others (over 6 deg): only from `slanted` m on;
+    - next to a longer parallel one (`apart` m): that wall once more, or what stands against it;
+    - shorter than long_wall: only within `near` m of a longer one (beside a door, in a corner)."""
+    main = main_direction(segments)
+    off = lambda s: abs(math.remainder(s.angle - main, math.pi / 2))        # noqa: E731
+    segs = [s for s in segments if off(s) <= math.radians(6.0) or s.length >= slanted]
+    segs = drop_shadows(segs, max_off=apart, overlap=0.5)
+    long = [s for s in segs if s.length >= long_wall]
+
+    return long + [s for s in segs if s.length < long_wall
+                   and any(distance_to(p, w) <= near for p in ((s.x1, s.y1), (s.x2, s.y2)) for w in long)]
+
+
+def wall_points(grid, res, min_wall=0.4, reach=0.1, beside=0.15):
+    """The map without its furniture: of the occupied cells only those within reach m of a wall stay,
+    where they were measured; the others are free floor. Only for showing and saving: planning and
+    localization use the furniture as well."""
     grid = np.asarray(grid)
+    occ = remove_specks(grid >= OCC)
+    out = np.where(grid >= OCC, 0, grid).astype(np.int8)
+    rr, cc = np.nonzero(occ)
     solid = ~((grid >= 0) & (grid < OCC))
-    out = grid.copy()
-    out[grid >= OCC] = 0
-    walls = []
-    for s in segments:
+    pieces = []
+    for s, _ in find_segments(np.stack([(cc + 0.5) * res, (rr + 0.5) * res], axis=1), res):
         cells = island(solid, s, res)
         if cells is None:
-            if s.length >= min_wall:
-                walls.append(s)
+            pieces.append(s)
         else:
             for r, c in cells:
                 out[r, c] = 0
-    walls = close_corners(walls)
-    out[draw(grid.shape, res, walls, thickness)] = 100
-    return out, walls
+    square = snap(pieces, main_direction(pieces))
+    walls = only_walls([s for s in merge(square, 0.12) if s.length >= min_wall])
+
+    def in_wall(s):
+        middle = ((s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2)
+        return any(abs(math.remainder(s.angle - w.angle, math.pi)) <= math.radians(3.0)
+                   and distance_to(middle, w) <= beside for w in walls)
+
+    mine = [p for p, s in zip(pieces, square) if in_wall(s)]        # as measured, not as turned
+    out[occ & draw(grid.shape, res, mine, 2 * reach)] = 100
+    return out

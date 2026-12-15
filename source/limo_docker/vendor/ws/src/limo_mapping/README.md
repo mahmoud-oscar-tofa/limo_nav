@@ -17,7 +17,7 @@ ros2 run limo_mapping save_map test_area --dir ~/limo_maps/test_area     # add -
 
 This writes:
 - `test_area.raw.npz`: everything the LiDAR saw. The robot looks itself up on this one.
-- `test_area.pgm/.yaml`: the room without furniture, walls straight. To look at.
+- `test_area.pgm/.yaml`: the room without furniture, its walls as measured points. To look at.
 - `test_area.posegraph/.data`: slam_toolbox's own map, for `localization.launch.py`. Only when the map was made
   in one go; a joined map has none and starts with `mapping.launch.py base_map:=<path>`.
 
@@ -35,7 +35,8 @@ slam_toolbox: /map_slam, frame slam_map  →  sessions: /map, frame map  →  Na
 1. **Notice.** Two scans put together with the odometry show the same room. When they do not for 1 s, the robot
    was moved (or call `/sessions/moved`). Turned slowly or slipped: every second the scan is compared with the
    last map it did fit, and three misfits in a row count as moved. A place close by (0.6 m, 12°) that fits clearly
-   better is a misfit too. `score` in `/localization/status` is the fit.
+   better is a misfit too. `score` in `/localization/status` is the fit: 1 when every point of the scan lies on a
+   point of the map, half for points 7 cm off, nothing beyond 10 cm. Nothing is compared with drawn lines.
 2. **Look up.** The map from before is frozen, slam_toolbox starts an empty one, and the scan is matched
    against the frozen map: first around the place close by that fitted better, then everywhere. A clear match
    lays the new part exactly on it.

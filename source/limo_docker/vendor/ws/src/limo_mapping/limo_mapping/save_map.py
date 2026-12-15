@@ -1,7 +1,7 @@
 """Save the map being built (also one joined from several sessions, see sessions.py):
 
 - <name>.raw.npz: everything the LiDAR saw, furniture too. The robot finds itself on this one.
-- <name>.pgm + <name>.yaml: the room without furniture, its walls straight. To look at, and for any
+- <name>.pgm + <name>.yaml: the room without furniture, its walls as measured. To look at, and for any
   tool that reads Nav2 maps.
 - <name>.posegraph + <name>.data: slam_toolbox's pose graph, for localization.launch.py. Only when
   the map was made in one go: a joined map has no single pose graph, and the stack then starts from
@@ -23,16 +23,14 @@ from slam_toolbox.srv import SerializePoseGraph
 from std_msgs.msg import String
 
 from limo_mapping.sessions_core import Layer, write_map
-from limo_mapping.walls import room_walls, straighten
+from limo_mapping.walls import wall_points
 
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
 
 
 def without_furniture(raw):
-    """The Layer raw with straight walls and no furniture."""
-    grid, segs = straighten(raw.grid, raw.res)
-    clean, _ = room_walls(grid, raw.res, segs)
-    return Layer(np.asarray(clean, dtype=np.int8), raw.res, raw.ox, raw.oy)
+    """The Layer raw with only the points that belong to walls."""
+    return Layer(wall_points(raw.grid, raw.res), raw.res, raw.ox, raw.oy)
 
 
 def main():

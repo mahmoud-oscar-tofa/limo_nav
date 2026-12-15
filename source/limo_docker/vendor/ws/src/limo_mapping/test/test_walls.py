@@ -2,7 +2,7 @@ import math
 
 import numpy as np
 
-from limo_mapping.walls import OCC, Segment, close_corners, drop_shadows, merge, room_walls, straighten
+from limo_mapping.walls import OCC, Segment, drop_shadows, merge, only_walls, wall_points
 
 
 def room(noise=0, seed=1):
@@ -19,32 +19,26 @@ def room(noise=0, seed=1):
     return g
 
 
-def test_wandering_walls_become_four_straight_lines():
-    out, segs = straighten(room(noise=0.4), 0.05)
-    long = [s for s in segs if s.length > 2.5]
-    assert len(long) == 4
-    for s in long:                       # all axis aligned
-        assert min(abs(math.sin(s.angle)), abs(math.cos(s.angle))) < 0.02
-    rows = np.nonzero((out[:, 40] >= OCC))[0]
-    assert len(rows) == 4                # top and bottom wall: two cells each, no stray cells
+def test_walls_stay_exactly_where_they_were_measured():
+    g = room(noise=0.4)                  # the walls wander by a cell: no straight line is made of them
+    assert (wall_points(g, 0.05) == g).all()
 
 
-def test_specks_go_furniture_stays():
+def test_a_wall_that_is_a_bit_askew_keeps_all_its_points():
     g = room()
-    g[30, 40] = 100                      # a stray return
-    g[20:24, 20:24] = 100                # a box, 20 x 20 cm
-    out, _ = straighten(g, 0.05)
-    assert out[30, 40] == 0
-    assert (out[20:24, 20:24] >= OCC).all()
+    g[64, 5:85] = -1                     # the top wall: 3 deg off, 4 cells from one end to the other
+    for c in range(5, 85):
+        r = 60 + (c - 5) // 20
+        g[r, c], g[r + 1:65, c] = 100, -1
+    out = wall_points(g, 0.05)
+    assert all(out[60 + (c - 5) // 20, c] == 100 for c in range(5, 85))
 
 
-def test_door_gap_stays_open_small_gap_closes():
+def test_gaps_stay_as_they_are():
     g = room()
     g[5, 30:48] = 0                      # 0.9 m door in the bottom wall
-    g[5, 60:62] = 0                      # 10 cm gap: missed returns
-    out, _ = straighten(g, 0.05)
-    assert (out[4:7, 35:43] < OCC).all()
-    assert (out[4:7, 60:62] >= OCC).any()
+    g[5, 60:62] = 0                      # 10 cm the LiDAR never saw
+    assert (wall_points(g, 0.05) == g).all()
 
 
 def test_merge_and_shadows():
@@ -55,11 +49,13 @@ def test_merge_and_shadows():
     assert len(drop_shadows([Segment(0, 0, 3, 0), Segment(1, 0.4, 2, 0.4)])) == 2
 
 
-def test_corners_close_at_90_degrees_but_a_door_stays_open():
-    a, b = close_corners([Segment(0, 0, 2.8, 0), Segment(3.0, 0.2, 3.0, 3.0)])
-    assert (round(a.x2, 6), round(a.y2, 6)) == (3.0, 0.0) == (round(b.x1, 6), round(b.y1, 6))
-    a, b = close_corners([Segment(0, 0, 2.0, 0), Segment(3.0, 0.2, 3.0, 3.0)])     # 1 m: a door
-    assert a.x2 == 2.0 and b.y1 == 0.2
+def test_only_what_looks_like_a_wall_is_one():
+    bottom, left = Segment(0, 0, 4, 0), Segment(0, 0, 0, 3)
+    jamb = Segment(4.3, 0, 4.8, 0)                              # beside a small gap
+    slanted = Segment(3, 1, 3.4, 2.3)                           # 17 deg off: a row of tables
+    double = Segment(0.25, 1, 0.25, 2)                          # a cupboard against the wall
+    alone = Segment(2, 1.5, 2.6, 1.5)                           # 60 cm in the middle of the room
+    assert only_walls([bottom, left, jamb, slanted, double, alone]) == [bottom, left, jamb]
 
 
 def test_furniture_is_left_out_walls_stay():
@@ -68,9 +64,11 @@ def test_furniture_is_left_out_walls_stay():
     g[30, 30:50] = g[41, 30:50] = 100
     g[30:42, 30] = g[30:42, 49] = 100
     g[20:22, 20:22] = 100                # a table leg
-    straight, segs = straighten(g, 0.05)
-    assert (straight[28:44, 28:52] >= OCC).any()        # the robot still plans around it
-    clean, walls = room_walls(straight, 0.05, segs)
+    g[40, 70] = 100                      # a stray return
+    clean = wall_points(g, 0.05)
     assert (clean[10:60, 10:80] == 0).all()
-    assert len(walls) == 4
-    assert (clean[4:7, 40] >= OCC).any() and (clean[30, 4:7] >= OCC).any()
+    assert (clean[5, 5:85] >= OCC).all() and (clean[5:65, 5] >= OCC).all()
+
+
+def test_an_empty_map_has_no_walls():
+    assert (wall_points(np.full((20, 20), -1, np.int8), 0.05) == -1).all()

@@ -1,8 +1,12 @@
 """Where am I on this map? Scan-to-map matching, global and local (pure numpy, no ROS).
 
-The score of a pose is the share of the scan's points that land within `hit_dist` of an occupied
-cell of the map (the inlier ratio), weighted by how close they land (a likelihood field). People and
-moved boxes lower the score of every pose alike, so the best pose stays the right one.
+The score of a pose is the share of the scan's points that land on the points of the map, weighted by
+how close they land (a likelihood field). People and moved boxes lower the score of every pose alike,
+so the best pose stays the right one.
+
+There are two such fields. The wide one (within 12 cm) is for finding: a search in steps of 5 to 20 cm
+would step over a narrow one. The close one (within 10 cm, half the weight at 7 cm) is for judging:
+every search ends with steps of 2 cm and 0.25 deg on it, and every score that is returned comes from it.
 
 global_search: every free cell on a `step` m grid that is at least `clearance` m from a wall,
 `headings` headings each, with at most `coarse_beams` points; the best `keep` (one per 0.5 m / 20 deg)
@@ -28,7 +32,8 @@ class Match:
 
 
 class MapModel:
-    def __init__(self, grid, res, ox, oy, sigma=0.08, hit_dist=0.12, partial=False, min_share=0.4):
+    def __init__(self, grid, res, ox, oy, sigma=0.08, hit_dist=0.12, partial=False, min_share=0.4,
+                 close_sigma=0.06, close_dist=0.1):
         """grid: int array (rows = y), -1 unknown, 0..100. partial: the points may reach beyond the
         map (joining two maps that only overlap): points in unknown space are left out of the score,
         as long as min_share of them are on the map."""
@@ -37,23 +42,23 @@ class MapModel:
         self.h, self.w = self.grid.shape
         occ = self.grid >= OCC
         self.dist = distance_cells(occ, cap=int(math.ceil(0.6 / self.res))) * self.res
-        like = np.exp(-self.dist ** 2 / (2 * sigma ** 2))
-        like[self.dist > hit_dist] = 0.0
+        like, close = (np.where(self.dist <= most + 1e-6, np.exp(-self.dist ** 2 / (2 * s ** 2)), 0.0)
+                       for s, most in ((sigma, hit_dist), (close_sigma, close_dist)))
         self.partial, self.min_share = partial, min_share
         if partial:
             self.known = (self.grid >= 0) | (like > 0)
         else:
-            like[self.grid < 0] = 0.0                 # a point in unknown space does not fit
-        self.like = like
+            like[self.grid < 0] = close[self.grid < 0] = 0.0      # a point in unknown space does not fit
+        self.like, self.close = like, close
         self.free = (self.grid >= 0) & (self.grid < OCC)
 
-    def score_points(self, xs, ys):
-        """Mean likelihood of map points (any shape); outside the map counts 0."""
+    def score_points(self, xs, ys, wide=False):
+        """Mean likelihood of map points (any shape); outside the map counts 0. wide: for finding."""
         c = np.floor((xs - self.ox) / self.res).astype(np.int64)
         r = np.floor((ys - self.oy) / self.res).astype(np.int64)
         inside = (c >= 0) & (c < self.w) & (r >= 0) & (r < self.h)
         val = np.zeros(xs.shape)
-        val[inside] = self.like[r[inside], c[inside]]
+        val[inside] = (self.like if wide else self.close)[r[inside], c[inside]]
         if not self.partial:
             return val.mean(axis=-1)
         known = np.zeros(xs.shape, bool)
@@ -99,17 +104,26 @@ def subsample(points, n):
 
 
 def local_search(model, points, pose, xy=0.15, xy_step=0.05, ang=math.radians(6), ang_step=math.radians(1)):
-    """Best pose within +-xy m and +-ang of pose (grid search). Returns Match."""
+    """Best pose within +-xy m and +-ang of pose: a grid search in these steps, then one around its
+    result in steps of 2 cm and 0.25 deg that has to fit closely. Returns Match."""
+    found = grid_search(model, points, pose, np.arange(-xy, xy + 1e-9, xy_step),
+                        np.arange(-ang, ang + 1e-9, ang_step), wide=True)
+    fine = lambda reach, step: np.linspace(-reach, reach, 2 * math.ceil(reach / step - 1e-6) + 1)     # noqa: E731
+    return grid_search(model, points, (found.x, found.y, found.yaw), fine(xy_step, 0.02),
+                       fine(ang_step, math.radians(0.25)), wide=False)
+
+
+def grid_search(model, points, pose, offs, turns, wide):
+    """The best of all poses that lie offs (m, in x and in y) and turns (rad) from pose."""
     x0, y0, a0 = pose
-    offs = np.arange(-xy, xy + 1e-9, xy_step)
     dx, dy = np.meshgrid(offs, offs)
     dx, dy = dx.ravel(), dy.ravel()
     best = Match(x0, y0, a0, -1.0)
-    for a in a0 + np.arange(-ang, ang + 1e-9, ang_step):
+    for a in a0 + turns:
         c, s = math.cos(a), math.sin(a)
         px = c * points[:, 0] - s * points[:, 1]
         py = s * points[:, 0] + c * points[:, 1]
-        scores = model.score_points((x0 + dx)[:, None] + px[None, :], (y0 + dy)[:, None] + py[None, :])
+        scores = model.score_points((x0 + dx)[:, None] + px[None, :], (y0 + dy)[:, None] + py[None, :], wide)
         i = int(np.argmax(scores))
         if scores[i] > best.score:
             best = Match(float(x0 + dx[i]), float(y0 + dy[i]), float(math.atan2(math.sin(a), math.cos(a))),
@@ -134,7 +148,7 @@ def global_search(model, points, step=0.2, headings=72, coarse_beams=60, keep=12
         c, s = math.cos(a), math.sin(a)
         px = c * coarse[:, 0] - s * coarse[:, 1]
         py = s * coarse[:, 0] + c * coarse[:, 1]
-        sc = model.score_points(cands[:, :1] + px[None, :], cands[:, 1:] + py[None, :])
+        sc = model.score_points(cands[:, :1] + px[None, :], cands[:, 1:] + py[None, :], wide=True)
         top = np.argsort(sc)[-keep * 4:]
         rows.extend((float(sc[i]), float(cands[i, 0]), float(cands[i, 1]), float(a)) for i in top)
     rows.sort(reverse=True)

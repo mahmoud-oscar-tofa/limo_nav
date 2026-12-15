@@ -9,6 +9,7 @@ along. The two maps need a part in common of a few metres with some corners or f
 import argparse
 import math
 import os
+import shutil
 import sys
 
 import numpy as np
@@ -68,6 +69,9 @@ def main():
     objects = join_objects(read_objects(path(args.a)), read_objects(path(args.b)), t)
     with open(path(args.out) + '.objects.yaml', 'w', encoding='utf-8') as f:
         yaml.safe_dump({'frame_id': 'map', 'objects': objects}, f, sort_keys=False)
+    for name in (args.a, args.b):           # the pictures of the objects
+        if os.path.isdir(path(name) + '.photos'):
+            shutil.copytree(path(name) + '.photos', path(args.out) + '.photos', dirs_exist_ok=True)
     print(f'PASS: {args.b} lies at ({t[0]:.2f}, {t[1]:.2f}), {math.degrees(t[2]):.0f} deg on {args.a} '
           f'(fits {score:.2f}); saved as {args.out} with {len(objects)} objects')
 

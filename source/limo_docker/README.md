@@ -36,13 +36,17 @@ pushed over WebSockets, and a slow Wi-Fi gives fewer frames, not older ones.
 
 **Find something.** Type `find the red backpack` and press **Send**. No map is needed:
 
-1. Nothing running yet: the job `robot` starts with `map=new` (or only `brain` and `objects` on top of a running
-   `mapping` / `localization`). The command waits until that is up.
+1. The job `robot` starts with the container, on an empty map, and stays up: SLAM, Nav2, the detector, the
+   speech model and mission control are loaded before anyone asks. After a boot that takes a few minutes at most; a
+   command sent meanwhile waits. `setup.sh` ends when missions are ready.
 2. One that fits and is on the map already is checked first. Otherwise the robot explores, mapping on the way.
 3. The first object that fits (class and colour) gets a tag on the map, and the robot drives back to where it
    stood when it got the command.
-4. `go to the red backpack` (or **Go** in the list, or a click on the map) then drives there, LightNav-0 doing
-   the last metres.
+4. `go to the red backpack` (or **Go** in the list) then drives there, LightNav-0 doing the last metres.
+
+**Drive to something on the map.** Click an object on the map or its name in the list, or any spot. The path Nav2
+would take from the robot is drawn dashed, with its length; **Go there** drives it, and the line is solid while it
+does. What the robot is doing stands at the top, next to whether it knows where it is.
 
 **Explorer or VLA.** *Explorer* drives along the edges of the known map and past floor the camera has not
 seen. *VLA* gives LightNav-0 the words ("Find the red backpack, go to it and stop.") and lets it drive. If it
@@ -54,9 +58,13 @@ extinguisher") always need the VLA. It runs on a GPU computer, not on the robot:
 around them. Every object the camera recognises is tagged, with its colour. A straight piece of furniture that
 stands against a wall cannot be told from a wall by the LiDAR and may be drawn.
 
+**Another map.** *New map* or a saved one under *Map* → **Open** changes the map in the running stack (`/map/open`);
+nothing restarts. What was not saved is gone.
+
 **Carried to another place.** While mapping, the robot notices by itself that the scans no longer follow from
-the ones before, and looks itself up on the map (**I moved the robot** does the same by hand). Not on the map: it maps a
-*separate part* and joins the two once they overlap. Two saved maps are joined under *Join two saved maps*; they need a few
+the ones before, and looks itself up on the map (**I moved the robot** does the same by hand). Every second the LiDAR is also compared
+with the map, and the robot is put where the two fit best when they do not agree. Not on the map: it maps a
+*separate part*; however many there are, parts are joined once the robot sees that they overlap. Two saved maps are joined under *Join two saved maps*; they need a few
 metres in common. In a room that looks the same from two sides it says so and does not guess.
 
 **Distance to walls** is the padding Nav2 adds around the robot (0 to 30 cm, remembered in
@@ -247,9 +255,9 @@ by STOP and by the watchdog.
 
 | Job | Kind | Does |
 | --- | --- | --- |
-| `safety` | stack, autostart | twist_mux + collision monitor + e-stop locks |
-| `teleop` | stack, autostart | gamepad driving and its e-stop button |
-| `objects` | stack, autostart | YOLO26 (`yolo26n.onnx`, CPU, up to `rate` Hz) on the camera, and every chair, bottle, cup, backpack and laptop it sees put on the map while `mapping` or `localization` runs (live view: View → Objects found) |
+| `safety` | stack | twist_mux + collision monitor + e-stop locks. In `robot`; runs by itself while `robot` does not |
+| `teleop` | stack, like `safety` | gamepad driving and its e-stop button |
+| `objects` | stack, like `safety` | YOLO26 (`yolo26n.onnx`, CPU, up to `rate` Hz) on the camera, and every chair, bottle, cup, backpack and laptop it sees put on the map while `mapping` or `localization` runs (live view: View → Objects found) |
 | `mapping` | stack | slam_toolbox mapping + gyro odometry + Nav2 |
 | `explore` | task | maps by itself while `mapping` (or `robot` with `map=new`) runs: `mode=fast` (big open parts first, ~5 min) or `full` (every place it can reach), then back to the start |
 | `save_map` | task | saves the map and the objects on it to `data/maps/<map>` |
@@ -261,11 +269,13 @@ by STOP and by the watchdog.
 | `test_nav`, `test_return` | task | T5 goals from `data/goals.yaml`; T9 out to a random object (or a goal) and back to the start |
 | `test_obstacles` | task | a box that is taken away (the map must follow), a board and a stick lower than the LiDAR (marked by the depth camera, or after a bump) |
 | `mission` | task | the whole system (replaces safety, teleop, SLAM while it runs) |
-| `robot` | stack | everything for the page and the app, on a saved map (`map`) or without one (`map=new`): safety, localization, Nav2, detection with the saved objects, LightNav-0 client, user tracking, speech (`speech=false` to leave it out), mission control |
+| `robot` | stack, autostart | everything for the page and the app, on a saved map (`map`) or without one (`map=new`): safety, localization, Nav2, detection with the saved objects, LightNav-0 client, user tracking, speech (`speech=false` to leave it out), mission control |
 | `collect` | task | LightNav-0 training data (the app's **Record**): frames and positions while the robot heads for `target`. `mode=mission`: it drives itself. `mode=manual`: you drive, then halt the job. Saved in `data/demos/` |
 | `test_units` | task | every unit test suite (`suite=all`, or one suite's name); nothing moves |
 | `find` | task | sends a target class to the running mission (job `mission` or `robot`) |
 | `test_keepup` | task | T13 keep-up measurement during a mission |
+
+`mapping`, `localization` and `mission` replace `robot`; when they end it starts again by itself.
 
 A typical session: `mapping`, drive around with the gamepad (or `explore`), `save_map`, `localization`, write the
 goals into `data/goals.yaml` (poses from the run_irl.py log), then the tests. Results land in `data/results/`.

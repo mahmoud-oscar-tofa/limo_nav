@@ -1,13 +1,13 @@
 :root {
   --page: #f3f4f1; --card: #ffffff; --line: #d9dcd5; --text: #1d2420; --soft: #66706a;
   --main: #17694d; --on-main: #ffffff; --danger: #c22a22; --warn: #a85b00;
-  --floor: #ffffff; --wall: #1d2420; --lidar: #d4541c; --robot: #17694d; --start: #6a4bb5;
+  --floor: #ffffff; --wall: #1d2420; --lidar: #d4541c; --robot: #17694d; --start: #6a4bb5; --route: #2266cc;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --page: #141816; --card: #1d2320; --line: #343c37; --text: #e8ece9; --soft: #9aa69f;
     --main: #4fbf95; --on-main: #0d1a14; --danger: #e0483f; --warn: #e0a04a;
-    --floor: #2a322e; --wall: #e8ece9; --lidar: #ff8a55; --robot: #4fbf95; --start: #a58be8;
+    --floor: #2a322e; --wall: #e8ece9; --lidar: #ff8a55; --robot: #4fbf95; --start: #a58be8; --route: #7db0ff;
   }
 }
 * { box-sizing: border-box; }
@@ -46,6 +46,9 @@ main { flex: 1; min-height: 0; display: grid; }
 #picked { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); display: flex; gap: 10px;
           align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
 
+#picked-path { color: var(--soft); }
+#objective { font-weight: 600; max-width: 46ch; }
+
 aside { overflow-y: auto; border-left: 1px solid var(--line); background: var(--card); }
 aside section { padding: 14px; border-bottom: 1px solid var(--line); }
 #video-box { position: relative; padding: 0; background: #000; min-height: 120px; }
@@ -67,8 +70,9 @@ details { margin-top: 10px; }
 details .row { flex-wrap: wrap; }
 #objects { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; }
 #objects li { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
-#objects li span:nth-child(2) { flex: 1; }
 #objects button { padding: 3px 10px; }
+#objects .name { flex: 1; text-align: left; border-color: transparent; }
+#objects .picked .name { border-color: var(--main); color: var(--main); font-weight: 600; }
 .dot { width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--soft); }
 .none { color: var(--soft); }
 #padding { accent-color: var(--main); }

@@ -1,5 +1,5 @@
 // The map on a canvas: floor, walls, objects, LiDAR and robot, in metres. Drag to move, wheel to zoom,
-// click an object to pick it.
+// click an object, or any spot, to pick it.
 
 import { getMap } from "./api.js";
 
@@ -20,7 +20,10 @@ export class MapView {
     this.scan = null;
     this.robot = null;
     this.start = null;
-    this.picked = null;
+    this.picked = null;                         // id of an object
+    this.spot = null;                           // or a point {x, y}
+    this.route = null;                          // {live, points}: the way it drives, or would drive
+    this.sure = true;                           // the robot knows where it is
     this.showLidar = true;
     this.follow = false;
     this.dirty = true;
@@ -33,6 +36,8 @@ export class MapView {
 
   set(values) {
     Object.assign(this, values);
+    if (!this.sure && values.robot) this.robot = this.lastSure || this.robot;
+    if (this.sure) this.lastSure = this.robot;
     if (this.follow && this.robot) Object.assign(this.view, { x: this.robot.x, y: this.robot.y });
     this.dirty = true;
   }
@@ -154,6 +159,32 @@ export class MapView {
     }, { passive: false });
   }
 
+  // What is left of the route, from the robot on: dashed while it is only a proposal
+  drawRoute(X, Y, color) {
+    const { g, robot } = this;
+    let { points } = this.route;
+    if (robot) {
+      let next = 0, nearest = Infinity;
+      points.forEach(([x, y], i) => {
+        const d = Math.hypot(x - robot.x, y - robot.y);
+        if (d < nearest) { next = i; nearest = d; }
+      });
+      points = [[robot.x, robot.y], ...points.slice(next)];
+    }
+    g.strokeStyle = g.fillStyle = color;
+    g.lineWidth = 4;
+    g.lineJoin = "round";
+    g.setLineDash(this.route.live ? [] : [10, 8]);
+    g.beginPath();
+    for (const [x, y] of points) g.lineTo(X(x), Y(y));
+    g.stroke();
+    g.setLineDash([]);
+    const [x, y] = points.at(-1);
+    g.beginPath();
+    g.arc(X(x), Y(y), 6, 0, 2 * Math.PI);
+    g.fill();
+  }
+
   draw() {
     this.dirty = false;
     const { g, canvas, view } = this, ratio = devicePixelRatio || 1;
@@ -177,16 +208,27 @@ export class MapView {
     for (const [x1, y1, x2, y2] of this.walls) { g.moveTo(X(x1), Y(y1)); g.lineTo(X(x2), Y(y2)); }
     g.stroke();
 
-    if (this.showLidar && this.scan?.laser) {
+    if (this.showLidar && this.sure && this.scan?.laser) {     // not sure: it would be drawn anywhere
       g.fillStyle = color("--lidar");
       const p = this.scan.points;
       for (let i = 0; i < p.length; i += 2) g.fillRect(X(p[i]) - 1.5, Y(p[i + 1]) - 1.5, 3, 3);
     }
 
+    if (this.route?.points?.length && this.sure) this.drawRoute(X, Y, color("--route"));
+    if (this.spot) {
+      const x = X(this.spot.x), y = Y(this.spot.y);
+      g.strokeStyle = color("--main");
+      g.lineWidth = 4;
+      g.beginPath();
+      g.moveTo(x - 7, y - 7); g.lineTo(x + 7, y + 7);
+      g.moveTo(x + 7, y - 7); g.lineTo(x - 7, y + 7);
+      g.stroke();
+    }
+
     g.font = "12px system-ui, sans-serif";
     g.textAlign = "center";
     for (const o of this.objects) {
-      const r = Math.max(5, (o.size / 2) * s);
+      const r = Math.max(7, (o.size / 2) * s);
       g.beginPath();
       g.arc(X(o.x), Y(o.y), r, 0, 2 * Math.PI);
       g.globalAlpha = 0.85;
@@ -208,10 +250,20 @@ export class MapView {
       g.fill();
     }
 
-    if (this.robot) {                           // 0.32 x 0.22 m, the arrow is its front
-      const { x, y, yaw } = this.robot, k = Math.max(s, 45);
+    if (this.robot) {                           // 0.32 x 0.22 m (never tiny), the arrow is its front
+      const { x, y, yaw } = this.robot, k = Math.max(s, 90);
       g.save();
       g.translate(X(x), Y(y));
+      g.lineWidth = 3;
+      g.strokeStyle = color(this.sure ? "--robot" : "--lidar");
+      g.setLineDash(this.sure ? [] : [6, 5]);
+      g.beginPath();
+      g.arc(0, 0, 0.28 * k, 0, 2 * Math.PI);
+      g.stroke();
+      g.setLineDash([]);
+      g.fillStyle = color("--text");
+      g.fillText(this.sure ? "robot" : "robot was last here", 0, 0.28 * k + 16);
+      g.globalAlpha = this.sure ? 1 : 0.4;
       g.rotate(-yaw);
       g.fillStyle = color("--robot");
       g.fillRect(-0.16 * k, -0.11 * k, 0.32 * k, 0.22 * k);

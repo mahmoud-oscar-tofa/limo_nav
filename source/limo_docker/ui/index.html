@@ -12,6 +12,7 @@
   <h1 id="name">LIMO</h1>
   <span id="link" class="chip">connecting</span>
   <span id="place" class="chip" hidden></span>
+  <span id="objective" role="status"></span>
   <nav>
     <button data-page="drive" class="on">Robot</button>
     <button data-page="jobs">Jobs</button>
@@ -30,8 +31,9 @@
       <label><input type="checkbox" id="show-lidar" checked> LiDAR</label>
     </div>
     <div id="picked" hidden>
-      <span></span>
+      <div><strong id="picked-name"></strong> <span id="picked-path" role="status"></span></div>
       <button id="go-picked" class="main">Go there</button>
+      <button id="unpick" aria-label="Choose nothing">✕</button>
     </div>
   </section>
 
@@ -67,7 +69,7 @@
       <h2>Map</h2>
       <div class="row">
         <select id="maps" aria-label="Saved map"></select>
-        <button id="start-map">Start</button>
+        <button id="start-map">Open</button>
         <button id="explore" title="Drive around and map everything it can reach">Map the room</button>
       </div>
       <form class="row" id="save">

@@ -6,7 +6,7 @@ import { COLORS, MapView } from "./map.js";
 import { lidarStream, stateStream, videoStream } from "./streams.js";
 
 const $ = (id) => document.getElementById(id);
-const RESTING = [null, undefined, "IDLE", "ARRIVED", "FAILED"];
+const RESTING = [null, undefined, "STARTING", "IDLE", "ARRIVED", "FAILED"];
 const DOING = {
   COMMAND: "Getting ready for", SEARCH: "Exploring, looking for", VLA_SEARCH: "The VLA is looking for", LOCALIZE: "Found, measuring where it is:",
   TAG: "Putting it on the map:", HOME: "Found, on the way back to the start:", DRIVE: "Driving to", CHECK: "Checking whether it is there:",
@@ -18,7 +18,7 @@ const PLACE = {
 };
 
 let state = {};
-let wanted = "";           // the words of the last command, for the status line
+let chosen = null;         // {object} or {point}: picked on the map or in the list, with key, from and problem of its path
 let vla = false;
 let startNow = false;      // a mission has just begun: where the robot is, is its start
 
@@ -46,39 +46,101 @@ async function tell(action) {
 const map = new MapView($("map"), pick);
 const jobs = new JobsPage($("job-list"), $("log"), tell);
 
+const nameOf = (o) => `${o.color || ""} ${o.class_id}`.trim();
+const isBusy = () => !RESTING.includes(state.mission?.state);
+
+// What was clicked: an object, or a point {x, y}. The path to it is worked out and shown; "Go there" drives it
 function pick({ object, point }) {
-  map.set({ picked: object?.id ?? null });
-  $("picked").hidden = !map.map;
-  $("picked").firstElementChild.textContent = object
-    ? `${object.color || ""} ${object.class_id}`.trim() : `(${point.x.toFixed(1)}, ${point.y.toFixed(1)})`;
-  $("go-picked").onclick = () => {
-    $("picked").hidden = true;
-    map.set({ picked: null });
-    wanted = object ? object.class_id : "that spot";
-    tell(() => (object ? call("goto", { object_id: object.id }) : call("goto_point", point)));
-  };
+  if (!map.map) return;
+  chosen = { object, point };
+  map.set({ picked: object?.id ?? null, spot: point ?? null });
+  showObjects(state.objects);
+  plan();
+}
+
+function unpick() {
+  chosen = null;
+  map.set({ picked: null, spot: null });
+  showObjects(state.objects);
+  showChosen();
+}
+
+async function plan() {
+  const mine = chosen;
+  if (!mine) return;
+  Object.assign(mine, { from: state.pose, key: null, problem: "" });
+  showChosen();
+  if (isBusy()) return;                             // asked again when it is done (onState)
+  try {
+    const { object, point } = mine;
+    const { key } = await (object ? call("plan", { object_id: object.id }) : call("plan_point", point));
+    mine.key = key;
+  } catch (e) {
+    mine.problem = e.status ? e.message : "The robot does not answer";
+  }
+  showChosen();
+}
+
+// The picked object with the path to it, and the path on the map (the one it drives comes first)
+function showChosen() {
+  const route = state.route, mine = !route?.live && chosen?.key && route?.key === chosen.key ? route : null;
+  map.set({ route: route?.live ? route : mine });
+  $("picked").hidden = !chosen;
+  if (!chosen) return;
+  const { object, point } = chosen;
+  $("picked-name").textContent = object ? nameOf(object) : `(${point.x.toFixed(1)}, ${point.y.toFixed(1)})`;
+  const mapping = state.jobs?.explore === "running";        // its own path is on the map meanwhile
+  $("picked-path").textContent = isBusy() ? "Busy: cancel that first, or wait"
+    : chosen.problem || (mapping ? "Going there stops the mapping" : mine?.error)
+    || (mine?.points ? `${mine.length.toFixed(1)} m to drive` : "Looking for a way…");
+  $("go-picked").disabled = isBusy() || !(mine?.points || mapping);
+}
+$("unpick").onclick = unpick;
+$("go-picked").onclick = () => tell(async () => {
+  const { object, point } = chosen;
+  await (object ? call("goto", { object_id: object.id }) : call("goto_point", point));
+  unpick();
+});
+
+// What the robot is doing, in words: "Driving to the red chair". "" when it has no mission
+function doing(m) {
+  if (!m?.state || RESTING.includes(m.state)) return "";
+  const o = m.objective, name = o?.target ? `the ${o.color || ""} ${o.target}`.replace(/ +/g, " ") : "the chosen spot";
+  return `${DOING[m.state] || m.state} ${name}`;
+}
+
+function showObjective() {
+  const unsure = state.localization && !["localized", "separate"].includes(state.localization.state);
+  const starting = state.mission?.starting;
+  const task = doing(state.mission) || (starting ? `Waiting to ${starting}` : "")
+    || (state.jobs?.explore === "running" ? "Mapping the room" : "");
+  const text = unsure ? `Finding its place on the map${task ? `, then: ${task}` : ""}` : task || "Waiting for a command";
+  $("objective").textContent = `${state.estop ? "STOPPED. " : state.paused ? "Paused. " : ""}${text}`;
 }
 
 function showMission(m) {
-  const busy = !RESTING.includes(m?.state);
-  const what = m?.state && busy ? `${DOING[m.state] || m.state} ${wanted}`.trim() : "";
+  const what = doing(m), busy = Boolean(what);
   const r = m?.result, name = `${r?.color || ""} ${r?.target || ""}`.trim();
   const ended = {
     FOUND: `Found the ${name}: on the map at (${r?.x}, ${r?.y}), and back at the start. Say “go to the ${name}” to drive there.`,
     ARRIVED: `Arrived at the ${name}.`, CANCELLED: "Cancelled.", FAILED: `Did not work: ${r?.reason || "see the log"}.`,
   }[r?.result];
-  $("mission").textContent = m?.starting ? `Starting the robot’s software, then: ${m.starting}`
-    : m?.problem ? `Not started: ${m.problem}` : what ? `${what}…` : ended || "Ready.";
+  const ready = m?.state && m.state !== "STARTING";
+  $("mission").textContent = m?.starting ? `The robot is still starting up. Then: ${m.starting}`
+    : m?.problem ? `Not started: ${m.problem}` : what ? `${what}…`
+    : !ready ? "The robot is starting up. You can already send a command, it waits." : ended || "Ready.";
   $("cancel").hidden = !(busy || m?.starting);
 }
 
 function showObjects(objects) {
   const items = (objects || []).map((o) => {
     const li = document.createElement("li");
-    li.innerHTML = '<span class="dot"></span><span></span><button>Go</button>';
+    li.className = chosen?.object?.id === o.id ? "picked" : "";
+    li.innerHTML = '<span class="dot"></span><button class="name" title="Show the path to it"></button><button>Go</button>';
     li.children[0].style.background = COLORS[o.color] || "transparent";
-    li.children[1].textContent = `${o.color || ""} ${o.class_id}`.trim();
-    li.children[2].onclick = () => { wanted = o.class_id; tell(() => call("goto", { object_id: o.id })); };
+    li.children[1].textContent = nameOf(o);
+    li.children[1].onclick = () => pick({ object: o });
+    li.children[2].onclick = () => tell(() => call("goto", { object_id: o.id }));
     return li;
   });
   if (!items.length) {
@@ -112,17 +174,44 @@ function onState(now, changed) {
   }
   if (has("map_version") && state.map_version) { $("map-empty").hidden = true; map.load(); }
   if (has("walls")) map.set({ walls: state.walls?.walls || [] });
-  if (has("objects")) { map.set({ objects: state.objects || [] }); showObjects(state.objects); }
+  if (has("objects")) {
+    map.set({ objects: state.objects || [] });
+    if (chosen?.object) {
+      const now = state.objects?.find((o) => o.id === chosen.object.id);
+      if (now) chosen.object = now;
+      else { toast(`The ${nameOf(chosen.object)} is not on the map any more`); unpick(); }
+    }
+    showObjects(state.objects);
+  }
+  let again = false;                                // the path to what is picked has to be worked out again
   if (has("mission")) {
-    const busy = !RESTING.includes(state.mission?.state);
+    const busy = isBusy();
     if (busy && !onState.busy) startNow = true;
+    if (!busy && onState.busy) again = true;
     onState.busy = busy;
     showMission(state.mission);
   }
   if (startNow && state.pose) { map.set({ start: state.pose }); startNow = false; }
   if (has("pose") && state.pose) map.set({ robot: state.pose });
-  if (has("localization")) chip($("place"), ...(PLACE[state.localization?.state] || [state.localization?.state]));
-  if (has("localization")) $("place").title = state.localization?.text || "";
+  if (has("localization")) {
+    const l = state.localization, [text, kind] = PLACE[l?.state] || [l?.state];
+    const known = ["localized", "separate"].includes(l?.state);
+    map.set({ sure: !l || known });
+    chip($("place"), text && known ? `${text} (${Math.round(100 * l.score)} % fits)` : text, kind);
+    $("place").title = l?.text || "";
+    if (known && !onState.known) again = true;
+    onState.known = known;
+  }
+  if (has("jobs")) {
+    const mapping = state.jobs?.explore === "running";
+    if (!mapping && onState.mapping) again = true;
+    onState.mapping = mapping;
+  }
+  if (["mission", "localization", "jobs", "estop", "paused"].some(has)) showObjective();
+  if (chosen && !isBusy() && state.pose && chosen.from
+      && Math.hypot(state.pose.x - chosen.from.x, state.pose.y - chosen.from.y) > 0.5) again = true;
+  if (chosen && again) plan();
+  else if (["route", "mission", "jobs"].some(has)) showChosen();
 
   if (has("padding") && document.activeElement !== $("padding")) showPadding(Math.round(state.padding * 100));
   if (has("vla")) {
@@ -148,16 +237,6 @@ function drawBoxes(g) {
 
 // -------------------------------------------------- controls
 
-// Stop what keeps a map, after asking. False: the person said no
-async function letGoOfMap(question) {
-  const running = ["robot", "mapping", "localization"].filter((j) => state.jobs?.[j] === "running");
-  if (!running.length) return true;
-  if (!confirm(question)) return false;
-  for (const name of running) await call("halt", { name });
-  await until(() => running.every((j) => !["running", "stopping"].includes(state.jobs?.[j])));
-  map.set({ start: null, scan: null });
-  return true;
-}
 
 function showPadding(cm) {
   $("padding").value = cm;
@@ -180,8 +259,7 @@ $("command").onsubmit = (e) => {
   const text = $("words").value.trim();
   if (!text) return;
   tell(async () => {
-    const sent = await call("command", { text, vla });
-    wanted = `the ${[sent.color, sent.class].filter(Boolean).join(" ") || text.replace(/^(go|drive) to (the )?/i, "")}`;
+    await call("command", { text, vla });
     $("words").value = "";
   });
 };
@@ -201,17 +279,22 @@ $("pause").onclick = () => tell(() => call("pause", { on: !state.paused }));
 
 $("start-map").onclick = () => tell(async () => {
   const name = $("maps").value;
-  if (!await letGoOfMap("This restarts the robot’s software. A map that is not saved is lost. Go on?")) return;
-  await call("run", { name: "robot", params: `map=${name}` });
-  toast(name === "new" ? "Starting with an empty map" : `Starting on ${name}`);
+  if (state.map_version && !confirm("What is on the map now and is not saved will be lost. Go on?")) return;
+  try {
+    await call("open_map", { name });                         // at once, nothing restarts
+  } catch (e) {
+    if (e.status !== 503) throw e;
+    await call("run", { name: "robot", params: `map=${name}` });   // not up, or a stack that cannot change maps
+  }
+  map.set({ start: null });
+  toast(name === "new" ? "Empty map: ready to map" : `Opened ${name}, looking where the robot is on it`);
 });
 $("explore").onclick = () => tell(async () => {
   if (state.jobs?.explore === "running") return call("halt", { name: "explore" });
   // robot and mapping have a map already: explore goes on with it
   if (state.jobs?.robot !== "running" && state.jobs?.mapping !== "running") {
-    if (!await letGoOfMap("Mapping starts with a new, empty map. Go on?")) return;
-    await call("run", { name: "mapping" });
-    toast("Starting the mapping, then it drives off");
+    await call("run", { name: "robot" });
+    toast("Starting the robot’s software, then it drives off");
   } else if (!RESTING.includes(state.mission?.state)) {
     throw Object.assign(new Error("It is busy with a search: cancel that first"), { status: 409 });
   }
@@ -241,19 +324,6 @@ $("fit").onclick = () => map.fit();
 $("follow").onchange = (e) => map.set({ follow: e.target.checked });
 $("show-lidar").onchange = (e) => map.set({ showLidar: e.target.checked });
 
-// Wait (at most 60 s) until check() is true
-function until(check) {
-  return new Promise((resolve, reject) => {
-    const end = Date.now() + 60000;
-    const timer = setInterval(() => {
-      if (check()) { clearInterval(timer); resolve(); }
-      else if (Date.now() > end) {
-        clearInterval(timer);
-        reject(Object.assign(new Error("That takes too long: see the log under Jobs"), { status: 408 }));
-      }
-    }, 300);
-  });
-}
 
 // Driving by hand: while a button or an arrow key is held, a short command again and again. The robot
 // stops by itself when they stop coming.

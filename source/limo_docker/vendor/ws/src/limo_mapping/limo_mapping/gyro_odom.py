@@ -12,9 +12,15 @@ back to the wheel heading, and odom_fused is then just odom. So it does when the
 with the wheels on turns (fusion.GyroCheck: another driver's IMU in degrees, or turned over): the map
 then turned against the LiDAR whenever the robot turned.
 
+Slip (fusion.Slip): how much the wheels overstate turns (learnt from the gyro) and distances (learnt from
+SLAM: map -> base_footprint over straight stretches). Wheel distances are corrected by it, and so is the
+wheel heading when there is no gyro. Kept in calibration_file, so a restart starts from what was learnt.
+
   ros2 run limo_mapping gyro_odom --ros-args -p imu_topic:=/imu
 """
+import json
 import math
+import os
 
 import rclpy
 from geometry_msgs.msg import Quaternion, TransformStamped
@@ -24,9 +30,9 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import Imu
-from tf2_ros import TransformBroadcaster
+from tf2_ros import Buffer, TransformBroadcaster, TransformException, TransformListener
 
-from limo_mapping.fusion import GyroCheck, GyroOdom, offset
+from limo_mapping.fusion import GyroCheck, GyroOdom, Slip, offset, wrap
 
 STILL = 0.005   # m/s and rad/s: below this the wheels count as standing still
 
@@ -47,9 +53,20 @@ class GyroOdomNode(Node):
         self.declare_parameter('odom_frame', 'odom')
         self.declare_parameter('fused_frame', 'odom_fused')
         self.declare_parameter('gyro_timeout', 0.5)
+        self.declare_parameter('map_frame', 'map')
+        self.declare_parameter('base_frame', 'base_footprint')
+        self.declare_parameter('calibration_file', '/data/odom_slip.json')
         p = lambda name: self.get_parameter(name).value
         self.odom_frame, self.fused_frame, self.gyro_timeout = p('odom_frame'), p('fused_frame'), p('gyro_timeout')
+        self.map_frame, self.base_frame, self.calibration_file = p('map_frame'), p('base_frame'), p('calibration_file')
         self.est = GyroOdom()
+        self.est.slip = self.load_slip()
+        self.saved = self.logged = (self.est.slip.turn, self.est.slip.distance)
+        self.run = None          # (map pose, est.driven) where the straight stretch being measured began
+        self.tf_buffer = Buffer()
+        self.tf_listener = TransformListener(self.tf_buffer, self)
+        self.create_timer(1.0, self.measure_run)
+        self.create_timer(30.0, self.save_slip)
         self.last_imu = None     # stamp (s) of the last gyro message
         self.rate = 0.0          # its turn rate (rad/s)
         self.gyro_ok = False
@@ -58,6 +75,58 @@ class GyroOdomNode(Node):
         self.pub = self.create_publisher(Odometry, '/odom_fused', 10)
         self.create_subscription(Imu, p('imu_topic'), self.on_imu, qos_profile_sensor_data)
         self.create_subscription(Odometry, p('odom_topic'), self.on_odom, qos_profile_sensor_data)
+
+    # -------------------------------------------------- slip
+
+    def load_slip(self):
+        try:
+            with open(self.calibration_file, encoding='utf-8') as f:
+                d = json.load(f)
+            slip = Slip(turn=float(d['turn']), distance=float(d['distance']))
+            self.get_logger().info(f'slip from {self.calibration_file}: turns x{slip.turn:.2f}, distances x{slip.distance:.2f}')
+            return slip
+        except (OSError, ValueError, KeyError, TypeError):
+            return Slip()
+
+    def save_slip(self):
+        now = (round(self.est.slip.turn, 3), round(self.est.slip.distance, 3))
+        if now == self.saved:
+            return
+        try:
+            tmp = self.calibration_file + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump({'turn': now[0], 'distance': now[1]}, f)
+            os.replace(tmp, self.calibration_file)
+            self.saved = now
+        except OSError:
+            pass                 # no /data (the simulation): it learns anew every start
+
+    def measure_run(self):
+        """Once a second: how far SLAM says the robot got along a straight stretch, against the wheels."""
+        try:
+            t = self.tf_buffer.lookup_transform(self.map_frame, self.base_frame, Time())
+        except TransformException:
+            self.run = None
+            return
+        q = t.transform.rotation
+        here = (t.transform.translation.x, t.transform.translation.y,
+                math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)))
+        if self.run is None or abs(wrap(here[2] - self.run[0][2])) > 0.15:     # not straight: start anew
+            self.run = (here, self.est.driven)
+            return
+        start, driven = self.run
+        wheel = self.est.driven - driven
+        if wheel < self.est.slip.min_distance:
+            return
+        self.est.slip.add_run(math.dist(here[:2], start[:2]), wheel)
+        self.run = (here, self.est.driven)
+        slip = self.est.slip
+        if max(abs(slip.turn - self.logged[0]), abs(slip.distance - self.logged[1])) > 0.02:
+            self.logged = (slip.turn, slip.distance)
+            self.get_logger().info(f'slip: turns x{slip.turn:.2f} ({slip.turns} turns), '
+                                   f'distances x{slip.distance:.2f} ({slip.runs} stretches)')
+
+    # -------------------------------------------------- odometry
 
     def on_imu(self, msg):
         t = Time.from_msg(msg.header.stamp).nanoseconds * 1e-9

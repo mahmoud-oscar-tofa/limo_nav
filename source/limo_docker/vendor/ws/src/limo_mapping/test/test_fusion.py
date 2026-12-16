@@ -1,6 +1,6 @@
 import math
 
-from limo_mapping.fusion import GyroCheck, GyroOdom, offset
+from limo_mapping.fusion import GyroCheck, GyroOdom, Slip, offset
 
 
 def compose(a, b):
@@ -46,6 +46,32 @@ def test_turned_by_hand_while_the_wheels_stand_still():
     for _ in range(100):
         est.gyro(0.8, 0.01)
     assert abs(est.yaw - 0.8) < 1e-6 and est.bias == 0.0
+
+
+def test_the_turn_slip_is_learnt_from_the_gyro_and_used_without_it():
+    est = GyroOdom()
+    est.wheels((0.0, 0.0, 0.0), still=False)
+    for i in range(1, 2001):                    # turning: the wheels claim 0.9 rad/s, the gyro 0.63
+        est.gyro(0.63, 0.01)
+        est.wheels((0.0, 0.0, 0.009 * i), still=False)
+    assert est.slip.turns >= 5 and abs(est.slip.turn - 0.7) < 0.03
+    yaw = est.yaw
+    est.wheels((0.0, 0.0, 0.009 * 2000 + 1.0), still=False, gyro_ok=False)      # no gyro: 1 rad by the wheels
+    assert abs(math.remainder(est.yaw - yaw - est.slip.turn, 2 * math.pi)) < 1e-9
+
+
+def test_the_distance_slip_is_learnt_from_slam_and_used():
+    s = Slip()
+    assert not s.add_run(0.5, 0.6)              # too short to tell
+    assert not s.add_run(3.0, 1.0)              # carried, or SLAM jumped: left out
+    for _ in range(30):
+        s.add_run(0.9, 1.0)
+    assert abs(s.distance - 0.9) < 0.01
+    est = GyroOdom()
+    est.slip = s
+    est.wheels((0.0, 0.0, 0.0), still=False)
+    est.wheels((1.0, 0.0, 0.0), still=False)
+    assert abs(est.x - s.distance) < 1e-9 and est.driven == 1.0
 
 
 def test_a_gyro_that_disagrees_with_the_wheels_is_not_believed():

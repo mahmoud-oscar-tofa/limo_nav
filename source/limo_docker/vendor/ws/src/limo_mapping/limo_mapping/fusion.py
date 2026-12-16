@@ -43,6 +43,49 @@ class GyroCheck:
         return r is None or self.low <= r <= self.high
 
 
+class Slip:
+    """How much the wheels overstate, learnt while driving: turn = real turn / wheel turn (from the gyro),
+    distance = real distance / wheel distance (from SLAM, which matches the scans to the map). A skid-steer
+    LIMO slips more on a smooth floor and when it turns harder, so both come from the data, not a constant.
+
+    Every measurement covers a stretch (min_turn rad, min_distance m), so noise averages out, and moves the
+    factor by `gain` of the difference: a few stretches settle it. Measurements outside the limits (the robot
+    was carried, SLAM corrected a jump) are left out."""
+
+    def __init__(self, turn=1.0, distance=1.0, gain=0.15, turn_limits=(0.3, 1.3), distance_limits=(0.6, 1.3),
+                 min_turn=0.5, min_distance=0.8):
+        self.turn_limits, self.distance_limits = turn_limits, distance_limits
+        self.turn = min(max(turn, turn_limits[0]), turn_limits[1])
+        self.distance = min(max(distance, distance_limits[0]), distance_limits[1])
+        self.gain, self.min_turn, self.min_distance = gain, min_turn, min_distance
+        self.real_turn = self.wheel_turn = 0.0      # the stretch of turning so far
+        self.turns = self.runs = 0                  # stretches learnt from
+
+    def add_turn(self, real, wheel):
+        """rad turned since the last wheel pose: real by the gyro, wheel by the wheels."""
+        self.real_turn += real
+        self.wheel_turn += wheel
+        if abs(self.wheel_turn) < self.min_turn:
+            return
+        ratio = self.real_turn / self.wheel_turn
+        self.real_turn = self.wheel_turn = 0.0
+        if self.turn_limits[0] <= ratio <= self.turn_limits[1]:
+            self.turn += self.gain * (ratio - self.turn)
+            self.turns += 1
+
+    def add_run(self, real, wheel):
+        """m along a straight stretch: real by SLAM, wheel by the wheels (before this correction).
+        True when it was used."""
+        if wheel < self.min_distance:
+            return False
+        ratio = real / wheel
+        if not self.distance_limits[0] <= ratio <= self.distance_limits[1]:
+            return False
+        self.distance += self.gain * (ratio - self.distance)
+        self.runs += 1
+        return True
+
+
 def offset(fused, wheel):
     """Transform (x, y, yaw) from the fused frame to the wheel odom frame, so that offset followed
     by the wheel pose gives the fused pose. Published as odom_fused -> odom."""
@@ -63,6 +106,8 @@ class GyroOdom:
         self.wheel = None            # last wheel pose
         self.yaw_at_wheel = 0.0      # fused yaw at that wheel pose
         self.still = True
+        self.slip = Slip()
+        self.driven = 0.0            # m the wheels say, uncorrected: Slip.add_run compares it with SLAM
 
     def gyro(self, rate, dt):
         if self.still and abs(rate - self.bias) <= self.turned:
@@ -75,11 +120,17 @@ class GyroOdom:
 
     def wheels(self, pose, still, gyro_ok=True):
         """pose: wheel odometry (x, y, yaw); still: the wheels are not turning; gyro_ok: False when
-        the gyro has stopped publishing, then the wheel heading is used instead."""
+        the gyro has stopped publishing, then the wheel heading is used instead, times the turn slip
+        learnt while it did. Distances are times the distance slip."""
         if self.wheel is not None:
-            if not gyro_ok:
-                self.yaw = wrap(self.yaw + wrap(pose[2] - self.wheel[2]))
+            wheel_turn = wrap(pose[2] - self.wheel[2])
+            if gyro_ok:
+                self.slip.add_turn(wrap(self.yaw - self.yaw_at_wheel), wheel_turn)
+            else:
+                self.yaw = wrap(self.yaw + wheel_turn * self.slip.turn)
             forward, left = body_delta(self.wheel, pose)
+            self.driven += math.hypot(forward, left)
+            forward, left = forward * self.slip.distance, left * self.slip.distance
             mid = self.yaw_at_wheel + wrap(self.yaw - self.yaw_at_wheel) / 2
             c, s = math.cos(mid), math.sin(mid)
             self.x += c * forward - s * left

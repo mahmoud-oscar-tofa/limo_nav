@@ -112,6 +112,14 @@ sideways in every turn: in the sim the robot really turns about 72° when the wh
 wheel odometry is good at distance but not at heading, and slam_toolbox only corrects a small error
 per scan, so after one turn on the spot its pose was 75° off and every goal after that was wrong.
 
+**Slip, learnt from the data.** How much the wheels overstate depends on the floor and the speed, so
+`gyro_odom` measures it while the robot drives: turns against the gyro (every 0.5 rad of turning), distances
+against SLAM's position on the map (every 0.8 m driven straight). Wheel distances are multiplied by the
+distance factor, and without a gyro the wheel heading by the turn factor. Measurements that cannot be right
+(carried, a SLAM jump) are left out. The log shows `slip: turns x0.72, distances x0.95`; the factors are kept
+in `/data/odom_slip.json` (parameter `calibration_file`), so after a restart it starts from them. Delete the
+file to learn anew, for example on another floor.
+
 `gyro_odom` keeps the wheel distance and takes the heading from the IMU gyro (`/imu`, as the real
 LIMO publishes it; set `imu_topic:=...` on either launch file if a robot publishes it elsewhere). While
 the wheels stand still it learns the gyro's bias. It does not replace the base's

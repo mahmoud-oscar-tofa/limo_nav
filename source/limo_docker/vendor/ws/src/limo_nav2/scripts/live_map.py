@@ -21,6 +21,9 @@ when the localization is a few cm off.
 New objects. A free cell of the map on which beams end in `add_votes` scans (+2 per scan, -1 for each
 scan whose beam passes through it) is an obstacle in /map_live, so the map follows what changed.
 Cells within 10 cm of the map's walls never count (the localization is a few cm off at times).
+Scattered returns (legs: a beam ends on them now and then, the others pass beside): `cluster_hits` returns of
+several scans within `cluster_radius` cells make an obstacle in /map_live and /nav/virtual_map; they fade with
+time (`stray_decay`), not with beams passing by.
 The costmaps' obstacle layers mark new objects from /scan too, and /scan_clearing lets them clear
 those marks once the objects are gone. The LiDAR driver gives 0.0 for "no return": open space or out of
 range, but also random single beams on dark or shiny surfaces (12 % of the beams on the real robot).
@@ -107,7 +110,9 @@ class LiveMap(Node):
         self.live = LiveGrid(votes=p('votes', 10).value, beyond=p('beyond', 0.3).value,
                              max_crossing=p('max_crossing', 0.15).value, max_trace=p('max_trace', 4.0).value,
                              add_votes=p('add_votes', 5).value, add_range=p('add_range', 3.0).value,
-                             low_votes=p('low_votes', 6).value, min_gap=p('min_gap', 0.5).value)
+                             low_votes=p('low_votes', 6).value, min_gap=p('min_gap', 0.5).value,
+                             cluster_hits=p('cluster_hits', 4).value, cluster_radius=p('cluster_radius', 2).value,
+                             stray_decay=p('stray_decay', 25).value)
         self.base_frame = p('base_frame', 'base_footprint').value
         self.floor = None
         self.low_count = 0

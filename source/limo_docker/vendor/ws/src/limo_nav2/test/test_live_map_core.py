@@ -281,6 +281,27 @@ def test_a_thin_leg_counts_although_most_beams_miss_it():
     assert live.live()[g.cell(3.02, 2.02)] == 100
 
 
+def test_scattered_returns_around_a_leg_are_an_obstacle():
+    g, empty = room(box=False)
+    live = LiveGrid()
+    live.set_map(g, empty)
+    angles = np.linspace(-0.3, 0.3, 61)
+    leg = [(2.0, 2.0), (2.03, 2.04), (1.98, 2.06), (2.04, 1.97), (2.01, 2.02)]     # a little off every time
+    for i, (x, y) in enumerate(leg):
+        ranges = cast(empty, g, 1.0, 2.0, angles)
+        a = math.atan2(y - 2.0, x - 1.0)
+        b = int(np.argmin(abs(angles - a)))
+        ranges[b] = math.hypot(x - 1.0, y - 2.0)                   # one beam of the scan hits the leg
+        live.add_scan(1.0, 2.0, angles, ranges)
+        if i == 0:
+            assert not live.clusters().any()                      # one return is no obstacle
+    assert live.live()[g.cell(2.0, 2.0)] == 100
+    assert live.virtual_only()[g.cell(2.0, 2.0)] == 100            # the controller avoids it too
+    for _ in range(live.stray_decay * live.stray_max):             # nothing there any more: it fades
+        live.add_scan(1.0, 2.0, angles, cast(empty, g, 1.0, 2.0, angles))
+    assert not live.clusters().any()
+
+
 def test_chairs_the_camera_saw_are_obstacles():
     g, data = room(box=False)
     live = LiveGrid()

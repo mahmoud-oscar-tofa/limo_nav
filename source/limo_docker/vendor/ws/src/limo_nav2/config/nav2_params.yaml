@@ -337,6 +337,9 @@ live_map:
     add_votes: 5            # +2 per scan whose beam ends on a free cell, -1 per scan passing through
     add_range: 3.0          # m: only beams ending this close add obstacles
     low_votes: 2            # +2 per depth frame seeing something lower than the LiDAR, -1 seeing floor
+    cluster_hits: 4         # scattered returns (chair and table legs) within cluster_radius cells of each
+    cluster_radius: 2       #   other, from several scans: an obstacle, also where beams pass beside it
+    stray_decay: 25         # traced scans (5 s) for each of those returns to fade by one (max 8: 40 s)
     robot_radius: 0.22      # m: never a low obstacle this close to the robot (it stands there)
     min_gap: 0.5            # m: openings narrower than this (chair and table legs) are closed for the
                             # planner; the page's "Narrowest gap" changes it (/nav/min_gap). 0: none

@@ -125,13 +125,21 @@ class LiveGrid:
     map's walls) before the cell counts as an obstacle; each beam passing through takes one back.
     Low: low_votes = depth frames (add_low) in which the camera saw something lower than the LiDAR on
     a cell; each frame in which it saw the floor there takes one back. The LiDAR never clears them.
+    Scattered: the legs of chairs and tables give a return now and then, at a slightly different spot each
+    time, and the beams that pass beside them take New's votes back. So every return is also counted on
+    its own (stray), not taken back by beams, only by time (one per stray_decay scans). Where cluster_hits
+    or more returns of several scans lie within cluster_radius cells of each other, it is an obstacle too.
     """
 
     def __init__(self, votes=10, beyond=0.3, max_crossing=0.15, max_trace=4.0, add_votes=5, add_range=3.0,
-                 low_votes=2, min_gap=0.0):
+                 low_votes=2, min_gap=0.0, cluster_hits=4, cluster_radius=2, stray_decay=25, stray_max=8):
         self.need, self.beyond, self.max_crossing, self.max_trace = votes, beyond, max_crossing, max_trace
         self.add_votes, self.add_range, self.low_votes = add_votes, add_range, low_votes
         self.min_gap = min_gap        # m: openings narrower than this are closed in live(); 0: none
+        self.cluster_hits, self.cluster_radius = cluster_hits, cluster_radius
+        self.stray_decay, self.stray_max = stray_decay, stray_max
+        self.stray = None             # scattered: returns per cell, fading with time
+        self.scan_count = 0
         self.grid = None
         self.base = None              # the map from slam_toolbox, cleaned
         self.votes = None             # gone
@@ -152,9 +160,11 @@ class LiveGrid:
         if raw is not None:
             data[poles(raw) & ~widen(data >= OCCUPIED, 2)] = 100
         if self.grid is None:
-            self.votes, self.hits, self.low = (np.zeros((grid.height, grid.width), dtype=np.uint8) for _ in range(3))
+            self.votes, self.hits, self.low, self.stray = (np.zeros((grid.height, grid.width), dtype=np.uint8)
+                                                           for _ in range(4))
         elif not grid.same(self.grid):
-            self.votes, self.hits, self.low = (move_into(a, self.grid, grid) for a in (self.votes, self.hits, self.low))
+            self.votes, self.hits, self.low, self.stray = (move_into(a, self.grid, grid)
+                                                           for a in (self.votes, self.hits, self.low, self.stray))
         self.grid, self.base = grid, data
         self.walls = data >= OCCUPIED if walls is None else walls & (data >= OCCUPIED)
         self.near_wall = widen(data >= OCCUPIED, 2)     # 10 cm: the localization is a few cm off at times
@@ -174,6 +184,7 @@ class LiveGrid:
             return False
         g = self.grid
         before = (self.freed(), self.added())
+        clusters_before = self.clusters()
         angles, ranges = np.asarray(angles, dtype=float), np.asarray(ranges, dtype=float)
         step = g.res / 2
         n_samples = int(self.max_trace / step) + 1
@@ -232,8 +243,14 @@ class LiveGrid:
         flat = flat[~self.near_wall.reshape(-1)[flat] & (self.base.reshape(-1)[flat] >= 0)]
         h = self.hits.reshape(-1)
         h[flat] = np.minimum(h[flat].astype(np.int16) + 2, 2 * self.add_votes).astype(np.uint8)
+        st = self.stray.reshape(-1)
+        st[flat] = np.minimum(st[flat].astype(np.int16) + 1, self.stray_max).astype(np.uint8)
+        self.scan_count += 1
+        if self.scan_count % self.stray_decay == 0:
+            self.stray[self.stray > 0] -= 1
         after = (self.freed(), self.added())
-        return not (np.array_equal(before[0], after[0]) and np.array_equal(before[1], after[1]))
+        return not (np.array_equal(before[0], after[0]) and np.array_equal(before[1], after[1])
+                    and np.array_equal(clusters_before, self.clusters()))
 
     def add_low(self, obstacles, floor):
         """One depth frame: (x, y) map points where the camera saw something lower than the LiDAR,
@@ -292,6 +309,17 @@ class LiveGrid:
             return None
         return (self.hits >= self.add_votes) & ~self.near_wall
 
+    def clusters(self):
+        """Cells with returns where several scans put returns close together (bool array): legs and other
+        thin things the LiDAR only grazes. A cell of its own, hit once, is noise."""
+        if self.grid is None:
+            return None
+        k = self.cluster_radius
+        s = np.pad(self.stray.astype(np.int32), k)
+        h, w = self.stray.shape
+        near = sum(s[dr:dr + h, dc:dc + w] for dr in range(2 * k + 1) for dc in range(2 * k + 1))
+        return (near >= self.cluster_hits) & (self.stray > 0) & ~self.near_wall
+
     def low_cells(self):
         """Cells where the depth camera sees something lower than the LiDAR (bool array)."""
         if self.grid is None:
@@ -344,7 +372,7 @@ class LiveGrid:
         path may lead through it where the way around is much longer."""
         out = self.base.copy()
         out[self.freed()] = 0
-        out[self.added() | self.low_cells()] = 100
+        out[self.added() | self.low_cells() | self.clusters()] = 100
         for r, c in self.virtual_cells():
             out[r, c] = 100
         out[self.thing_cells(robot)] = 100
@@ -387,7 +415,7 @@ class LiveGrid:
         if push:
             out[self.fixed()] = 100
             return out
-        out[self.low_cells()] = 100
+        out[self.low_cells() | self.clusters()] = 100       # the obstacle layer clears legs between scans
         for r, c in self.virtual_cells():
             out[r, c] = 100
         return out

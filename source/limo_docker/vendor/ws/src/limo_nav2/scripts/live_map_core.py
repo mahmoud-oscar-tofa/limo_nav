@@ -146,6 +146,7 @@ class LiveGrid:
         self.votes = None             # gone
         self.hits = None              # new
         self.low = None               # low, from the depth camera
+        self.driven = None            # where the robot has been (bool): floor, whatever is seen there later
         self.near_wall = None         # cells of the map's walls and next to them: never "new"
         self.walls = None             # cells of the room's walls, the only ones that cannot be pushed
         self.virtual = []             # (x, y) of virtual wall points, map frame
@@ -163,9 +164,11 @@ class LiveGrid:
         if self.grid is None:
             self.votes, self.hits, self.low, self.stray = (np.zeros((grid.height, grid.width), dtype=np.uint8)
                                                            for _ in range(4))
+            self.driven = np.zeros((grid.height, grid.width), dtype=bool)
         elif not grid.same(self.grid):
             self.votes, self.hits, self.low, self.stray = (move_into(a, self.grid, grid)
                                                            for a in (self.votes, self.hits, self.low, self.stray))
+            self.driven = move_into(self.driven, self.grid, grid, fill=False)
         self.grid, self.base = grid, data
         self._clusters = None
         self.walls = data >= OCCUPIED if walls is None else walls & (data >= OCCUPIED)
@@ -268,10 +271,12 @@ class LiveGrid:
                 v[flat] = np.clip(v[flat].astype(np.int16) + step, 0, 2 * self.low_votes).astype(np.uint8)
         return not np.array_equal(before, self.low_cells())
 
-    def free_robot(self, x, y, radius):
+    def free_robot(self, x, y, radius, body=0.12):
         """Where the robot stands nothing else can: no low obstacle, no new obstacle and no scattered
         return within radius of (x, y). (A wrong mark under the robot would hold it for ever: every move
-        collides, and Nav2 finds no path out.)"""
+        collides, and Nav2 finds no path out.) The body m around (x, y) is also remembered as driven:
+        the robot was there, so it is floor for good (live() never marks it again). body is less than the
+        LIMO's half width (0.11 m) plus a little, so a few cm of localization error clear no wall."""
         if self.grid is None:
             return
         g = self.grid
@@ -284,6 +289,8 @@ class LiveGrid:
         near = (rows - r0) ** 2 + (cols - c0) ** 2 <= k * k
         for arr in (self.low, self.hits, self.stray):
             arr[rows, cols] = np.where(near, 0, arr[rows, cols])
+        kb = body / g.res
+        self.driven[rows, cols] |= (rows - r0) ** 2 + (cols - c0) ** 2 <= kb * kb
         self._clusters = None
 
     def around(self, robot, radius):
@@ -411,6 +418,12 @@ class LiveGrid:
             out[close_gaps(out >= OCCUPIED, gap, spare)] = 100
             if push:
                 fixed |= close_gaps(fixed, gap, spare)
+        # where the robot has driven is floor, whatever the sensors or a closed gap say; only a virtual
+        # wall (the user's) stays
+        safe = self.driven.copy()
+        for r, c in self.virtual_cells():
+            safe[r, c] = False
+        out[safe] = 0
         if push:
             out[(out >= OCCUPIED) & ~fixed] = PUSHABLE
         return out
@@ -444,7 +457,7 @@ class LiveGrid:
             out[self.fixed()] = 100
             return out
         # the obstacle layer clears legs between scans: the clusters stay here
-        out[(self.low_cells() | self.clusters()) & ~self.around(robot, robot_radius + 0.05)] = 100
+        out[(self.low_cells() | self.clusters()) & ~self.around(robot, robot_radius + 0.05) & ~self.driven] = 100
         for r, c in self.virtual_cells():
             out[r, c] = 100
         return out

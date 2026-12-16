@@ -238,6 +238,25 @@ def test_no_low_obstacle_under_the_robot():
     assert live.low_cells()[g.cell(3.0, 2.0)]
 
 
+def test_where_it_drove_stays_floor():
+    g, data = room(box=False)
+    live = LiveGrid(low_votes=2)
+    live.set_map(g, data)
+    for x in np.arange(1.0, 2.0, 0.05):             # drove along y = 2 from x = 1 to 2
+        live.free_robot(x, 2.0, 0.22)
+    data[35:46, 30] = 100                            # later the map puts a wall across it at x = 1.5 ...
+    live.set_map(g, data)
+    for _ in range(3):                               # ... and the camera something low at (1.2, 2.0)
+        live.add_low([(1.2, 2.0)], [])
+    out = live.live(robot=(5.0, 2.0))
+    assert out[g.cell(1.5, 2.0)] == 0 and out[g.cell(1.2, 2.0)] == 0
+    for _ in range(3):                               # 0.5 m beside the track: still an obstacle
+        live.add_low([(1.2, 2.5)], [])
+    assert live.live(robot=(5.0, 2.0))[g.cell(1.2, 2.5)] == 100
+    live.add_virtual([(1.5, 2.0)])                   # a virtual wall wins
+    assert live.live(robot=(5.0, 2.0))[g.cell(1.5, 2.0)] == 100
+
+
 def test_edits_survive_a_restart():
     g = Grid(0.05, 0.0, 0.0, 40, 40)
     data = np.zeros((40, 40), np.int8)

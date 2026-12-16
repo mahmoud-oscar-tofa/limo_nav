@@ -40,8 +40,10 @@ services:
     environment: *ros
     command: fastdds discovery -i 0 -l 172.31.242.2 -p 11811
 
+  # The motors, odometry, IMU and LiDAR: AgileX's drivers from the school image ros2-jazzy-limo, started
+  # by driver/driver.launch.py as in ROS2_Code-main (README: The drivers).
   driver:
-    image: ${LIMO_LAB_IMAGE:-limo-lab:jazzy}
+    image: ${LIMO_DRIVER_IMAGE:-ros2-jazzy-limo:20260929}
     container_name: limo_driver
     depends_on: [discovery]
     networks: [ros]
@@ -51,6 +53,7 @@ services:
     privileged: true                           # serial port of the base, LiDAR, camera
     volumes:
       - /dev:/dev
+      - ./driver:/driver:ro
     user: "${LIMO_UID:-1000}:${LIMO_GID:-1000}"
     group_add: [dialout, video]
     labels:                                    # the lab's start.sh then tells other groups the robot is in use
@@ -59,8 +62,12 @@ services:
     environment:
       <<: *ros
       ROBOT_NAME: ${ROBOT_NAME:-limo}
-    # bash -i: ROS and limo_lab are sourced by the image's bash setup; exec: launch gets the stop signal
-    command: ["bash", "-ic", "exec ros2 launch limo_lab robot.launch.py"]
+      HOME: /tmp                               # ROS writes its logs there; you have no home in this image
+      LIMO_BASE_PORT: ${LIMO_BASE_PORT:-ttyTHS0}
+      LIMO_LASER_POSE: ${LIMO_LASER_POSE:-0.105 0 0.11 0 0 0}
+    # exec: launch gets the stop signal
+    entrypoint: ["bash", "-c", "source /opt/ros/jazzy/setup.bash && source /opt/limo_ws/install/setup.bash && exec \"$$@\"", "--"]
+    command: ["ros2", "launch", "/driver/driver.launch.py"]
     stop_signal: SIGINT
     stop_grace_period: 15s
 

@@ -28,6 +28,7 @@ STAMPS=.build                   # not in git (.gitignore); survives updates
 ask() { local answer; read -r -p "$1" answer < /dev/tty; echo "$answer"; }
 PORT=$(get_env LIMO_PORT); PORT=${PORT:-8000}
 LAB_IMAGE=$(get_env LIMO_LAB_IMAGE); LAB_IMAGE=${LAB_IMAGE:-limo-lab:jazzy}
+DRIVER_IMAGE=$(get_env LIMO_DRIVER_IMAGE); DRIVER_IMAGE=${DRIVER_IMAGE:-ros2-jazzy-limo:20260929}
 
 # ------------------------------------------------------------------ 1
 say "1/5 docker compose"
@@ -72,6 +73,23 @@ grep -E '^(ROS_DOMAIN_ID|ROBOT_NAME|LIMO_NAME)=' .env || true
 say "3/5 is the robot free?"
 docker image inspect "$LAB_IMAGE" > /dev/null 2>&1 || {
   echo "the lab image $LAB_IMAGE is not on this robot (docker images). Set LIMO_LAB_IMAGE in .env."; exit 1; }
+docker image inspect "$DRIVER_IMAGE" > /dev/null 2>&1 || {
+  echo "the driver image $DRIVER_IMAGE is not on this robot (docker images). Set LIMO_DRIVER_IMAGE in .env."; exit 1; }
+# the school's own service (limo-jazzy@base and friends) runs the same image and holds the serial port too
+mapfile -t school < <(docker ps --filter "ancestor=$DRIVER_IMAGE" --format '{{.Names}}' | grep -vx limo_driver || true)
+if [ ${#school[@]} -gt 0 ]; then
+  echo "running school driver container(s): ${school[*]}"
+  if systemctl is-active --quiet 'limo-jazzy@*' 2>/dev/null; then
+    echo "they are started by the service limo-jazzy, which starts them again: ask whoever runs the robot for"
+    echo "  sudo systemctl stop 'limo-jazzy@*'"
+    exit 1
+  fi
+  if [ "$(ask "stop them? (Y/n) ")" != n ]; then
+    docker stop -t 5 "${school[@]}" > /dev/null && echo "stopped"
+  else
+    echo "not started"; exit 1
+  fi
+fi
 # lab containers (label limo-lab=1) other than ours hold the serial port and the discovery port
 mapfile -t others < <(docker ps --filter label=limo-lab=1 --format '{{.Names}}' | grep -vx limo_driver || true)
 if [ ${#others[@]} -gt 0 ]; then

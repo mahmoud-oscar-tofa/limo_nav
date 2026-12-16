@@ -12,7 +12,7 @@ phone / laptop ──HTTP :8000 (the only open port)──►  container "limo"
   STOP:  http://<robot>:8000/stop                        │ mapping, localization, tests, mission
                                                          │ ROS 2 on the private network "ros"
                                                          ▼
-                                  container "limo_driver" (limo-lab image): base, LiDAR, IMU
+                                  container "limo_driver" (ros2-jazzy-limo image): base, LiDAR, IMU
                                   container "limo_camera": depth camera (Orbbec Dabai DC1)
                                   container "limo_discovery": Fast DDS discovery server
   container "limo_vla" (LightNav-0 on the robot's GPU), or a GPU host ◄── ws ── vln_client (in "limo"), LIGHTNAV_URL
@@ -207,7 +207,7 @@ The robot does not move: the e-stop is on, or `safety` is not running (Tests pag
 
 ## On the robot
 
-Needs Docker and the lab's image `limo-lab:jazzy` (already on the robots, `docker images`). Nothing
+Needs Docker and the images `ros2-jazzy-limo:20260929` and `limo-lab:jazzy` (already on the robots, `docker images`). Nothing
 else: no lab folder, no `start.sh`. Everything starts from this folder.
 
 If `docker compose version` fails ("unknown shorthand flag: 'd'"), add the compose plugin (one file, no root):
@@ -233,8 +233,8 @@ cd ~/limo/source/limo_docker && bash setup.sh
 4. builds and starts the three containers of `compose.yaml`:
    - `discovery`: the Fast DDS discovery server every ROS node registers with (the school Wi-Fi
      blocks multicast);
-   - `driver`: `ros2 launch limo_lab robot.launch.py` from the lab image, as you, with the same
-     settings as the lab's `start.sh` (other groups' `start.sh` sees the robot is in use);
+   - `driver`: `driver/driver.launch.py` in the school image (see *The drivers*), as you
+     (other groups' `start.sh` sees the robot is in use);
    - `limo`: the connector server and our stack;
 5. checks that `/odom` and `/scan` reach the server (if not, it prints the driver's log).
 
@@ -349,15 +349,37 @@ To change a job without rebuilding: `cp jobs.yaml data/`, edit `data/jobs.yaml`,
 | `LIGHTNAV_BACKUP` | — | `ws://<laptop>:8051`: used when the VLA at `LIGHTNAV_URL` does not answer |
 | `LIMO_VLA` | — | `off`: do not build and run the VLA on the robot |
 | `VLA_MODEL` | `Q3_K_L` | `Q3_K_S` (least memory), `Q4_K_M` (most exact) |
+| `LIMO_DRIVER_IMAGE` | `ros2-jazzy-limo:20260929` | the image with the drivers |
+| `LIMO_LASER_POSE` | `0.105 0 0.11 0 0 0` | where the LiDAR sits: `base_link -> laser_link`, x y z (m) yaw pitch roll (rad) |
+| `LIMO_BASE_PORT` | `ttyTHS0` | the motor controller's serial port |
 | `CAMERA_POSE` | `0.170 0 0.190 0 0 0` | where the camera sits: `base_footprint -> camera_link`, x y z (m) yaw pitch roll (rad) |
 | `CAMERA_TF` | `auto` | `auto`: that transform only if the robot's description has no `camera_link`; `on`, `off` |
 | `CAMERA_LAUNCH` | `dabai.launch.py` | Orbbec launch file (another Orbbec camera) |
 | `CAMERA_ARGS` | — | more launch arguments, e.g. `depth_fps:=15` |
 
-What the lab's driver (`limo_lab robot.launch.py`) publishes, checked on limo003523: `/odom`
-(`odom -> base_footprint`, heading from the base's gyro), `/imu`, `/scan` (`laser_link`, -110° to
-+110°, 0.0 = no return), `/joint_states`, `/limo_status`. It does not start the camera: the
-service `camera` does.
+## The drivers (service `driver`)
+
+The motors, odometry, IMU and LiDAR run in the school image `ros2-jazzy-limo:20260929` (`LIMO_DRIVER_IMAGE`), set
+up as in `ROS2_Code-main` (`my_limo_folder`): `driver/driver.launch.py` starts AgileX's `limo_base` and the
+YDLidar with `limo_bringup`'s settings, and publishes the robot's frames:
+
+| Frame | From | Where |
+| --- | --- | --- |
+| `odom -> base_footprint` | `limo_base` (`/odom`, 50 Hz) | wheel odometry; `/imu` from the base's IMU |
+| `base_footprint -> base_link` | static | 0 |
+| `base_link -> laser_link` | static | 0.105, 0, 0.11 m (`LIMO_LASER_POSE`); `/scan` |
+| `base_link -> imu_link` | static | 0 |
+
+No namespace and plain topic names, so the rest of the stack is unchanged; the school's own launch files
+(`limo_jazzy_bringup`) would put everything under `/limo_pro_<n>/`. The camera stays in its own service.
+
+- The base takes `/cmd_vel` directly, which only the collision monitor writes. The lab image also had
+  `cmd_vel_guard`, which stopped the wheels 0.5 s after the last command; here `limo_safety`'s watchdog does that.
+- The school's service `limo-jazzy` (when it runs on a robot) uses the same serial port: `setup.sh` stops its
+  containers, or says to ask for `sudo systemctl stop 'limo-jazzy@*'`.
+- Not taken from `ROS2_Code-main`: its Nav2 settings (written for ROS 2 Foxy, they name Foxy's files and
+  would not start on Jazzy) and its slam_toolbox settings (only the frames; `base_link` there, `base_footprint`
+  here, as slam_toolbox's poses are 2D), nor its explorer, YOLO model and follower.
 
 ## The depth camera (service `camera`)
 

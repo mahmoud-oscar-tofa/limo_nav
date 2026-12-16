@@ -30,7 +30,7 @@ slam_toolbox:
     min_laser_range: 0.1
     # indoor; the T-mini Pro reaches 12 m but far returns are noisy, and beams through windows and
     # open doors draw walls that are not there (8.0 before)
-    max_laser_range: 10.0          # m: the T-mini reaches 12; far walls help to find the place too
+    max_laser_range: 8.0           # m: at 10 the far returns smeared streaks of specks over the floor; at 6 far walls were missing
     minimum_time_interval: 0.3
     # map -> odom is stamped "last scan + this": with the LiDAR at ~10 Hz and slam_toolbox's delay,
     # 0.2 s ran out between scans and Nav2's controller failed its TF lookups ("extrapolation into

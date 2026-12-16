@@ -415,7 +415,7 @@ class LiveGrid:
             here = self.grid.cell(*robot) if robot else None
             gap = self.min_gap / self.grid.res
             spare = (*here, robot_radius / self.grid.res) if here else None
-            out[close_gaps(out >= OCCUPIED, gap, spare)] = 100
+            out[close_gaps(self.solid(out, robot), gap, spare)] = 100
             if push:
                 fixed |= close_gaps(fixed, gap, spare)
         # where the robot has driven is floor, whatever the sensors or a closed gap say; only a virtual
@@ -427,6 +427,18 @@ class LiveGrid:
         if push:
             out[(out >= OCCUPIED) & ~fixed] = PUSHABLE
         return out
+
+    def solid(self, out, robot=None):
+        """The obstacles gaps are closed between (bool array): lines of 3 cells or more on the map, and what
+        the sensors confirmed (scattered returns that kept coming back, low obstacles, furniture, virtual
+        walls). Not the lone specks of noise all over the map: closing every gap between those filled
+        whole areas of floor."""
+        occ = out >= OCCUPIED
+        keep = occ & (neighbours(occ) >= 2)
+        keep |= self.clusters() | self.low_cells() | self.thing_cells(robot)
+        for r, c in self.virtual_cells():
+            keep[r, c] = True
+        return keep
 
     def thing_cells(self, robot=None, keep_off=0.3):
         """The floor the furniture stands on (bool array), except within keep_off m of the robot: its

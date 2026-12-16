@@ -26,11 +26,14 @@ from vision_msgs.msg import Detection2D, Detection2DArray, ObjectHypothesisWithP
 from object_detection import color, yolo
 
 
-def to_bgr(msg):
-    """sensor_msgs Image or CompressedImage -> BGR uint8 array (h, w, 3)."""
+def to_bgr(msg, reduce=1):
+    """sensor_msgs Image or CompressedImage -> BGR uint8 array (h, w, 3). reduce 2 (4, 8): a JPEG is decoded at
+    half (a quarter, an eighth) the size, which is much quicker than decoding it whole and shrinking it."""
     import cv2
     if isinstance(msg, CompressedImage):
-        return cv2.imdecode(np.frombuffer(msg.data, np.uint8), cv2.IMREAD_COLOR)
+        flag = {2: cv2.IMREAD_REDUCED_COLOR_2, 4: cv2.IMREAD_REDUCED_COLOR_4,
+                8: cv2.IMREAD_REDUCED_COLOR_8}.get(reduce, cv2.IMREAD_COLOR)
+        return cv2.imdecode(np.frombuffer(msg.data, np.uint8), flag)
     img = np.frombuffer(msg.data, np.uint8).reshape(msg.height, msg.step)
     channels = {'rgb8': 3, 'bgr8': 3, 'rgba8': 4, 'bgra8': 4, 'mono8': 1}.get(msg.encoding)
     if channels is None:
@@ -69,7 +72,10 @@ class ObjectDetection(Node):
         self.model_path = model_file(p('model_path', 'yolo26n.onnx').value)
         self.conf = p('conf', 0.4).value
         self.target_conf = p('target_conf', 0.25).value   # the class a mission looks for
-        imgsz = p('imgsz', 640).value
+        imgsz = p('imgsz', 416).value
+        # camera JPEGs decoded at half size (640 x 480 -> 320 x 240): the model sees 416 x 416 anyway. The boxes
+        # are published in the camera's own pixels, for object_localization and the depth image
+        self.reduce = p('reduce', 2).value
         self.classes = {c for c in p('classes', ['']).value if c}      # none: every class of the model
         self.max_rate = p('max_rate', 10.0).value
         threads = p('threads', 2).value
@@ -139,17 +145,18 @@ class ObjectDetection(Node):
             self.frames += 1
 
     def detect(self, msg):
-        bgr = to_bgr(msg)
+        bgr = to_bgr(msg, self.reduce)
         if bgr is None:
             return
+        s = self.reduce if isinstance(msg, CompressedImage) and self.reduce in (2, 4, 8) else 1
         boxes = keep(self.model(bgr, min(self.conf, self.target_conf)), self.classes, self.conf,
                      self.target, self.target_conf)
         out = Detection2DArray(header=msg.header)
         for b in boxes:
             d = Detection2D(header=msg.header, id=b.cls)
-            d.bbox.center.position.x = (b.x1 + b.x2) / 2
-            d.bbox.center.position.y = (b.y1 + b.y2) / 2
-            d.bbox.size_x, d.bbox.size_y = b.x2 - b.x1, b.y2 - b.y1
+            d.bbox.center.position.x = s * (b.x1 + b.x2) / 2         # in the camera's pixels again
+            d.bbox.center.position.y = s * (b.y1 + b.y2) / 2
+            d.bbox.size_x, d.bbox.size_y = s * (b.x2 - b.x1), s * (b.y2 - b.y1)
             h = ObjectHypothesisWithPose()
             h.hypothesis.class_id, h.hypothesis.score = b.cls, b.score
             d.results.append(h)

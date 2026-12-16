@@ -7,15 +7,20 @@
 # no PyTorch. Only this stage downloads Ultralytics + PyTorch (CPU); it is cached after the first build.
 # If the download or export fails (no internet, a package changed), the image is still built without
 # the model: everything else works, and the objects job says the model is missing.
+# YOLO_IMGSZ: the size the model sees. 416, not 640: 2.4 times less work per frame on the robot's CPU, which
+# the detector shares with SLAM; a chair or a backpack across the room is still 20 pixels big.
 FROM python:3.12-slim AS model
 ARG YOLO_MODEL=yolo26n
 WORKDIR /models
 RUN (apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 \
      && pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu \
-     && pip install --no-cache-dir ultralytics onnx onnxslim \
-     && yolo export model=${YOLO_MODEL}.pt format=onnx imgsz=640) \
+     && pip install --no-cache-dir ultralytics onnx onnxslim) \
+    || echo "WARNING: Ultralytics not installed, object detection will not run"; \
+    rm -rf /var/lib/apt/lists/*
+ARG YOLO_IMGSZ=416
+RUN yolo export model=${YOLO_MODEL}.pt format=onnx imgsz=${YOLO_IMGSZ} \
     || echo "WARNING: ${YOLO_MODEL}.onnx not exported, object detection will not run"; \
-    rm -rf ./*.pt /var/lib/apt/lists/*; touch /models/.keep
+    rm -rf ./*.pt; touch /models/.keep
 
 FROM ros:jazzy-ros-base
 

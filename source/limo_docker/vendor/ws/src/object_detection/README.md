@@ -23,7 +23,8 @@ never queued, so `/detections` is never late.
 | --- | --- | --- |
 | `model_path` | `yolo26n.onnx` | a bare name is looked for in `$LIMO_MODELS` (robot image: `/opt/limo/models`); `.onnx` runs on ONNX Runtime (CPU), `.pt` / `.engine` on Ultralytics (M5's TensorRT engine) |
 | `conf` | `0.4` | minimum score |
-| `imgsz` | `640` | network input size (an ONNX export with a fixed size uses its own) |
+| `imgsz` | `416` | network input size (an ONNX export with a fixed size uses its own; the robot image exports at 416) |
+| `reduce` | `2` | camera JPEGs are decoded at 1/2 (or 1/4, 1/8) size; boxes are published in the camera's full pixels |
 | `classes` | empty: all the model knows (80 COCO classes) | names to publish |
 | `max_rate` | `10.0` | Hz at most (the robot's `objects` job uses 5) |
 | `threads` | `2` | CPU threads for ONNX Runtime; the rest stays free for SLAM and Nav2 |
@@ -37,7 +38,7 @@ ros2 launch object_detection detection.launch.py model:=/path/yolo26s.onnx use_s
 
 The model is not in git (issue S1). The robot image exports it while building (`source/limo_docker`,
 stage `model`). By hand: `pip install ultralytics onnx onnxslim`, then
-`yolo export model=yolo26n.pt format=onnx imgsz=640`.
+`yolo export model=yolo26n.pt format=onnx imgsz=416`.
 
 ## Tests
 

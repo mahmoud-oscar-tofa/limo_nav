@@ -15,7 +15,7 @@ def generate_launch_description():
         DeclareLaunchArgument('target_conf', default_value='0.25',
                               description='threshold for the class a mission looks for'),
         DeclareLaunchArgument('threads', default_value='4', description='CPU threads for onnxruntime'),
-        DeclareLaunchArgument('imgsz', default_value='640'),
+        DeclareLaunchArgument('imgsz', default_value='416'),
         DeclareLaunchArgument('max_rate', default_value='10.0'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
         Node(package='object_detection', executable='object_detection', output='screen',

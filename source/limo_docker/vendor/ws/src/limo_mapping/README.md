@@ -117,7 +117,8 @@ cm or a degree or two away (up to 20 cm and 5°). That is drift slam_toolbox let
 (`/odom/correction`), which takes half of it off the odometry. Only the robot moves, not the map, and the next
 check sees whatever is left.
 
-**The walls as a landmark.** Most rooms have walls at right angles. Once a second `gyro_odom` finds the
+**The walls as a landmark** (off: parameter `wall_heading`; it pushed the heading off in a room whose walls are not
+at right angles, and the drift check against the map above does the same job). Most rooms have walls at right angles. Once a second `gyro_odom` finds the
 direction of the walls in the scan (modulo 90°) and compares it with the room's on the map, learnt from the
 first ten scans with clear walls. A small part of the difference is taken off the heading, so the gyro's drift
 and slip never add up. Differences above 8° are left alone (a wall at another angle), and when SLAM moves the

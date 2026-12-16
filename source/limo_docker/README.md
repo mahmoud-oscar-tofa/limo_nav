@@ -349,10 +349,12 @@ To change a job without rebuilding: `cp jobs.yaml data/`, edit `data/jobs.yaml`,
 
 ## The drivers (service `driver`)
 
-The motors, odometry, IMU and LiDAR run in the school image `ros2-jazzy-limo:20260929` (`LIMO_DRIVER_IMAGE`), set
-up as in `ROS2_Code-main` (`my_limo_folder`): `driver/driver.launch.py` starts AgileX's `limo_base` and the
-YDLidar with the lab image's settings (`driver/ydlidar.yaml`: `limo_bringup`'s in this image are for another LiDAR,
-turn the scan by 180° and see all around, the robot's own body included), and publishes the robot's frames:
+The motors, odometry and IMU run in the school image `ros2-jazzy-limo:20260929` (`LIMO_DRIVER_IMAGE`), set up as in
+`ROS2_Code-main` (`my_limo_folder`): `driver/driver.launch.py` starts AgileX's `limo_base` and publishes the robot's
+frames. The LiDAR runs in the service `lidar`, with the lab image's newer YDLidar driver: the school image's stamps
+every scan about 0.5 s too early, so a turning robot saw the walls turned against the map. Its settings are the lab's
+(`driver/ydlidar.yaml`: `limo_bringup`'s in the school image are for another LiDAR, turn the scan by 180° and see all
+around, the robot's own body included).
 
 | Frame | From | Where |
 | --- | --- | --- |

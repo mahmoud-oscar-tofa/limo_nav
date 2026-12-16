@@ -75,7 +75,7 @@ docker image inspect "$LAB_IMAGE" > /dev/null 2>&1 || {
 docker image inspect "$DRIVER_IMAGE" > /dev/null 2>&1 || {
   echo "the driver image $DRIVER_IMAGE is not on this robot (docker images). Set LIMO_DRIVER_IMAGE in .env."; exit 1; }
 # the school's own service (limo-jazzy@base and friends) runs the same image and holds the serial port too
-mapfile -t school < <(docker ps --filter "ancestor=$DRIVER_IMAGE" --format '{{.Names}}' | grep -vx limo_driver || true)
+mapfile -t school < <(docker ps --filter "ancestor=$DRIVER_IMAGE" --format '{{.Names}}' | grep -vxE 'limo_driver|limo_lidar' || true)
 if [ ${#school[@]} -gt 0 ]; then
   echo "running school driver container(s): ${school[*]}"
   if systemctl is-active --quiet 'limo-jazzy@*' 2>/dev/null; then
@@ -90,7 +90,7 @@ if [ ${#school[@]} -gt 0 ]; then
   fi
 fi
 # lab containers (label limo-lab=1) other than ours hold the serial port and the discovery port
-mapfile -t others < <(docker ps --filter label=limo-lab=1 --format '{{.Names}}' | grep -vx limo_driver || true)
+mapfile -t others < <(docker ps --filter label=limo-lab=1 --format '{{.Names}}' | grep -vxE 'limo_driver|limo_lidar' || true)
 if [ ${#others[@]} -gt 0 ]; then
   echo "running lab container(s): ${others[*]}"
   echo "they hold the robot drivers and the discovery server; ours cannot start next to them."

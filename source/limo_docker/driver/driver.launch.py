@@ -1,7 +1,7 @@
 """The robot's drivers, from the image ros2-jazzy-limo (service driver in compose.yaml), set up as in
 ROS2_Code-main's my_limo_folder (live_slam_node launch): AgileX's limo_base for the motors, odometry and
-IMU, the YDLidar, and the robot's frames as static transforms. The LiDAR's settings are the lab image's
-(ydlidar.yaml here): limo_bringup's in this image are for another LiDAR and turn the scan by 180 degrees.
+IMU, and the robot's frames as static transforms. The LiDAR runs in the service lidar (the lab image's
+newer driver, with ydlidar.yaml here): this image's stamps every scan about 0.5 s too early.
 
 What our stack expects, the same as the lab image gave it: /odom with odom -> base_footprint, /imu,
 /scan in laser_link, and the base taking /cmd_vel (the output of limo_safety's collision monitor). No
@@ -29,7 +29,6 @@ def frame(parent, child, pose='0 0 0 0 0 0'):
 
 
 def generate_launch_description():
-    lidar = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ydlidar.yaml')
     return LaunchDescription([
         # the node itself, not limo_base.launch.py: that file differs between images (the lab's renames /odom
         # to /wheel/odom), and every other container needs /odom
@@ -37,9 +36,7 @@ def generate_launch_description():
              parameters=[{'port_name': os.environ.get('LIMO_BASE_PORT', 'ttyTHS0'), 'odom_frame': 'odom',
                           'base_frame': 'base_footprint', 'odom_topic_name': 'odom', 'pub_odom_tf': True,
                           'control_rate': 50, 'use_mcnamu': False}]),
-        Node(package='ydlidar_ros2_driver', executable='ydlidar_ros2_driver_node', name='ydlidar_ros2_driver_node',
-             output='screen', parameters=[lidar],
-             respawn=True, respawn_delay=3.0),     # it exits when the LiDAR fails: try again
+
         frame('base_footprint', 'base_link'),
         frame('base_link', 'laser_link', LASER_POSE),
         frame('base_link', 'imu_link'),

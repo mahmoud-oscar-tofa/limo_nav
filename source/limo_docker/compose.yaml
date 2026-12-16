@@ -40,8 +40,8 @@ services:
     environment: *ros
     command: fastdds discovery -i 0 -l 172.31.242.2 -p 11811
 
-  # The motors, odometry, IMU and LiDAR: AgileX's drivers from the school image ros2-jazzy-limo, started
-  # by driver/driver.launch.py as in ROS2_Code-main (README: The drivers).
+  # The motors, odometry and IMU: AgileX's driver from the school image ros2-jazzy-limo, started by
+  # driver/driver.launch.py as in ROS2_Code-main, with the robot's frames (README: The drivers).
   driver:
     image: ${LIMO_DRIVER_IMAGE:-ros2-jazzy-limo:20260929}
     container_name: limo_driver
@@ -65,7 +65,6 @@ services:
       HOME: /tmp                               # ROS writes its logs there; you have no home in this image
       LIMO_BASE_PORT: ${LIMO_BASE_PORT:-ttyTHS0}
       LIMO_LASER_POSE: ${LIMO_LASER_POSE:-0.105 0 0.11 0 0 0}
-
       # the school runs this image with Cyclone DDS; here every container talks Fast DDS via the discovery server
       RMW_IMPLEMENTATION: rmw_fastrtps_cpp
     # exec: launch gets the stop signal
@@ -73,6 +72,31 @@ services:
     command: ["ros2", "launch", "/driver/driver.launch.py"]
     stop_signal: SIGINT
     stop_grace_period: 15s
+
+  # The LiDAR, with the lab image's newer YDLidar driver: the school image's stamps every scan about 0.5 s
+  # too early, so turning drew the scan turned against the map and SLAM dropped it. Settings: driver/ydlidar.yaml.
+  lidar:
+    image: ${LIMO_LAB_IMAGE:-limo-lab:jazzy}
+    container_name: limo_lidar
+    depends_on: [discovery]
+    networks: [ros]
+    runtime: runc
+    init: true
+    restart: on-failure
+    privileged: true                           # /dev/ydlidar
+    volumes:
+      - /dev:/dev
+      - ./driver:/driver:ro
+    user: "${LIMO_UID:-1000}:${LIMO_GID:-1000}"
+    group_add: [dialout]
+    labels:
+      limo-lab: "1"
+      limo-group: limo_nav
+    environment: *ros
+    # bash -i: ROS and the lab's workspace are sourced by the image's bash setup; exec: it gets the stop signal
+    command: ["bash", "-ic", "exec ros2 run ydlidar_ros2_driver ydlidar_ros2_driver_node --ros-args --params-file /driver/ydlidar.yaml"]
+    stop_signal: SIGINT
+    stop_grace_period: 10s
 
   # The depth camera (Orbbec Dabai DC1) with Orbbec's driver, built from camera/: colour + depth images
   # for the laptop's camera view, the object search and limo_nav2's depth_obstacles (obstacles lower than

@@ -65,7 +65,7 @@ services:
       HOME: /tmp                               # ROS writes its logs there; you have no home in this image
       LIMO_BASE_PORT: ${LIMO_BASE_PORT:-ttyTHS0}
       LIMO_LASER_POSE: ${LIMO_LASER_POSE:-0.105 0 0.11 0 0 0}
-      LIMO_LIDAR_BAUD: ${LIMO_LIDAR_BAUD:-230400}
+
       # the school runs this image with Cyclone DDS; here every container talks Fast DDS via the discovery server
       RMW_IMPLEMENTATION: rmw_fastrtps_cpp
     # exec: launch gets the stop signal

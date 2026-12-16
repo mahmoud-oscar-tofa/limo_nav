@@ -341,7 +341,7 @@ To change a job without rebuilding: `cp jobs.yaml data/`, edit `data/jobs.yaml`,
 | `LIMO_DRIVER_IMAGE` | `ros2-jazzy-limo:20260929` | the image with the drivers |
 | `LIMO_LASER_POSE` | `0.105 0 0.11 0 0 0` | where the LiDAR sits: `base_link -> laser_link`, x y z (m) yaw pitch roll (rad) |
 | `LIMO_BASE_PORT` | `ttyTHS0` | the motor controller's serial port |
-| `LIMO_LIDAR_BAUD` | `230400` | the LiDAR's baud rate (`limo_bringup`'s 115200 times out on the LIMO Pro) |
+
 | `CAMERA_POSE` | `0.170 0 0.190 0 0 0` | where the camera sits: `base_footprint -> camera_link`, x y z (m) yaw pitch roll (rad) |
 | `CAMERA_TF` | `auto` | `auto`: that transform only if the robot's description has no `camera_link`; `on`, `off` |
 | `CAMERA_LAUNCH` | `dabai.launch.py` | Orbbec launch file (another Orbbec camera) |
@@ -351,7 +351,8 @@ To change a job without rebuilding: `cp jobs.yaml data/`, edit `data/jobs.yaml`,
 
 The motors, odometry, IMU and LiDAR run in the school image `ros2-jazzy-limo:20260929` (`LIMO_DRIVER_IMAGE`), set
 up as in `ROS2_Code-main` (`my_limo_folder`): `driver/driver.launch.py` starts AgileX's `limo_base` and the
-YDLidar with `limo_bringup`'s settings, and publishes the robot's frames:
+YDLidar with the lab image's settings (`driver/ydlidar.yaml`: `limo_bringup`'s in this image are for another LiDAR,
+turn the scan by 180° and see all around, the robot's own body included), and publishes the robot's frames:
 
 | Frame | From | Where |
 | --- | --- | --- |

@@ -1,0 +1,29 @@
+# YDLidar T-mini Pro on the LIMO Pro: the lab image's settings (limo-lab:jazzy, limo_lab/config/ydlidar.yaml), which
+# work on these robots. limo_bringup's file in ros2-jazzy-limo is for another LiDAR: 115200 baud (times out),
+# reversion: true (the scan turned by 180 degrees) and 360 degrees (the robot's own body in the scan).
+ydlidar_ros2_driver_node:
+  ros__parameters:
+    port: /dev/ydlidar
+    frame_id: laser_link
+    ignore_array: ""
+    baudrate: 230400
+    lidar_type: 1
+    device_type: 0
+    sample_rate: 4
+    intensity_bit: 8
+    abnormal_check_count: 4
+    fixed_resolution: true
+    resolution_fixed: true      # the same, under the name the school image's older driver (1.0.1) reads
+    reversion: false
+    inverted: true
+    auto_reconnect: true
+    isSingleChannel: false
+    intensity: true
+    support_motor_dtr: false
+    angle_max: 110.0
+    angle_min: -110.0
+    range_max: 12.0
+    range_min: 0.03
+    frequency: 10.0
+    invalid_range_is_inf: true
+    debug: false

@@ -66,9 +66,9 @@ ros2 run limo_mapping explore --ros-args -p mode:=full    # every place it can r
 ros2 run limo_mapping explore --ros-args -p mode:=fast    # big openings first, at most 5 min
 ```
 
-Turning on the spot (`turn_in_place: true`): it drives ahead at once, then turns a full circle to see all
-around, and again every `look_around_every` s (90) while mapping: the front-only LiDAR then shows SLAM and
-the localization every wall at once, which takes out drift. Nav2 (Smac 2D, limo_nav2) plans in any
+Turning on the spot (`turn_in_place: true`): it drives ahead at once, without turning first, and turns on the
+spot only for a big change of direction (70°) and when stuck. `look_around_every` (s, 0: off) adds a full turn
+now and then; off, as the wheels scrub on the spot and the drift checks correct the pose while it drives. Nav2 (Smac 2D, limo_nav2) plans in any
 direction, the robot turns on the spot to face the path and never reverses. When stuck it turns half a
 circle. On a floor where the wheels scrub too much to turn, `-p turn_in_place:=false` drives arcs only and
 backs up 0.25 m when stuck, over mapped floor only.
@@ -78,7 +78,7 @@ relocalize likewise reports "ambiguous" instead of turning (`turn_when_ambiguous
 | --- | --- | --- |
 | goes to | every reachable frontier, nearest first, then floor the camera has not seen | the most new map per metre driven first |
 | shortest frontier | 0.3 m | 0.8 m |
-| at each goal | none; a full turn every 90 s instead | none; a full turn every 90 s |
+| at each goal | none | none |
 | speed | 0.5 m/s | 0.5 m/s |
 | stops | when no reachable frontier is left (or 30 min) | the same, or after 5 min |
 

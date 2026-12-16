@@ -71,7 +71,9 @@ controller_server:
       # planner's paths start in any direction), and at the goal. The LIMO's wheels scrub when it turns on the
       # spot: stall_guard notices when it does not get round, and gyro_odom measures the real turn
       use_rotate_to_heading: true
-      rotate_to_heading_min_angle: 0.785
+      # only for a big change of direction (70 deg): smaller ones are driven as an arc, which the LIMO does
+      # well, while on the spot its wheels scrub and it turns slowly
+      rotate_to_heading_min_angle: 1.2
       max_angular_accel: 1.5
       # never backwards: it cannot see behind it (and Nav2 does not combine it with use_rotate_to_heading)
       allow_reversing: false

@@ -13,10 +13,10 @@ goes on from there.
                                                              stops after time_limit; then back
 
 Needs mapping.launch.py (slam_toolbox, map -> base_link) and Nav2 (navigate_to_pose, spin). The
-LiDAR only sees forward (-110° to +110°), so it turns on the spot (turn_in_place, true): once after it
-has driven a little at the start, and every look_around_every s while mapping. A look all around lets SLAM
-and the localization check the map and its place against every wall at once, which takes out the drift
-that builds up while it only looks ahead. Nav2 (Smac 2D) plans a path in any direction; the robot turns to
+LiDAR only sees forward (-110° to +110°). It drives straight on at once while the way is free, then to the
+frontiers; it can turn on the spot (turn_in_place, true) for a big change of direction and when stuck, and
+look_around_every s > 0 adds a full turn now and then (off: on the spot the LIMO's wheels scrub and turning
+takes long; sessions' drift checks correct the pose while it drives). Nav2 (Smac 2D) plans a path in any direction; the robot turns to
 face it and never reverses. Goals the robot cannot reach (Nav2 fails, no progress within goal_timeout, or
 it got no closer within stuck_time) are left out from then on; when it got stuck it turns half a circle,
 or (turn_in_place false) backs up 0.25 m, but only over floor the map shows free.
@@ -40,7 +40,7 @@ Parameters (-1 = the mode's default):
                   as soon as the room is closed)
   return_home     drive back to where it started (true)
   turn_in_place   turn on the spot to look around (true; false: the LIMO's wheels scrub too much on this floor)
-  look_around_every  s between two looks all around while mapping (90; 0: never)
+  look_around_every  s between two looks all around while mapping (0: never; the drift checks do it driving)
 """
 import json
 import math
@@ -99,7 +99,7 @@ class Explorer:
         self.stuck_distance = p('stuck_distance', 0.15)
         self.return_home = p('return_home', True)
         self.turn_in_place = p('turn_in_place', True)
-        self.look_around_every = p('look_around_every', 90.0)
+        self.look_around_every = p('look_around_every', 0.0)
         self.looked_around = time.monotonic()
         self.spin_at_goals = d['spin_at_goals'] and self.turn_in_place
 
@@ -389,12 +389,9 @@ class Explorer:
         self.runlog = RunLog('mapping', self.mode, clock=self.now)
         area0 = self.grid().known_area()
         self.set_speed(self.speed)
-        if not self.creep(lambda: False, 2.5) and not self.turn_in_place:
+        # straight on as long as the way is free, no turn on the spot first: it maps while it drives
+        if not self.creep(lambda: False, 3.0):
             say('nothing free straight ahead: going for the first goal')
-        if self.turn_in_place:
-            say('turning once to see all around')
-            self.turn_around()
-            self.looked_around = time.monotonic()
 
         goals = reached = failures = 0
         empty_since, complete = None, False

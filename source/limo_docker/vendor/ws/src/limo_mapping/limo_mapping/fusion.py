@@ -23,12 +23,15 @@ def body_delta(prev, cur):
 
 
 class GyroCheck:
-    """Does the gyro measure turns the way the wheels do? It does when gyro rate / wheel rate is about
-    0.5 to 1.1 while turning (the wheels slip, so the gyro says less). A driver that reports degrees per
-    second (57 times too much) or the other sign would turn the map against the LiDAR on every turn:
-    then the wheel heading is better, until the gyro agrees again."""
+    """Is the gyro's unit and sign right? Gyro rate / wheel rate while turning is 0.5 to 1.1 driving arcs
+    (the wheels slip, so the gyro says less) and far less turning on the spot (the wheels scrub: they turn,
+    the robot hardly does), but never negative or much above 1. A driver that reports degrees per second
+    (57 times too much) or the other sign would turn the map against the LiDAR on every turn: then the wheel
+    heading is better, until the gyro agrees again. A gyro that says less than the wheels is right: low only
+    catches one that says nothing at all. (With low 0.3, a turn on the spot made it trust the scrubbing wheels,
+    and the map turned by 20 degrees.)"""
 
-    def __init__(self, min_turn=0.3, samples=30, low=0.3, high=1.6):
+    def __init__(self, min_turn=0.3, samples=30, low=0.02, high=1.6):
         self.min_turn, self.low, self.high = min_turn, low, high
         self.ratios = deque(maxlen=samples)
 

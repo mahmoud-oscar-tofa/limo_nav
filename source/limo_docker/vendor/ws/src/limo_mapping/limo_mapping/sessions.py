@@ -311,12 +311,14 @@ class Sessions(Node):
         waited = time.monotonic() - self.since
         here = self.pieces.get(self.part)
         if self.hint is not None and here is not None:
-            near = local_search(here.partial, pts, self.hint, xy=0.4, xy_step=0.05, ang=math.radians(15),
+            # wide around the hint (the last pose that fitted): a turn measured wrongly is often 20 degrees or more
+            # off, and a global search in a room that looks alike from several places may find a wrong one
+            near = local_search(here.partial, pts, self.hint, xy=0.6, xy_step=0.05, ang=math.radians(35),
                                 ang_step=math.radians(1))
             fits = near.score >= self.verdict.good
             if fits and self.anchor(near, self.part, stamp, 'put back where the LiDAR fits the map'):
                 return
-            if not fits or waited > 3.0:
+            if not fits or waited > 6.0:
                 self.hint = None
         elif self.pieces and self.detector.settled(time.monotonic()):
             # (match, piece) on every piece, the best first. Two places that fit about as well: not sure

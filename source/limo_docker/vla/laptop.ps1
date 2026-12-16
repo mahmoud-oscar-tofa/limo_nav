@@ -1,11 +1,11 @@
-# The backup VLA on this laptop (README: A backup VLA on a laptop). In PowerShell, in this folder:
+# The VLA on this laptop, for the robot (README: The VLA on a laptop). In PowerShell, in this folder:
 #   powershell -ExecutionPolicy Bypass -File laptop.ps1 -Robot 192.168.1.50    start; only that robot may connect
 #   powershell -ExecutionPolicy Bypass -File laptop.ps1 -Stop                  stop, and close the firewall again
 # -Model Q3_K_S | Q3_K_L | Q4_K_M    -GpuLayers 30 (less video memory, slower)
 param([string]$Robot = '', [string]$Model = 'Q3_K_S', [int]$GpuLayers = 999, [switch]$Stop)
 
 Set-Location $PSScriptRoot
-$compose = 'compose.laptop.yaml'
+$compose = 'compose.yaml'
 $rule = 'LIMO backup VLA'
 
 # Windows asks for permission: only an administrator may change the firewall
@@ -60,5 +60,6 @@ $ip = (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.Net
     Select-Object -First 1).IPv4Address.IPAddress
 Write-Host ''
 Write-Host 'On the robot, in ~/limo_nav/source/limo_docker:'
-Write-Host "  sed -i '/^LIGHTNAV_BACKUP=/d' .env && echo LIGHTNAV_BACKUP=ws://${ip}:8051 >> .env && docker compose up -d limo"
+Write-Host "  sed -i '/^LIGHTNAV_URL=/d' .env && echo LIGHTNAV_URL=ws://${ip}:8051 >> .env && docker compose up -d limo"
+Write-Host 'Or put that address under Driving on the robot''s page.'
 Write-Host 'Keep the laptop awake and on the same network. Its address can change when it reconnects.'

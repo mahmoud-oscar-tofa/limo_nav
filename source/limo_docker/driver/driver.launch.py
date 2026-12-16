@@ -20,6 +20,9 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import Node
 
 LASER_POSE = os.environ.get('LIMO_LASER_POSE', '0.105 0 0.11 0 0 0')
+# limo_bringup's ydlidar.yaml says 115200, but the LIMO Pro's LiDAR talks at 230400 (the lab image's setting):
+# at 115200 it connects, then times out and gives up ("Device Failed")
+LIDAR_BAUD = int(os.environ.get('LIMO_LIDAR_BAUD', '230400'))
 
 
 def frame(parent, child, pose='0 0 0 0 0 0'):
@@ -37,7 +40,8 @@ def generate_launch_description():
             'port_name': os.environ.get('LIMO_BASE_PORT', 'ttyTHS0'),
             'odom_frame': 'odom', 'base_frame': 'base_footprint', 'pub_odom_tf': 'True'}.items()),
         Node(package='ydlidar_ros2_driver', executable='ydlidar_ros2_driver_node', name='ydlidar_ros2_driver_node',
-             output='screen', parameters=[lidar, {'frame_id': 'laser_link'}]),
+             output='screen', parameters=[lidar, {'frame_id': 'laser_link', 'baudrate': LIDAR_BAUD}],
+             respawn=True, respawn_delay=3.0),     # it exits when the LiDAR fails: try again
         frame('base_footprint', 'base_link'),
         frame('base_link', 'laser_link', LASER_POSE),
         frame('base_link', 'imu_link'),

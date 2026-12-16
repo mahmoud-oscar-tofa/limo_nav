@@ -15,7 +15,7 @@ phone / laptop ──HTTP :8000 (the only open port)──►  container "limo"
                                   container "limo_driver" (ros2-jazzy-limo image): base, LiDAR, IMU
                                   container "limo_camera": depth camera (Orbbec Dabai DC1)
                                   container "limo_discovery": Fast DDS discovery server
-  container "limo_vla" (LightNav-0 on the robot's GPU), or a GPU host ◄── ws ── vln_client (in "limo"), LIGHTNAV_URL
+  LightNav-0 on a laptop (vla/)        ◄── ws ── vln_client (in "limo"), LIGHTNAV_URL
 ```
 
 Only port 8000 is published. ROS 2 / DDS, the discovery server and the drivers talk on the
@@ -23,45 +23,36 @@ compose network `ros`, which is `internal` (nothing in or out of the robot); onl
 `ui` for its port and the LightNav-0 server. So laptop ROS tools (rviz, `ros2 topic`) do not see the
 robot any more, and UDP robot discovery is off: clients use the address (`--url`).
 
-### The VLA on the robot
+### The VLA on a laptop
 
-`setup.sh` also builds and starts LightNav-0 in the container `limo_vla` (`vla/`). The original needs 10 GB
-and vLLM, which does not exist for JetPack 5. Here llama.cpp runs a version quantized to about 3 bits
-(`Q3_K_L`, 2.4 GB, plus 0.8 GB for the vision part, which stays at 16 bits) on the robot's GPU; LightNav-0's own
-code does the rest, so the protocol is the same.
+LightNav-0 (the VLA) runs on a laptop with an NVIDIA GPU, not on the robot: the Orin Nano has too little memory next
+to SLAM, Nav2 and the detector. `vla/` holds the server: LightNav-0's own code with llama.cpp in place of vLLM, the
+model quantized to about 3 bits (`Q3_K_S`, 2.1 GB, plus 0.8 GB for the vision part). It speaks LightNav-0's
+protocol, so the robot connects as to `lightnav-serve`.
 
-- **First time:** about an hour of compiling, 16 GB of free disk and a 3.3 GB download into `data/models`.
-- **Memory:** it needs about 4.5 GB next to SLAM, Nav2 and the detector, which is tight in 8 GB. Swap helps:
-  `sudo fallocate -l 8G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile`
-  (on the NVMe, not an SD card). If memory runs out, the VLA is stopped first and the robot goes on
-  without it. `VLA_MODEL=Q3_K_S` in `.env` takes 0.35 GB less, `Q4_K_M` 0.3 GB more.
-- **Speed:** expect an answer every 2 to 4 s (an estimate, not measured), so it drives in short stretches.
-  `docker compose logs vla` shows the real times. `sudo nvpmodel -m 0 && sudo jetson_clocks` gives full speed.
-- **Leave it out:** `LIMO_VLA=off` in `.env`. **On a faster computer:** `LIGHTNAV_URL=ws://<gpu-host>:8051`.
+On the laptop (Docker Desktop, an NVIDIA GPU with 4 GB of video memory or more, 12 GB of free disk, the robot's
+network), in `source/limo_docker/vla`:
 
-Without an answer the mission drives the last metres to an object with Nav2 instead.
-
-### A backup VLA on a laptop
-
-When the VLA on the robot is not there or stops answering, the robot goes on with a second one by itself. Every new
-command tries the robot's own first. The laptop needs Docker Desktop, an NVIDIA GPU with 4 GB of video memory or more,
-12 GB of free disk, and the same network as the robot. In PowerShell, in `source/limo_docker/vla`:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File laptop.ps1 -Robot <robot-ip>
+```bash
+docker compose up -d --build      # the first time it downloads about 5 GB; nothing is compiled for long
+docker compose logs -f            # "answer 0: ..." = ready
 ```
 
-It builds and starts the server (no compiling, but about 5 GB to download the first time), opens port 8051 for the
-robot's address only, waits until the model answers, and prints the line for the robot's `.env` (`LIGHTNAV_BACKUP`).
-`laptop.ps1 -Stop` stops it.
+Then on the robot, in `.env`: `LIGHTNAV_URL=ws://<laptop-ip>:8051`, and `docker compose up -d limo` (or put the
+address under *Driving* on the page). In PowerShell, `powershell -ExecutionPolicy Bypass -File laptop.ps1 -Robot <robot-ip>`
+does all of it: starts the server, opens port 8051 in the firewall for the robot's address only, waits until the
+model answers and prints that line. `laptop.ps1 -Stop` stops it and closes the port again.
 
-- **No password:** LightNav-0's protocol has none. Whoever reaches port 8051 can use the model, so give `-Robot` and
-  do not open the port for everyone on a school network.
-- **Does the robot reach it?** On the robot: `timeout 3 bash -c '</dev/tcp/<laptop-ip>/8051' && echo reachable`. If not: another
-  address since the last time, a Windows rule that blocks Docker (*Windows Defender Firewall* → *Inbound Rules*), or
-  a Wi-Fi that keeps devices apart; a phone hotspot for both gets around the last one.
-- **Out of video memory:** `-GpuLayers 28` moves part of the model to the CPU, which is slower.
-- **Laptop first:** put its address under *Driving* on the page, or in `LIGHTNAV_URL`, instead.
+Settings in `vla/.env`: `VLA_MODEL` (`Q3_K_S`; `Q3_K_L`, `Q4_K_M` need more video memory and are more exact),
+`VLA_GPU_LAYERS` (`28` moves part of the model to the CPU: less video memory, slower), `VLA_PORT` (8051).
+
+- **No password:** LightNav-0's protocol has none. Whoever reaches port 8051 can use the model, so open it for the
+  robot only (`laptop.ps1 -Robot`), not for everyone on a school network.
+- **Does the robot reach it?** On the robot: `timeout 3 bash -c '</dev/tcp/<laptop-ip>/8051' && echo reachable`. If not:
+  another address since the last time, a Windows rule that blocks Docker (*Windows Defender Firewall* → *Inbound
+  Rules*), or a Wi-Fi that keeps devices apart; a phone hotspot for both gets around the last one.
+- **A second one:** `LIGHTNAV_BACKUP=ws://<other-pc>:8051` in the robot's `.env` is used when the first does not answer.
+- Without an answer the mission drives the last metres to an object with Nav2 instead.
 
 ## The web page
 
@@ -91,7 +82,7 @@ the robot stops. Everything is in `data/demos/`, with one line per pass in `pass
 **Explorer or VLA.** *Explorer* drives along the edges of the known map and past floor the camera has not
 seen. *VLA* gives LightNav-0 the words ("Find the red backpack, go to it and stop.") and lets it drive. If it
 does not answer, or ends somewhere else, the explorer takes over. Things YOLO has no class for ("fire
-extinguisher") always need the VLA. It runs on the robot (see *The VLA on the robot*), or on a faster computer:
+extinguisher") always need the VLA. It runs on a laptop (see *The VLA on a laptop*):
 give its address under *Driving* or as `LIGHTNAV_URL`.
 
 **Map.** It shows the points the LiDAR measured on the walls; no lines are drawn through them, so you can see how well
@@ -345,13 +336,12 @@ To change a job without rebuilding: `cp jobs.yaml data/`, edit `data/jobs.yaml`,
 | `LIMO_NAME` | hostname | the name laptops see |
 | `ROS_DOMAIN_ID` | 0 | must match the base driver |
 | `LIMO_PORT` | 8000 | the robot's one open port: app, API, STOP page |
-| `LIGHTNAV_URL` | `ws://vla:8051` on a Jetson | or `ws://<gpu-host>:8051` (lightnav-serve); empty = Nav2 does the final approach |
+| `LIGHTNAV_URL` | — | `ws://<laptop>:8051` (vla/, *The VLA on a laptop*); empty = Nav2 does the final approach |
 | `LIGHTNAV_BACKUP` | — | `ws://<laptop>:8051`: used when the VLA at `LIGHTNAV_URL` does not answer |
-| `LIMO_VLA` | — | `off`: do not build and run the VLA on the robot |
-| `VLA_MODEL` | `Q3_K_L` | `Q3_K_S` (least memory), `Q4_K_M` (most exact) |
 | `LIMO_DRIVER_IMAGE` | `ros2-jazzy-limo:20260929` | the image with the drivers |
 | `LIMO_LASER_POSE` | `0.105 0 0.11 0 0 0` | where the LiDAR sits: `base_link -> laser_link`, x y z (m) yaw pitch roll (rad) |
 | `LIMO_BASE_PORT` | `ttyTHS0` | the motor controller's serial port |
+| `LIMO_LIDAR_BAUD` | `230400` | the LiDAR's baud rate (`limo_bringup`'s 115200 times out on the LIMO Pro) |
 | `CAMERA_POSE` | `0.170 0 0.190 0 0 0` | where the camera sits: `base_footprint -> camera_link`, x y z (m) yaw pitch roll (rad) |
 | `CAMERA_TF` | `auto` | `auto`: that transform only if the robot's description has no `camera_link`; `on`, `off` |
 | `CAMERA_LAUNCH` | `dabai.launch.py` | Orbbec launch file (another Orbbec camera) |
@@ -425,7 +415,7 @@ stage, to export `yolo26n.onnx`; only the `.onnx` file (10 MB) goes into the rob
 
 Not run yet, neither on the robot nor in the simulation: the web page, the pushed streams, missions without
 a map, the VLA search, tagging, teleport detection, joining maps, the colours and the padding. Their unit tests
-are written but have not been run either. The VLA images (`vla/`) have not been run, the one for a laptop has not been built either.
+are written but have not been run either. The VLA image (`vla/`) has not been built or run.
 
 Camera: the driver at that commit compiles against Jazzy (checked on amd64) and `start.py` was run
 against it with a discovery server like here (TF, start, stop); the image itself and the camera on

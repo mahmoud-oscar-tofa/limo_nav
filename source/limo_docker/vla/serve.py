@@ -1,4 +1,4 @@
-"""LightNav-0 on the robot: lightnav-serve with llama.cpp in place of vLLM (which needs JetPack 6+ and 10 GB).
+"""LightNav-0 for the robot, on a laptop: lightnav-serve with llama.cpp in place of vLLM (which needs 10 GB).
 
   serve.py             download what is missing into /models, then serve ws://0.0.0.0:8051
   serve.py --download  only download (setup.sh does this, so the first start does not wait for it)
@@ -11,7 +11,7 @@ Quick because: 3-bit weights, a frame pair is looked at once (LightNav-0's cache
 the prompt that did not change since the last answer is not read again.
 
 VLA_GPU_LAYERS  how many of the 36 layers run on the GPU (all)
-VLA_MODEL  Q3_K_L (2.4 GB) | Q3_K_S (2.1 GB, the least memory) | Q4_K_M (2.7 GB, the most exact)
+VLA_MODEL  Q3_K_S (2.1 GB, the least memory) | Q3_K_L (2.4 GB) | Q4_K_M (2.7 GB, the most exact)
 """
 import ctypes
 import os

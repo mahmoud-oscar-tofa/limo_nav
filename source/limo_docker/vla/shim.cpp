@@ -39,7 +39,7 @@ void vla_free(Vla *v) {
 Vla *vla_load(const char *model, const char *mmproj, int n_ctx, int threads) {
     llama_log_set(log_problems, nullptr);
     mtmd_log_set(log_problems, nullptr);
-    // Dockerfile.laptop: llama.cpp's ready-made build has the GPU part in a file of its own
+    // Dockerfile: llama.cpp's ready-made build has the GPU part in a file of its own
     if (const char *folder = getenv("VLA_BACKENDS")) ggml_backend_load_all_from_path(folder);
     llama_backend_init();
     auto *v = new Vla;

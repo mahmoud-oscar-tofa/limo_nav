@@ -1,15 +1,16 @@
-# The backup VLA on a laptop with an NVIDIA GPU (README: A backup VLA on a laptop). laptop.ps1 does this and
-# more; by hand, in this folder:
-#   docker compose -f compose.laptop.yaml up -d --build      start / update
-#   docker compose -f compose.laptop.yaml logs -f            what it does
-#   docker compose -f compose.laptop.yaml down               stop
+# The VLA (LightNav-0) on a laptop with an NVIDIA GPU, for the robot (README: The VLA on a laptop). In this folder:
+#   docker compose up -d --build      start / update (the first time it downloads about 5 GB)
+#   docker compose logs -f            what it does; "answer 0: ..." = ready
+#   docker compose down               stop
+# Settings in a file .env next to this one (VLA_MODEL=..., VLA_GPU_LAYERS=..., VLA_PORT=...).
+# laptop.ps1 does the same, opens the firewall for the robot only and prints the line for the robot's .env.
 name: limo-vla-laptop
 
 services:
   vla:
     build:
       context: .
-      dockerfile: Dockerfile.laptop
+      dockerfile: Dockerfile
     image: limo_vla:laptop
     container_name: limo_vla_laptop
     gpus: all

@@ -223,8 +223,10 @@ class Relocalize(Node):
 
     def set_state(self, state, text):
         if (state, text) != (self.state, self.text):
-            level = self.get_logger().warn if state in ('lost', 'ambiguous') else self.get_logger().info
-            level(f'{state}: {text}')
+            if state in ('lost', 'ambiguous'):      # two lines: rclpy refuses two severities from one line
+                self.get_logger().warn(f'{state}: {text}')
+            else:
+                self.get_logger().info(f'{state}: {text}')
         self.state, self.text = state, text
         self.publish_status()
 

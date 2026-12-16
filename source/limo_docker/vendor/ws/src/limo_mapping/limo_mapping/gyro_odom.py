@@ -65,8 +65,12 @@ class GyroOdomNode(Node):
         t = Time.from_msg(msg.header.stamp).nanoseconds * 1e-9
         gyro_ok = self.last_imu is not None and abs(t - self.last_imu) < self.gyro_timeout
         if gyro_ok != self.gyro_ok:
-            (self.get_logger().info if gyro_ok else self.get_logger().warn)(
-                'heading from the gyro' if gyro_ok else 'no gyro: heading from the wheels')
+            # two calls: rclpy refuses a second severity from the same line ("Logger severity cannot be
+            # changed between calls"), and that error killed this node the first time the gyro went quiet
+            if gyro_ok:
+                self.get_logger().info('heading from the gyro')
+            else:
+                self.get_logger().warn('no gyro: heading from the wheels')
             self.gyro_ok = gyro_ok
         p, tw = msg.pose.pose, msg.twist.twist
         wheel = (p.position.x, p.position.y, yaw_of(p.orientation))

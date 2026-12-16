@@ -14,10 +14,7 @@ LiDAR's: "x y z yaw pitch roll" (m, rad).
 """
 import os
 
-from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import IncludeLaunchDescription
-from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import Node
 
 LASER_POSE = os.environ.get('LIMO_LASER_POSE', '0.105 0 0.11 0 0 0')
@@ -32,12 +29,14 @@ def frame(parent, child, pose='0 0 0 0 0 0'):
 
 
 def generate_launch_description():
-    base = os.path.join(get_package_share_directory('limo_base'), 'launch', 'limo_base.launch.py')
     lidar = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ydlidar.yaml')
     return LaunchDescription([
-        IncludeLaunchDescription(PythonLaunchDescriptionSource(base), launch_arguments={
-            'port_name': os.environ.get('LIMO_BASE_PORT', 'ttyTHS0'),
-            'odom_frame': 'odom', 'base_frame': 'base_footprint', 'pub_odom_tf': 'True'}.items()),
+        # the node itself, not limo_base.launch.py: that file differs between images (the lab's renames /odom
+        # to /wheel/odom), and every other container needs /odom
+        Node(package='limo_base', executable='limo_base', name='limo_base_node', output='screen', emulate_tty=True,
+             parameters=[{'port_name': os.environ.get('LIMO_BASE_PORT', 'ttyTHS0'), 'odom_frame': 'odom',
+                          'base_frame': 'base_footprint', 'odom_topic_name': 'odom', 'pub_odom_tf': True,
+                          'control_rate': 50, 'use_mcnamu': False}]),
         Node(package='ydlidar_ros2_driver', executable='ydlidar_ros2_driver_node', name='ydlidar_ros2_driver_node',
              output='screen', parameters=[lidar],
              respawn=True, respawn_delay=3.0),     # it exits when the LiDAR fails: try again

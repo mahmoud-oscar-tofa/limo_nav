@@ -21,7 +21,11 @@ import sys
 import time
 
 ORBBEC_VENDOR = '2bc5'
-LAUNCH_ARGS = ['enable_ir:=false', 'enable_point_cloud:=false', 'depth_registration:=false']
+# 15 frames a second, not 30: every frame goes uncompressed from this container to the others, which cost the
+# robot's processor as much as SLAM; the detector, depth_obstacles and the page use fewer anyway. CAMERA_ARGS
+# comes after these, so color_fps:=30 there still wins.
+LAUNCH_ARGS = ['enable_ir:=false', 'enable_point_cloud:=false', 'depth_registration:=false',
+               'color_fps:=15', 'depth_fps:=15']
 
 
 def say(text):

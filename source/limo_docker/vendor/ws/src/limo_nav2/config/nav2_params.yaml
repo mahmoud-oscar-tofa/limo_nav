@@ -248,13 +248,15 @@ planner_server:
     # direction, which needed use_rotate_to_heading.
     GridBased:
       plugin: "nav2_smac_planner::SmacPlannerHybrid"
-      downsample_costmap: false
-      downsampling_factor: 1
+      # searched on a 10 cm grid: four times fewer cells, a path in well under a second on the robot's busy
+      # processor instead of up to 3 s of standing still before every goal; the path is smoothed afterwards
+      downsample_costmap: true
+      downsampling_factor: 2
       tolerance: 0.3
       allow_unknown: true
       max_iterations: 1000000
       max_on_approach_iterations: 1000
-      max_planning_time: 3.0
+      max_planning_time: 1.5
       motion_model_for_search: "REEDS_SHEPP"
       angle_quantization_bins: 72
       analytic_expansion_ratio: 3.5

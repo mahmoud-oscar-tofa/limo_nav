@@ -60,7 +60,7 @@ from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, StaticTransformBroadcaster, TransformException, TransformListener
 
-from limo_mapping.relocalize_core import Verdict, global_search, local_search, scan_points
+from limo_mapping.relocalize_core import Verdict, global_search, local_search, scan_points, subsample
 from limo_mapping.sessions_core import (FAR, IDENTITY, FitCheck, JumpDetector, Layer, cloud_around, compose, invert,
                                         match_cloud, merge, model_of, moved, read_map, same_place, wall_direction)
 
@@ -107,7 +107,7 @@ class Sessions(Node):
         self.text = 'looking where the robot is on the saved map' if self.pieces else 'mapping from here'
         self.score = 0.0
         self.since = time.monotonic()       # ... this state
-        self.aligned = self.compared = 0.0  # when: align, try_join
+        self.aligned = self.compared = self.tuned = 0.0     # when: align, try_join, fine_tune
         self.ignore_until = 0.0             # maps slam_toolbox still sends from before a reset
         self.jump = None                    # time of the last scan before a jump, not handled yet
         self.detector = JumpDetector()
@@ -120,6 +120,7 @@ class Sessions(Node):
         self.tf_out = StaticTransformBroadcaster(self)
         self.map_pub = self.create_publisher(OccupancyGrid, '/map', LATCHED)
         self.status_pub = self.create_publisher(String, '/localization/status', LATCHED)
+        self.correction_pub = self.create_publisher(String, '/odom/correction', 10)
         self.sessions_pub = self.create_publisher(String, '/map/sessions', LATCHED)
         self.event_pub = self.create_publisher(String, '/map/event', 10)
         scans, checks, calls = (MutuallyExclusiveCallbackGroup(), MutuallyExclusiveCallbackGroup(),
@@ -207,11 +208,31 @@ class Sessions(Node):
         score, lost = self.check.update(self.live, pts, pose)
         if score is not None:
             self.score = score
+        if not lost and score is not None and score >= self.verdict.good:
+            self.fine_tune(pts, pose)
         if lost:
             near = self.check.near
             self.lose(self.check.trusted, f'what the LiDAR sees does not fit the map ({score:.2f}): looking up where it is',
                       hint=compose(self.at, (near.x, near.y, near.yaw)) if near else None)
         return not lost
+
+    def fine_tune(self, pts, pose):
+        """Every 2 s: does the scan fit the last map it fitted (FitCheck.trusted) better a few cm or a degree
+        or two away? Then the odometry has drifted by that much, which slam_toolbox's matching let pass: tell
+        gyro_odom (/odom/correction, in the robot's frame), which takes half of it back. Small errors no
+        longer add up, and the map is not moved, only the robot on it."""
+        if time.monotonic() - self.tuned < 2.0 or self.check.trusted is None or self.state not in ('localized', 'separate'):
+            return
+        self.tuned = time.monotonic()
+        model, pts = self.check.model(self.check.trusted), subsample(pts, 300)
+        now = model.score(pts, pose)
+        near = local_search(model, pts, pose, xy=0.15, xy_step=0.03, ang=math.radians(4), ang_step=math.radians(0.5))
+        if near.score < max(now + 0.03, self.verdict.good):
+            return                          # no clearly better place: noise, not drift
+        d = compose(invert(pose), (near.x, near.y, near.yaw))
+        if math.hypot(d[0], d[1]) > 0.2 or abs(d[2]) > math.radians(5):
+            return                          # that is no drift: FitCheck deals with it
+        self.correction_pub.publish(String(data=json.dumps({'dx': d[0], 'dy': d[1], 'dyaw': d[2]})))
 
     def open_map(self, path):
         """Change to the saved map at path, or ('') to an empty one, with everything still running."""

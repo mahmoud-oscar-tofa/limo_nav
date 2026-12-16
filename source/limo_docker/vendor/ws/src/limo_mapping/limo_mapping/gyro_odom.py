@@ -35,6 +35,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import Imu, LaserScan
+from std_msgs.msg import String
 from tf2_ros import Buffer, TransformBroadcaster, TransformException, TransformListener
 
 from limo_mapping.fusion import GyroCheck, GyroOdom, Slip, WallHeading, offset, wall_direction, wrap
@@ -74,6 +75,7 @@ class GyroOdomNode(Node):
         self.walls, self.scan, self.slam_yaw = WallHeading(), None, None
         self.create_subscription(LaserScan, '/scan', lambda m: setattr(self, 'scan', m), qos_profile_sensor_data)
         self.create_timer(1.0, self.follow_walls)
+        self.create_subscription(String, '/odom/correction', self.on_correction, 10)
         self.create_timer(30.0, self.save_slip)
         self.last_imu = None     # stamp (s) of the last gyro message
         self.rate = 0.0          # its turn rate (rad/s)
@@ -143,6 +145,15 @@ class GyroOdomNode(Node):
         q = t.transform.rotation
         return (t.transform.translation.x, t.transform.translation.y,
                 math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)))
+
+    def on_correction(self, msg):
+        """sessions found the scan fits the map better a little away: take half of it (the next check
+        sees the rest), so a wrong one can do little harm."""
+        try:
+            d = json.loads(msg.data)
+            self.est.nudge(0.5 * float(d['dx']), 0.5 * float(d['dy']), 0.5 * float(d['dyaw']))
+        except (ValueError, KeyError, TypeError):
+            pass
 
     def follow_walls(self):
         """Once a second: the heading against the room's walls (WallHeading)."""

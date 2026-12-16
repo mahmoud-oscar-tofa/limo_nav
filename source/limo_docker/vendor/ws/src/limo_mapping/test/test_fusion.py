@@ -88,6 +88,14 @@ def room_scan(turned):
     return pts
 
 
+def test_a_nudge_moves_the_pose_in_its_own_frame():
+    est = GyroOdom()
+    est.yaw = est.yaw_at_wheel = math.pi / 2                     # facing +y
+    est.nudge(0.1, 0.0, 0.02)                                     # 10 cm ahead, a little to the left
+    assert abs(est.x) < 1e-9 and abs(est.y - 0.1) < 1e-9 and abs(est.yaw - (math.pi / 2 + 0.02)) < 1e-9
+    assert est.yaw_at_wheel == est.yaw                            # not a turn for the slip learning
+
+
 def test_the_walls_give_the_heading_modulo_90_degrees():
     for turned in (0.0, 0.3, -0.6, 1.2):
         seen, strength = wall_direction(room_scan(turned))

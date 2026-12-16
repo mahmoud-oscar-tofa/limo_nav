@@ -50,15 +50,16 @@ import sys
 import time
 
 import rclpy
-from geometry_msgs.msg import PoseStamped
+from geometry_msgs.msg import PoseStamped, Twist, Vector3
 from lifecycle_msgs.srv import GetState
 from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
 from nav_msgs.msg import OccupancyGrid
 from rcl_interfaces.msg import Parameter, ParameterType
 from rcl_interfaces.srv import SetParameters
-from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.signals import SignalHandlerOptions
 from rclpy.time import Time
+from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Bool, Float32, String
 from tf2_ros import Buffer, TransformException, TransformListener
 
@@ -110,6 +111,11 @@ class Explorer:
         self.padding, self.min_gap = 0.0, 0.0
         self.looked_at = 0.0
         self.runlog = None          # RunLog of this mapping run, for the page's Results
+        self.scan = None            # the latest /scan, for creep()
+        n.create_subscription(LaserScan, '/scan', lambda m: setattr(self, 'scan', m), qos_profile_sensor_data)
+        # the lowest-priority input of twist_mux, Nav2's own: anything else (gamepad, pause, e-stop) wins, and
+        # the collision monitor still checks it
+        self.cmd_pub = n.create_publisher(Twist, '/nav/nav2_cmd_vel', 10)
         n.create_subscription(OccupancyGrid, '/map', self.on_map, LATCHED)
         n.create_subscription(Bool, '/safety/pause', lambda m: setattr(self, 'paused', m.data), LATCHED)
         n.create_subscription(String, '/localization/status', self.on_localization, LATCHED)
@@ -289,6 +295,34 @@ class Explorer:
         self.nav.driveOnHeading(dist=0.3, speed=0.1, time_allowance=10)
         return self.run_task(15)
 
+    def front_clear(self, distance=0.7, half_angle=math.radians(25)):
+        """Does the LiDAR see nothing closer than distance m within half_angle of straight ahead?"""
+        msg = self.scan
+        if msg is None:
+            return False
+        for i, r in enumerate(msg.ranges):
+            a = msg.angle_min + i * msg.angle_increment
+            if abs(a) <= half_angle and msg.range_min < r < distance:
+                return False
+        return True
+
+    def creep(self, until, seconds, speed=0.12):
+        """Drive slowly straight ahead while the way is clear, for at most `seconds` or until until():
+        the robot moves right away (and maps on the way) instead of standing while Nav2 starts. Stops
+        before anything within 0.7 m."""
+        end, moved, asked = time.monotonic() + seconds, False, 0.0
+        while time.monotonic() < end and not self.paused:
+            if time.monotonic() - asked > 0.5:       # until() may ask Nav2: not at every step of 0.1 s
+                asked = time.monotonic()
+                if until():
+                    break
+            go = self.front_clear()
+            self.cmd_pub.publish(Twist(linear=Vector3(x=speed if go else 0.0)))
+            moved = moved or go
+            rclpy.spin_once(self.nav, timeout_sec=0.1)
+        self.cmd_pub.publish(Twist())
+        return moved
+
     # -------------------------------------------------- exploring
 
     def near(self, x, y, distance):
@@ -309,6 +343,10 @@ class Explorer:
         say(f'explore ({self.mode}): frontiers from {self.min_frontier} m, at {self.speed} m/s, '
             f'at most {self.time_limit:.0f} s' + (', a full turn at every goal' if self.spin_at_goals else ''))
         client, told = self.nav.create_client(GetState, '/bt_navigator/get_state'), False
+        ready = lambda: nav_active(self.nav, client) and self.map is not None and self.pose() is not None  # noqa: E731
+        # moving at once: forward while the LiDAR shows free floor, mapping on the way, while Nav2 gets ready
+        if self.creep(ready, 4.0):
+            say('drove ahead while Nav2 got ready')
         while not nav_active(self.nav, client):
             if not told:
                 say('waiting until Nav2 is active')
@@ -323,9 +361,8 @@ class Explorer:
         if self.turn_in_place:
             say('turning once to see all around')
             self.turn_around()
-        else:
-            say('driving 0.3 m ahead onto the map')
-            self.step_ahead()
+        elif not self.creep(lambda: False, 2.5):
+            say('nothing free straight ahead: going for the first goal')
 
         goals = reached = failures = 0
         empty_since, complete = None, False

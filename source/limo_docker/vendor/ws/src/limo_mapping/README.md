@@ -112,6 +112,11 @@ sideways in every turn: in the sim the robot really turns about 72° when the wh
 wheel odometry is good at distance but not at heading, and slam_toolbox only corrects a small error
 per scan, so after one turn on the spot its pose was 75° off and every goal after that was wrong.
 
+**Drift against the map.** Every 2 s `sessions` checks whether the scan fits the last map it fitted better a few
+cm or a degree or two away (up to 20 cm and 5°). That is drift slam_toolbox let pass: it tells `gyro_odom`
+(`/odom/correction`), which takes half of it off the odometry. Only the robot moves, not the map, and the next
+check sees whatever is left.
+
 **The walls as a landmark.** Most rooms have walls at right angles. Once a second `gyro_odom` finds the
 direction of the walls in the scan (modulo 90°) and compares it with the room's on the map, learnt from the
 first ten scans with clear walls. A small part of the difference is taken off the heading, so the gyro's drift

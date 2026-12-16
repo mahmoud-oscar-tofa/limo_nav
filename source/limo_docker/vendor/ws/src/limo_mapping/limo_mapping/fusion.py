@@ -192,6 +192,14 @@ class GyroOdom:
         self.yaw_at_wheel = self.yaw
         self.still = still
 
+    def nudge(self, dx, dy, dyaw):
+        """Move the pose by (dx, dy) in its own frame and turn it by dyaw: a correction (scan against map),
+        not a motion of the robot."""
+        c, s = math.cos(self.yaw), math.sin(self.yaw)
+        self.x += c * dx - s * dy
+        self.y += s * dx + c * dy
+        self.turn(dyaw)
+
     def turn(self, by):
         """Correct the heading by `by` rad (walls): not a turn of the robot, so slip learning leaves it out."""
         self.yaw = wrap(self.yaw + by)

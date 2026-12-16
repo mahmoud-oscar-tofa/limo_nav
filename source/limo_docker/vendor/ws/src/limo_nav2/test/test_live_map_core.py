@@ -297,6 +297,9 @@ def test_scattered_returns_around_a_leg_are_an_obstacle():
             assert not live.clusters().any()                      # one return is no obstacle
     assert live.live()[g.cell(2.0, 2.0)] == 100
     assert live.virtual_only()[g.cell(2.0, 2.0)] == 100            # the controller avoids it too
+    robot = (2.1, 2.0)                                             # the robot stands there: never shut in
+    assert live.live(robot, robot_radius=0.2)[g.cell(2.0, 2.0)] == 0
+    assert live.virtual_only(robot=robot, robot_radius=0.2)[g.cell(2.0, 2.0)] == -1
     for _ in range(live.stray_decay * live.stray_max):             # nothing there any more: it fades
         live.add_scan(1.0, 2.0, angles, cast(empty, g, 1.0, 2.0, angles))
     assert not live.clusters().any()

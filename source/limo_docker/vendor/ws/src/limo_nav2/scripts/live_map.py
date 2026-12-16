@@ -338,8 +338,8 @@ class LiveMap(Node):
             robot = (t.x, t.y)
         except TransformException:
             robot = None
-        self.live_pub.publish(self.grid_msg(self.live.live(robot, push=self.push)))
-        self.virtual_pub.publish(self.grid_msg(self.live.virtual_only(self.push)))
+        self.live_pub.publish(self.grid_msg(self.live.live(robot, robot_radius=self.robot_radius, push=self.push)))
+        self.virtual_pub.publish(self.grid_msg(self.live.virtual_only(self.push, robot, self.robot_radius)))
         freed = int(self.live.freed().sum())
         added = int(self.live.added().sum())
         if abs(freed + added - self.freed_count) >= 5 or (freed + added == 0) != (self.freed_count == 0):

@@ -266,8 +266,9 @@ class LiveGrid:
         return not np.array_equal(before, self.low_cells())
 
     def free_robot(self, x, y, radius):
-        """Where the robot stands nothing else can: no low obstacle within radius of (x, y). (A wrong
-        mark under the robot would hold it for ever: every move collides.)"""
+        """Where the robot stands nothing else can: no low obstacle, no new obstacle and no scattered
+        return within radius of (x, y). (A wrong mark under the robot would hold it for ever: every move
+        collides, and Nav2 finds no path out.)"""
         if self.grid is None:
             return
         g = self.grid
@@ -278,7 +279,21 @@ class LiveGrid:
         r0, c0 = here
         rows, cols = np.ogrid[max(r0 - k, 0):min(r0 + k + 1, g.height), max(c0 - k, 0):min(c0 + k + 1, g.width)]
         near = (rows - r0) ** 2 + (cols - c0) ** 2 <= k * k
-        self.low[rows, cols] = np.where(near, 0, self.low[rows, cols])
+        for arr in (self.low, self.hits, self.stray):
+            arr[rows, cols] = np.where(near, 0, arr[rows, cols])
+
+    def around(self, robot, radius):
+        """Cells within radius m of robot (x, y) (bool array); none when robot is None."""
+        g = self.grid
+        mask = np.zeros((g.height, g.width), dtype=bool)
+        here = g.cell(*robot) if robot else None
+        if here is None:
+            return mask
+        k = int(math.ceil(radius / g.res))
+        r0, c0 = here
+        rows, cols = np.ogrid[max(r0 - k, 0):min(r0 + k + 1, g.height), max(c0 - k, 0):min(c0 + k + 1, g.width)]
+        mask[rows, cols] = (rows - r0) ** 2 + (cols - c0) ** 2 <= k * k
+        return mask
 
     def clear_low(self):
         n = int(self.low_cells().sum()) if self.grid is not None else 0
@@ -372,7 +387,8 @@ class LiveGrid:
         path may lead through it where the way around is much longer."""
         out = self.base.copy()
         out[self.freed()] = 0
-        out[self.added() | self.low_cells() | self.clusters()] = 100
+        # what the sensors added never where the robot stands: it would be shut in, with no path out
+        out[(self.added() | self.low_cells() | self.clusters()) & ~self.around(robot, robot_radius + 0.05)] = 100
         for r, c in self.virtual_cells():
             out[r, c] = 100
         out[self.thing_cells(robot)] = 100
@@ -407,15 +423,17 @@ class LiveGrid:
             mask[rows, cols] |= disc
         return mask
 
-    def virtual_only(self, push=False):
+    def virtual_only(self, push=False, robot=None, robot_radius=0.2):
         """Unknown everywhere except what the LiDAR cannot see, the virtual walls and the low obstacles
         (for the local costmap's static layer). push: fixed() instead; the local costmap's obstacle
-        layer is off then, so this is all the controller brakes for."""
+        layer is off then, so this is all the controller brakes for. Nothing within robot_radius of
+        robot (x, y): backing up and turning would collide with it."""
         out = np.full((self.grid.height, self.grid.width), -1, dtype=np.int8)
         if push:
             out[self.fixed()] = 100
             return out
-        out[self.low_cells() | self.clusters()] = 100       # the obstacle layer clears legs between scans
+        # the obstacle layer clears legs between scans: the clusters stay here
+        out[(self.low_cells() | self.clusters()) & ~self.around(robot, robot_radius + 0.05)] = 100
         for r, c in self.virtual_cells():
             out[r, c] = 100
         return out

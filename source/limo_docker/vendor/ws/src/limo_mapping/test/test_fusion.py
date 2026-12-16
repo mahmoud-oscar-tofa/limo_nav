@@ -1,6 +1,6 @@
 import math
 
-from limo_mapping.fusion import GyroOdom, offset
+from limo_mapping.fusion import GyroCheck, GyroOdom, offset
 
 
 def compose(a, b):
@@ -46,6 +46,16 @@ def test_turned_by_hand_while_the_wheels_stand_still():
     for _ in range(100):
         est.gyro(0.8, 0.01)
     assert abs(est.yaw - 0.8) < 1e-6 and est.bias == 0.0
+
+
+def test_a_gyro_that_disagrees_with_the_wheels_is_not_believed():
+    for gyro_per_wheel, believed in ((0.8, True), (-0.8, False), (57.3 * 0.8, False), (0.05, False)):
+        check = GyroCheck()
+        assert check.believable()                   # nothing to compare yet
+        for _ in range(40):
+            check.add(gyro_per_wheel * 0.6, 0.6)    # turning at 0.6 rad/s by the wheels
+            check.add(5.0, 0.0)                     # driving straight says nothing
+        assert check.believable() is believed
 
 
 def test_falls_back_to_wheel_heading_without_gyro():

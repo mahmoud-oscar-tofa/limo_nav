@@ -5,6 +5,8 @@ the wheels say 90 degrees, the robot really turned about 70. Wheel odometry is g
 only its heading is replaced by the integrated gyro.
 """
 import math
+from collections import deque
+from statistics import median
 
 
 def wrap(angle):
@@ -16,6 +18,29 @@ def body_delta(prev, cur):
     dx, dy = cur[0] - prev[0], cur[1] - prev[1]
     c, s = math.cos(prev[2]), math.sin(prev[2])
     return c * dx + s * dy, -s * dx + c * dy
+
+
+class GyroCheck:
+    """Does the gyro measure turns the way the wheels do? It does when gyro rate / wheel rate is about
+    0.5 to 1.1 while turning (the wheels slip, so the gyro says less). A driver that reports degrees per
+    second (57 times too much) or the other sign would turn the map against the LiDAR on every turn:
+    then the wheel heading is better, until the gyro agrees again."""
+
+    def __init__(self, min_turn=0.3, samples=30, low=0.3, high=1.6):
+        self.min_turn, self.low, self.high = min_turn, low, high
+        self.ratios = deque(maxlen=samples)
+
+    def add(self, gyro, wheel):
+        """Rates (rad/s) at about the same time."""
+        if abs(wheel) >= self.min_turn:
+            self.ratios.append(gyro / wheel)
+
+    def ratio(self):
+        return median(self.ratios) if len(self.ratios) >= self.ratios.maxlen // 2 else None
+
+    def believable(self):
+        r = self.ratio()
+        return r is None or self.low <= r <= self.high
 
 
 def offset(fused, wheel):

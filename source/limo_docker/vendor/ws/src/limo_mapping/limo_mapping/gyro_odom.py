@@ -8,7 +8,9 @@ nothing there has to change. This node adds a frame above it:
 
 slam_toolbox and the Nav2 costmaps and behaviours use odom_fused, so a turn on the spot is measured
 by the gyro instead of the wheels, which slip. Without a gyro (no message for gyro_timeout s) it falls
-back to the wheel heading, and odom_fused is then just odom.
+back to the wheel heading, and odom_fused is then just odom. So it does when the gyro does not agree
+with the wheels on turns (fusion.GyroCheck: another driver's IMU in degrees, or turned over): the map
+then turned against the LiDAR whenever the robot turned.
 
   ros2 run limo_mapping gyro_odom --ros-args -p imu_topic:=/imu
 """
@@ -24,7 +26,7 @@ from rclpy.time import Time
 from sensor_msgs.msg import Imu
 from tf2_ros import TransformBroadcaster
 
-from limo_mapping.fusion import GyroOdom, offset
+from limo_mapping.fusion import GyroCheck, GyroOdom, offset
 
 STILL = 0.005   # m/s and rad/s: below this the wheels count as standing still
 
@@ -49,7 +51,9 @@ class GyroOdomNode(Node):
         self.odom_frame, self.fused_frame, self.gyro_timeout = p('odom_frame'), p('fused_frame'), p('gyro_timeout')
         self.est = GyroOdom()
         self.last_imu = None     # stamp (s) of the last gyro message
+        self.rate = 0.0          # its turn rate (rad/s)
         self.gyro_ok = False
+        self.check, self.believed = GyroCheck(), True
         self.tf = TransformBroadcaster(self)
         self.pub = self.create_publisher(Odometry, '/odom_fused', 10)
         self.create_subscription(Imu, p('imu_topic'), self.on_imu, qos_profile_sensor_data)
@@ -57,13 +61,24 @@ class GyroOdomNode(Node):
 
     def on_imu(self, msg):
         t = Time.from_msg(msg.header.stamp).nanoseconds * 1e-9
-        if self.last_imu is not None and 0.0 < t - self.last_imu < self.gyro_timeout:
+        # not believed: the wheels give the heading, the gyro must not turn it as well
+        if self.believed and self.last_imu is not None and 0.0 < t - self.last_imu < self.gyro_timeout:
             self.est.gyro(msg.angular_velocity.z, t - self.last_imu)
-        self.last_imu = t
+        self.last_imu, self.rate = t, msg.angular_velocity.z
 
     def on_odom(self, msg):
         t = Time.from_msg(msg.header.stamp).nanoseconds * 1e-9
-        gyro_ok = self.last_imu is not None and abs(t - self.last_imu) < self.gyro_timeout
+        fresh = self.last_imu is not None and abs(t - self.last_imu) < self.gyro_timeout
+        if fresh:
+            self.check.add(self.rate, msg.twist.twist.angular.z)
+        if self.check.believable() != self.believed:
+            self.believed = self.check.believable()
+            if self.believed:
+                self.get_logger().info('the gyro agrees with the wheels again')
+            else:
+                self.get_logger().error(f'the gyro measures {self.check.ratio():.2f} times the turn of the wheels '
+                                        '(about 0.8 is right): wrong units or sign in the IMU driver, using the wheels')
+        gyro_ok = fresh and self.believed
         if gyro_ok != self.gyro_ok:
             # two calls: rclpy refuses a second severity from the same line ("Logger severity cannot be
             # changed between calls"), and that error killed this node the first time the gyro went quiet

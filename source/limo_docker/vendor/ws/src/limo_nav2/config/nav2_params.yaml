@@ -250,9 +250,9 @@ planner_server:
     # endlessly. Reverses only over mapped floor (allow_unknown false): the LiDAR sees only ahead.
     GridBased:
       plugin: "nav2_smac_planner::SmacPlannerHybrid"
-      # searched on a 10 cm grid: four times fewer cells, a path in well under a second on the robot's busy
-      # processor; the path is smoothed afterwards
-      downsample_costmap: true
+      # searched on the full 5 cm grid: Nav2's 10 cm copy kept its first size while the live map grew, so
+      # every goal (and later the robot itself) was "outside bounds"
+      downsample_costmap: false        # the downsampled copy kept its old size when the live map grew: "outside bounds"
       downsampling_factor: 2
       tolerance: 0.3
       # only through mapped floor: what is behind the robot is unknown to its LiDAR, and a reverse into it would

@@ -173,7 +173,7 @@ class MissionControl:
         self.rejected = []                     # (node time, (x, y)) checked there in vain
         self.confirmed = False                 # find: the target was seen where the robot goes
         self.guide = False                     # find: lead the person to it (back to them, then guide)
-        self.run = None                        # RunLog of the running mission, for the page's Results
+        self.record = None                        # RunLog of the running mission, for the page's Results
         self.waits = 0                         # times the robot waited for the person while leading
 
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -264,22 +264,22 @@ class MissionControl:
             out.update(object=self.found.get('id'), x=round(self.found['x'], 2), y=round(self.found['y'], 2))
         self.result = json.dumps(out)
         self.result_pub.publish(String(data=self.result))
-        if self.run is not None:
+        if self.record is not None:
             found = {k: out[k] for k in ('x', 'y') if k in out}
-            path = save_run(self.run.finish(result, reason, found=found, waits=self.waits))
+            path = save_run(self.record.finish(result, reason, found=found, waits=self.waits))
             if path:
                 self.log(f'run saved: {path}')
-            self.run = None
+            self.record = None
 
     def _record(self):
         """Twice a second while a mission runs: where the robot is (and how far the person is, leading)."""
-        if self.run is None:
+        if self.record is None:
             return
         try:                    # not robot_pose(): that spins, and this is a timer
             t = self.tf.lookup_transform(self.p('map_frame'), self.p('base_frame'), Time()).transform
         except TransformException:
             return
-        self.run.sample(t.translation.x, t.translation.y, self.user_distance() if self.guide else None)
+        self.record.sample(t.translation.x, t.translation.y, self.user_distance() if self.guide else None)
 
     def _on_target_class(self, msg):
         cls = msg.data.strip()
@@ -591,8 +591,8 @@ class MissionControl:
             if nxt != self.state:
                 self.log(f'{self.state} -> {nxt}')
                 self.state = nxt
-                if self.run is not None:
-                    self.run.event(nxt)
+                if self.record is not None:
+                    self.record.event(nxt)
                 if nxt == 'ARRIVED':
                     self.deadline = None
                     self._end('FOUND' if self.goto is None and self.home else nxt)
@@ -630,7 +630,7 @@ class MissionControl:
         # lead: find it, come back to the person and guide them there ("take me to the chair")
         self.guide = request['kind'] == 'find' and bool(request.get('guide', self.p('guide_user')))
         kind = 'lead' if self.guide else request['kind']
-        self.run = RunLog(kind, request.get('class') or '', clock=self.now) if kind != 'home' else None
+        self.record = RunLog(kind, request.get('class') or '', clock=self.now) if kind != 'home' else None
         self.waits = 0
         self.objective_pub.publish(String(data=json.dumps(
             {'kind': request['kind'], 'target': request.get('class') or '', 'color': self.color})))

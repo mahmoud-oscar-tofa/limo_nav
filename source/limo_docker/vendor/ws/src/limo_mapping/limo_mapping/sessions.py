@@ -107,7 +107,7 @@ class Sessions(Node):
         self.text = 'looking where the robot is on the saved map' if self.pieces else 'mapping from here'
         self.score = 0.0
         self.since = time.monotonic()       # ... this state
-        self.aligned = self.compared = self.tuned = 0.0     # when: align, try_join, fine_tune
+        self.aligned = self.compared = self.tuned = self.widened = 0.0     # when: align, try_join, fine_tune
         self.ignore_until = 0.0             # maps slam_toolbox still sends from before a reset
         self.jump = None                    # time of the last scan before a jump, not handled yet
         self.detector = JumpDetector()
@@ -226,12 +226,24 @@ class Sessions(Node):
         self.tuned = time.monotonic()
         model, pts = self.check.model(self.check.trusted), subsample(pts, 300)
         now = model.score(pts, pose)
-        near = local_search(model, pts, pose, xy=0.15, xy_step=0.03, ang=math.radians(4), ang_step=math.radians(0.5))
-        if near.score < max(now + 0.03, self.verdict.good):
+        # every 15 s a wider look (40 cm, 12 deg): drift that grew past the small search, before FitCheck calls it
+        # lost. It has to fit clearly better there, as a wrong place nearby may fit about as well
+        wide = time.monotonic() - self.widened >= 15.0
+        if wide:
+            self.widened = time.monotonic()
+            near = local_search(model, pts, pose, xy=0.4, xy_step=0.05, ang=math.radians(12), ang_step=math.radians(1))
+            need, reach, turn = 0.08, 0.5, math.radians(15)
+        else:
+            near = local_search(model, pts, pose, xy=0.15, xy_step=0.03, ang=math.radians(4), ang_step=math.radians(0.5))
+            need, reach, turn = 0.03, 0.2, math.radians(5)
+        if near.score < max(now + need, self.verdict.good):
             return                          # no clearly better place: noise, not drift
         d = compose(invert(pose), (near.x, near.y, near.yaw))
-        if math.hypot(d[0], d[1]) > 0.2 or abs(d[2]) > math.radians(5):
+        if math.hypot(d[0], d[1]) > reach or abs(d[2]) > turn:
             return                          # that is no drift: FitCheck deals with it
+        if wide:
+            self.get_logger().info(f'drift of {math.hypot(d[0], d[1]):.2f} m, {math.degrees(d[2]):.1f} deg found '
+                                   f'(fits {now:.2f} -> {near.score:.2f}): correcting')
         self.correction_pub.publish(String(data=json.dumps({'dx': d[0], 'dy': d[1], 'dyaw': d[2]})))
 
     def open_map(self, path):

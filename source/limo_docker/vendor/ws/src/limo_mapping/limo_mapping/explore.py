@@ -13,16 +13,14 @@ goes on from there.
                                                              stops after time_limit; then back
 
 Needs mapping.launch.py (slam_toolbox, map -> base_link) and Nav2 (navigate_to_pose, spin). The
-LiDAR only sees forward (-110° to +110°). It does not turn on the spot (turn_in_place false): the
-LIMO's wheels scrub, it barely turns, and the map smears (walls twice at different angles). It
-drives 0.3 m ahead at the start, onto what the LiDAR sees, and Nav2 (Smac Hybrid-A*) drives arcs
-to each frontier, so the LiDAR sweeps the room on the way. Goals the robot cannot reach (Nav2
-fails, no progress within goal_timeout, or it got no closer within stuck_time: going back and forth
-in front of something) are left out from then on; when it got stuck it backs up 0.25 m, slowly:
-along the track it has just driven, the only place behind it that it knows is free.
-With turn_in_place true it turns once at the start, a full circle at every goal in full mode and
-half a circle when stuck, as before. A pause (/safety/pause, limo_server
-pause()) cancels the current goal; after it, the next frontier is chosen again.
+LiDAR only sees forward (-110° to +110°), so it turns on the spot (turn_in_place, true): once after it
+has driven a little at the start, and every look_around_every s while mapping. A look all around lets SLAM
+and the localization check the map and its place against every wall at once, which takes out the drift
+that builds up while it only looks ahead. Nav2 (Smac 2D) plans a path in any direction; the robot turns to
+face it and never reverses. Goals the robot cannot reach (Nav2 fails, no progress within goal_timeout, or
+it got no closer within stuck_time) are left out from then on; when it got stuck it turns half a circle,
+or (turn_in_place false) backs up 0.25 m, but only over floor the map shows free.
+A pause (/safety/pause, limo_server pause()) cancels the current goal; after it, the next frontier is chosen again.
 
 It does not stop between goals: the next one is sent while it still drives to the last.
 A frontier that is still there after the robot stood in front of it (glass, a black surface, beyond
@@ -41,7 +39,8 @@ Parameters (-1 = the mode's default):
   views           after the frontiers, also drive to floor the camera has not seen (false: it stops
                   as soon as the room is closed)
   return_home     drive back to where it started (true)
-  turn_in_place   turn on the spot to look around (false)
+  turn_in_place   turn on the spot to look around (true; false: the LIMO's wheels scrub too much on this floor)
+  look_around_every  s between two looks all around while mapping (90; 0: never)
 """
 import json
 import math
@@ -71,7 +70,7 @@ from limo_mapping.scout import Scout
 from limo_mapping.sessions_core import part_of
 
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
-DEFAULTS = {'full': {'min_frontier': 0.3, 'time_limit': 1800.0, 'speed': 0.5, 'spin_at_goals': True, 'min_view': 0.6},
+DEFAULTS = {'full': {'min_frontier': 0.3, 'time_limit': 1800.0, 'speed': 0.5, 'spin_at_goals': False, 'min_view': 0.6},
             'fast': {'min_frontier': 0.8, 'time_limit': 300.0, 'speed': 0.5, 'spin_at_goals': False, 'min_view': 1.5}}
 NORMAL_SPEED = 0.5      # Nav2's speed for everything else (limo_nav2 nav2_params.yaml)
 
@@ -99,7 +98,9 @@ class Explorer:
         self.stuck_time = p('stuck_time', 10.0)
         self.stuck_distance = p('stuck_distance', 0.15)
         self.return_home = p('return_home', True)
-        self.turn_in_place = p('turn_in_place', False)
+        self.turn_in_place = p('turn_in_place', True)
+        self.look_around_every = p('look_around_every', 90.0)
+        self.looked_around = time.monotonic()
         self.spin_at_goals = d['spin_at_goals'] and self.turn_in_place
 
         self.map = None
@@ -282,12 +283,23 @@ class Explorer:
             return
         say('   stuck: turning half a circle on the spot')
         self.nav.spin(spin_dist=math.pi, time_allowance=30)
-        if self.run_task(40) == 'failed':
-            say('   cannot turn here: backing up 0.15 m the way it came, then turning')
+        if self.run_task(40) == 'failed' and self.free_behind(0.15):
+            say('   cannot turn here: backing up 0.15 m over mapped floor, then turning')
             self.nav.backup(backup_dist=0.15, backup_speed=0.08, time_allowance=10)
             self.run_task(15)
             self.nav.spin(spin_dist=math.pi, time_allowance=30)
             self.run_task(40)
+
+    def look_around(self):
+        """Now and then a full turn on the spot: SLAM and the localization see every wall at once and correct
+        the drift that built up while the LiDAR only looked ahead."""
+        if not self.turn_in_place or self.look_around_every <= 0 or \
+                time.monotonic() - self.looked_around < self.look_around_every:
+            return
+        say('   turning once on the spot: a look all around to check the map and its place')
+        self.cancel()
+        self.turn_around()
+        self.looked_around = time.monotonic()
 
     def turn_around(self):
         self.nav.spin(spin_dist=2 * math.pi, time_allowance=60)
@@ -377,11 +389,12 @@ class Explorer:
         self.runlog = RunLog('mapping', self.mode, clock=self.now)
         area0 = self.grid().known_area()
         self.set_speed(self.speed)
+        if not self.creep(lambda: False, 2.5) and not self.turn_in_place:
+            say('nothing free straight ahead: going for the first goal')
         if self.turn_in_place:
             say('turning once to see all around')
             self.turn_around()
-        elif not self.creep(lambda: False, 2.5):
-            say('nothing free straight ahead: going for the first goal')
+            self.looked_around = time.monotonic()
 
         goals = reached = failures = 0
         empty_since, complete = None, False
@@ -431,6 +444,8 @@ class Explorer:
                     self.scout.reached(f)
                     if self.spin_at_goals:
                         self.turn_around()
+                        self.looked_around = time.monotonic()
+                self.look_around()
                 say(f'   {"revealed on the way" if outcome == "early" else outcome}; '
                     f'{self.grid().known_area():.1f} m² known, '
                     f'{100 * self.scout.seen_share(self.grid()):.0f} % of the floor seen by the camera')

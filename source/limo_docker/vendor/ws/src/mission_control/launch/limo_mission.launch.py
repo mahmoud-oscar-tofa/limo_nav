@@ -3,9 +3,9 @@
 safety (twist_mux + collision monitor + stall guard), teleop, slam_toolbox (localization on a saved
 map, with relocalize checking the pose against it; or mapping when no map is given), Nav2 with the
 live map, LightNav-0's robot side (vln_client + vln_mpc + the LIMO adapter; lightnav_server_url, env
-LIGHTNAV_URL), user tracking (O5), speech commands (Moonshine, speech:=true) and mission control.
-A package that is not installed is left out (the mission then uses its fallbacks: the Nav2 approach
-without LightNav-0, typed commands without speech).
+LIGHTNAV_URL), user tracking (O5) and mission control. Commands come from the page, the app and the API
+(typed); there is no speech recognition. A package that is not installed is left out (the mission then
+uses its fallbacks: the Nav2 approach without LightNav-0).
 
   ros2 launch mission_control limo_mission.launch.py map:=/path/to/test_area          # robot
   ros2 launch mission_control limo_mission.launch.py use_sim_time:=true joy:=false \\
@@ -17,7 +17,7 @@ map: the path of a saved map without extension. Three cases:
 - empty, or called "new": map from nothing. Missions work all the same, they explore on their own.
 
 stack:=false starts only what missions need on top of a running `mapping` or `localization` job
-(LightNav-0, user tracking, speech, mission control), so find also works in the middle of mapping.
+(LightNav-0, user tracking, mission control), so find also works in the middle of mapping.
 
 Object detection / localization run as their own job (they also run while mapping).
 """
@@ -75,8 +75,7 @@ def setup(context):
         optional.append(include('limo_vln_adapter', 'adapter.launch.py', use_sim_time=sim))
     if arg('user_tracking') == 'true' and installed('user_tracking'):
         optional.append(include('user_tracking', 'user_tracking.launch.py', use_sim_time=sim))
-    if arg('speech') == 'true' and installed('speech_command'):
-        optional.append(include('speech_command', 'speech.launch.py'))
+
     stack = [
         include('limo_safety', 'safety.launch.py', use_sim_time=sim),
         include('limo_teleop', 'teleop.launch.py', joy=arg('joy'), use_sim_time=sim),
@@ -106,7 +105,7 @@ def generate_launch_description():
         DeclareLaunchArgument('search_points', default_value='', description='Search points yaml; none = explore; empty = <map>.search_points.yaml if there is one'),
         DeclareLaunchArgument('lightnav_server_url', default_value=os.environ.get('LIGHTNAV_URL', ''),
                               description='lightnav-serve WebSocket (ws://gpu-host:8051); empty = Nav2 approach'),
-        DeclareLaunchArgument('speech', default_value='false', description='true: listen on the microphone (Moonshine)'),
+
         DeclareLaunchArgument('lightnav', default_value='true', description='false: only the VLN adapter (the sim\'s fake_vln)'),
         DeclareLaunchArgument('user_tracking', default_value='true', description='false: /user/distance comes from elsewhere (the sim\'s fake_user)'),
         OpaqueFunction(function=setup),

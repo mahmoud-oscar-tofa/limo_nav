@@ -46,16 +46,6 @@ ENV LIMO_MODELS=/opt/limo/models
 RUN pip install --no-cache-dir --break-system-packages "casadi>=3.7,<4" \
     || echo "WARNING: casadi not installed, the LightNav-0 approach will not run (Nav2 approach instead)"
 
-# Speech commands: Moonshine Streaming Tiny on the CPU (PyTorch CPU + transformers), its weights
-# downloaded into the image so the robot needs no internet. Optional like YOLO26: without it the
-# app's typed commands still work.
-ARG SPEECH_MODEL=moonshine-ai/moonshine-streaming-tiny
-ENV HF_HOME=/opt/limo/hf
-RUN (pip install --no-cache-dir --break-system-packages torch --index-url https://download.pytorch.org/whl/cpu \
-     && pip install --no-cache-dir --break-system-packages "transformers==5.27.1" \
-     && python3 -c "from transformers import AutoProcessor, MoonshineStreamingForConditionalGeneration as M; \
-AutoProcessor.from_pretrained('${SPEECH_MODEL}'); M.from_pretrained('${SPEECH_MODEL}')") \
-    || echo "WARNING: Moonshine not installed, speech commands will not run (typed commands still do)"
 
 # The connector server's dependencies (from its pyproject.toml), without its code
 COPY vendor/server/pyproject.toml /tmp/server/pyproject.toml

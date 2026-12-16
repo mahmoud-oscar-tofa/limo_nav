@@ -15,7 +15,7 @@ REF=origin
 [ "${1:-}" = --ref ] && REF=$2
 
 PACKAGES=(limo_safety limo_mapping limo_nav2 limo_teleop limo_vln_adapter target_search mission_control
-          object_detection object_localization user_tracking speech_command lightnav_robot demo_recording)
+          object_detection object_localization user_tracking lightnav_robot demo_recording)
 # the connector server, under its old or new branch and folder name (onboard -> connector rename)
 SERVERS=(source-connector-server:source/connector/server source-connector-server:source/onboard/server
          source-onboard-server:source/connector/server source-onboard-server:source/onboard/server)

@@ -62,8 +62,8 @@ pushed over WebSockets, and a slow Wi-Fi gives fewer frames, not older ones.
 
 **Find something.** Type `find the red backpack` and press **Send**. No map is needed:
 
-1. The job `robot` starts with the container, on an empty map, and stays up: SLAM, Nav2, the detector, the
-   speech model and mission control are loaded before anyone asks. After a boot that takes a few minutes at most; a
+1. The job `robot` starts with the container, on an empty map, and stays up: SLAM, Nav2, the detector and
+   mission control are loaded before anyone asks. After a boot that takes a few minutes at most; a
    command sent meanwhile waits. `setup.sh` ends when missions are ready.
 2. One that fits and is on the map already is checked first. Otherwise the robot explores, mapping on the way.
 3. The first object that fits (class and colour) gets a tag on the map, and the robot drives back to where it
@@ -82,7 +82,7 @@ table of every run, and a button to run it again. The robot records each run its
    distance driven. It ends by itself once no open edge is left, and drives back to the start.
 2. **Finding an object** (**Find**, or "find the red backpack"): found or not, the time to find it and come back,
    where it was.
-3. **Leading a person** (**Take me there**, or "take me to the chair", also spoken): it finds the object, comes back to
+3. **Leading a person** (**Take me there**, or type "take me to the chair"): it finds the object, comes back to
    you and leads you there at walking pace. The graph shows your distance behind the robot: above 1.5 m it waits,
    within 1 m it goes on. Needs the LiDAR to see your legs behind it.
 
@@ -329,7 +329,7 @@ by STOP and by the watchdog.
 | `test_nav`, `test_return` | task | T5 goals from `data/goals.yaml`; T9 out to a random object (or a goal) and back to the start |
 | `test_obstacles` | task | a box that is taken away (the map must follow), a board and a stick lower than the LiDAR (marked by the depth camera, or after a bump) |
 | `mission` | task | the whole system (replaces safety, teleop, SLAM while it runs) |
-| `robot` | stack, autostart | everything for the page and the app, on a saved map (`map`) or without one (`map=new`): safety, localization, Nav2, detection with the saved objects, LightNav-0 client, user tracking, speech (`speech=false` to leave it out), mission control |
+| `robot` | stack, autostart | everything for the page and the app, on a saved map (`map`) or without one (`map=new`): safety, localization, Nav2, detection with the saved objects, LightNav-0 client, user tracking, mission control |
 | `collect_point` | task | LightNav-0 training data of one point (**Collect data** on the page): drives up to `x`, `y` `angles` x `rounds` times, each time from another side, saving `rate` frames per second and the positions in `data/demos/` |
 | `collect` | task | LightNav-0 training data (the app's **Record**): frames and positions while the robot heads for `target`. `mode=mission`: it drives itself. `mode=manual`: you drive, then halt the job. Saved in `data/demos/` |
 | `test_units` | task | every unit test suite (`suite=all`, or one suite's name); nothing moves |

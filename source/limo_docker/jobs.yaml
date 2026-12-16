@@ -7,7 +7,7 @@
 #       halts it, and so does the watchdog when no laptop has been watching for `watchdog` s.
 # needs: refused unless these run. replaces: these are stopped first (the autostart ones come back
 #        when this job ends). provides: jobs whose work this one does too (for `needs`).
-# autostart: starts with the server. `robot` does, so that SLAM, Nav2, the detector and speech are up
+# autostart: starts with the server. `robot` does, so that SLAM, Nav2 and the detector are up
 #        before anyone asks for something; safety, teleop and objects are in it, and only run by
 #        themselves while a job that replaced robot does.
 # cmd: one command, or a list that runs side by side (when one part ends, the rest is stopped).
@@ -145,11 +145,11 @@ jobs:
     autostart: true
     replaces: [safety, teleop, mapping, localization, brain, mission, objects]
     provides: [safety, teleop, objects, brain]
-    doc: "the robot for the app: everything (safety, SLAM, Nav2, LightNav-0, user tracking, speech, mission, objects); map=new: no map needed, it maps while it searches"
-    params: {map: new, speech: "true", model: yolo26n.onnx}
+    doc: "the robot for the app: everything (safety, SLAM, Nav2, LightNav-0, user tracking, mission, objects); map=new: no map needed, it maps while it searches"
+    params: {map: new, model: yolo26n.onnx}
     # objects as in the objects job, but starting with the objects saved with the map
     cmd:
-      - ros2 launch mission_control limo_mission.launch.py map:=/data/maps/{map} speech:={speech}
+      - ros2 launch mission_control limo_mission.launch.py map:=/data/maps/{map}
       - ros2 launch object_detection detection.launch.py model:={model} max_rate:=2 threads:=1
       - ros2 launch object_localization localization.launch.py objects_file:=/data/maps/{map}.objects.yaml
 

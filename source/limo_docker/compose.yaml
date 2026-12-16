@@ -140,7 +140,7 @@ services:
     volumes:
       - ./data:/data                           # maps (+ map edits), goals, results, your own jobs.yaml
       - /dev/input:/dev/input                  # gamepad (limo_teleop), if one is plugged in
-      - /dev/snd:/dev/snd                      # microphone and speaker: speech commands and mission sounds
+      - /dev/snd:/dev/snd                      # speaker: the mission's sounds
     group_add: [audio]
     device_cgroup_rules:
       - "c 13:* rmw"                           # input devices, also ones plugged in after the start

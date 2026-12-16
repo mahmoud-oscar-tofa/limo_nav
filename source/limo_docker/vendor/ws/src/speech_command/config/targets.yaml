@@ -1,8 +1,0 @@
-# Spoken phrase -> demo class (docs/issues.md "Fixed values"; change the demo objects only in O3).
-# The longest phrase that appears in the transcript wins ("water bottle" before "bottle").
-targets:
-  bottle: [water bottle, bottle, drink]
-  cup: [cup, mug]
-  backpack: [backpack, bag, rucksack]
-  laptop: [laptop, computer]
-  chair: [chair, seat]

@@ -68,12 +68,11 @@ TEXT_IN = {
     "home": ("/mission/home_pose", True),              # JSON {"x", "y", "yaw"} or null
     "objective": ("/mission/objective", True),         # JSON {"kind", "target", "color"}
     "path": ("/mission/path", True),                   # the answer to preview: {"key", "points", "length"} or {"key", "error"}
-    "heard": ("/speech/heard", False),                 # speech_command, JSON
 }
 # text topics send_text() publishes on
 TEXT_OUT = {"goto": ("/mission/goto", False), "home": ("/mission/home", False),
             "preview": ("/mission/preview", False), "find": ("/mission/find", False),
-            "target_class": ("/mission/target_class", False), "speech": ("/speech/text", False),
+            "target_class": ("/mission/target_class", False),
             "vla_url": ("/vln/server_url", True), "open_map": ("/map/open", False)}
 # Nav2 actions that move the robot: the e-stop cancels their goals
 MOTION_ACTIONS = ("navigate_to_pose", "navigate_through_poses", "follow_path", "spin", "drive_on_heading",

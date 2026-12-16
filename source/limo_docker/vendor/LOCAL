@@ -6,7 +6,6 @@ ws/src/object_detection
 ws/src/object_localization
 ws/src/target_search
 ws/src/mission_control
-ws/src/speech_command
 ws/src/lightnav_robot
 ws/src/demo_recording
 server

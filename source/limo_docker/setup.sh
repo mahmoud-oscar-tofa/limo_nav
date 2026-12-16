@@ -160,7 +160,7 @@ case "$r" in
   *) echo "  camera: no image yet (docker compose logs camera). Driving works; the camera view, the object"
      echo "          search and obstacles lower than the LiDAR need it." ;;
 esac
-# SLAM, Nav2, the detector and speech start with the server: wait until a command is carried out at once
+# SLAM, Nav2 and the detector start with the server: wait until a command is carried out at once
 if [ -n "$good" ]; then
   echo "  loading SLAM, Nav2, the detector and the models (1-3 min; they then stay loaded) ..."
   up=''

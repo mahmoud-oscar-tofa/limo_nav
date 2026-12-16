@@ -107,12 +107,13 @@ class Missions:
         """Mission state (STARTING, IDLE: ready, COMMAND, SEARCH, ..., ARRIVED, FAILED), what the last command
         was about (objective: {kind: find, goto or home, target, color}), how the last mission ended
         (result; FOUND: tagged on the map and back at the start), where go_home drives to (home: x, y, yaw on
-        the map), the last spoken command (heard), the
-        command that waits for the robot to start up (starting) and why one was not sent (problem).
-        None for what is not running."""
+        the map), the command that waits for the robot to start up (starting) and why one was not sent
+        (problem). None for what is not running. heard is always None: there is no speech recognition any more
+        (kept for the app, which shows it)."""
         pending = self._pending
-        out = {"state": self._state(), "starting": pending["text"] if pending else None, "problem": self._problem}
-        for key, name in (("objective", "objective"), ("home", "home"), ("result", "mission_result"), ("heard", "heard")):
+        out = {"state": self._state(), "starting": pending["text"] if pending else None, "problem": self._problem,
+               "heard": None}
+        for key, name in (("objective", "objective"), ("home", "home"), ("result", "mission_result")):
             try:
                 out[key] = json.loads(self._adapter.text(name))
             except (Unavailable, ValueError):
@@ -263,11 +264,6 @@ class Missions:
         anything; 422 with suggestions for words that name nothing the detector knows."""
         return {"class": target_class(text), "color": describe(text)["color"]}
 
-    @expose("mission")
-    def say(self, text: str) -> dict:
-        """A typed command for the speech node, handled like a spoken one ("find the chair")."""
-        self._adapter.send_text("speech", text)
-        return {"sent": text}
 
     @expose("mission")
     def cancel(self) -> dict:

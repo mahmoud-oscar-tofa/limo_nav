@@ -8,7 +8,6 @@ ws/src/mission_control  source-mission_control ff08bcd
 ws/src/object_detection  source-object_detection 793c238
 ws/src/object_localization  source-object_localization 8d8e2e3
 ws/src/user_tracking  source-user_tracking 4928c71
-ws/src/speech_command  source-speech_command 3ec1675
 ws/src/lightnav_robot  source-lightnav_robot 5d67b76
 ws/src/demo_recording  source-demo_recording 238d5ef
 server  source-connector-server f2acc24

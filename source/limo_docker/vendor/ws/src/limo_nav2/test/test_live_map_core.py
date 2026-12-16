@@ -372,7 +372,8 @@ def test_gaps_between_poles_are_closed_doors_are_not():
 def test_noise_specks_do_not_close_the_floor():
     g, data = room(box=False)
     data[10:70:6, 10:110:6] = 100                               # lone specks 0.3 m apart all over the floor
-    data[9:71:6, 9:111:6] = -1                                  # (each next to unknown: clean() keeps them)
+    for dc in (9, 10, 11):                                      # unknown above each: clean() keeps them
+        data[9:70:6, dc:dc + 100:6] = -1
     live = LiveGrid(min_gap=0.5)
     live.set_map(g, data)
     out = live.live()

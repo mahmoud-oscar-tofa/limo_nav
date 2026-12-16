@@ -16,6 +16,7 @@
   <nav>
     <button data-page="drive" class="on">Robot</button>
     <button data-page="jobs">Jobs</button>
+    <button data-page="results">Results</button>
   </nav>
   <button id="pause">Pause</button>
   <button id="estop" class="danger">STOP</button>
@@ -121,6 +122,46 @@
       </div>
     </section>
   </aside>
+</main>
+
+<main id="page-results" hidden>
+  <section class="test">
+    <header>
+      <h2>1 · Mapping a room</h2>
+      <p>It drives to the open edges of the map until the walls are closed all around, then back to where it started.</p>
+      <button id="res-map-run" class="main">Map the room</button>
+    </header>
+    <div class="stats" id="res-map-stats"></div>
+    <div class="chart" id="res-map-chart"></div>
+    <div class="runs" id="res-map-table"></div>
+  </section>
+  <section class="test">
+    <header>
+      <h2>2 · Finding an object</h2>
+      <p>It looks for the first object that fits the words, tags it on the map and comes back.</p>
+      <form id="res-find-form" class="row">
+        <input id="res-find-words" placeholder="the red backpack" aria-label="What to find" required>
+        <button class="main">Find</button>
+      </form>
+    </header>
+    <div class="stats" id="res-find-stats"></div>
+    <div class="chart" id="res-find-chart"></div>
+    <div class="runs" id="res-find-table"></div>
+  </section>
+  <section class="test">
+    <header>
+      <h2>3 · Leading a person</h2>
+      <p>It finds the object, comes back to you and leads you there at walking pace, waiting when you fall behind
+        (more than 1.5 m) and going on when you catch up (within 1 m). Say “take me to the chair” for the same.</p>
+      <form id="res-lead-form" class="row">
+        <input id="res-lead-words" placeholder="the chair" aria-label="Where to lead you" required>
+        <button class="main">Take me there</button>
+      </form>
+    </header>
+    <div class="stats" id="res-lead-stats"></div>
+    <div class="chart" id="res-lead-chart"></div>
+    <div class="runs" id="res-lead-table"></div>
+  </section>
 </main>
 
 <main id="page-jobs" hidden>

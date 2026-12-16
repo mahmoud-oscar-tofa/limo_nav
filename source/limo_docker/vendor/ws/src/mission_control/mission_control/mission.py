@@ -75,6 +75,8 @@ from tf2_ros import Buffer, TransformException, TransformListener
 
 from mission_control.approach import approach_poses, front_gap, gap_needed, spread
 from limo_mapping.ready import nav_active
+from limo_mapping.runlog import RunLog
+from limo_mapping.runlog import save as save_run
 from limo_mapping.sessions_core import compose, is_far, part_of
 from mission_control.logic import (ahead, cost_at, handover_pose, keep_up_wait, known_of_class, mean_position,
                                    nearest_of_class, nearest_tagged, vln_silence)
@@ -170,6 +172,9 @@ class MissionControl:
         self.candidates = []                   # find: spots seen before still to go and check
         self.rejected = []                     # (node time, (x, y)) checked there in vain
         self.confirmed = False                 # find: the target was seen where the robot goes
+        self.guide = False                     # find: lead the person to it (back to them, then guide)
+        self.run = None                        # RunLog of the running mission, for the page's Results
+        self.waits = 0                         # times the robot waited for the person while leading
 
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.state_pub = n.create_publisher(String, '/mission/state', latched)
@@ -207,6 +212,7 @@ class MissionControl:
         except ImportError:    # no vision_msgs: no object map either
             pass
         n.create_timer(1.0, self._publish_state)
+        n.create_timer(0.5, self._record)
         self.tf = Buffer()
         self.tf_listener = TransformListener(self.tf, n)
         self.param_client = n.create_client(SetParameters, '/controller_server/set_parameters')
@@ -258,6 +264,22 @@ class MissionControl:
             out.update(object=self.found.get('id'), x=round(self.found['x'], 2), y=round(self.found['y'], 2))
         self.result = json.dumps(out)
         self.result_pub.publish(String(data=self.result))
+        if self.run is not None:
+            found = {k: out[k] for k in ('x', 'y') if k in out}
+            path = save_run(self.run.finish(result, reason, found=found, waits=self.waits))
+            if path:
+                self.log(f'run saved: {path}')
+            self.run = None
+
+    def _record(self):
+        """Twice a second while a mission runs: where the robot is (and how far the person is, leading)."""
+        if self.run is None:
+            return
+        try:                    # not robot_pose(): that spins, and this is a timer
+            t = self.tf.lookup_transform(self.p('map_frame'), self.p('base_frame'), Time()).transform
+        except TransformException:
+            return
+        self.run.sample(t.translation.x, t.translation.y, self.user_distance() if self.guide else None)
 
     def _on_target_class(self, msg):
         cls = msg.data.strip()
@@ -565,6 +587,8 @@ class MissionControl:
             if nxt != self.state:
                 self.log(f'{self.state} -> {nxt}')
                 self.state = nxt
+                if self.run is not None:
+                    self.run.event(nxt)
                 if nxt == 'ARRIVED':
                     self.deadline = None
                     self._end('FOUND' if self.goto is None and self.home else nxt)
@@ -599,6 +623,11 @@ class MissionControl:
         self.color = str(request.get('color') or '')
         self.home = bool(request.get('home'))
         self.vla = bool(request.get('vla'))
+        # lead: find it, come back to the person and guide them there ("take me to the chair")
+        self.guide = request['kind'] == 'find' and bool(request.get('guide', self.p('guide_user')))
+        kind = 'lead' if self.guide else request['kind']
+        self.run = RunLog(kind, request.get('class') or '', clock=self.now) if kind != 'home' else None
+        self.waits = 0
         self.objective_pub.publish(String(data=json.dumps(
             {'kind': request['kind'], 'target': request.get('class') or '', 'color': self.color})))
         self.found = None
@@ -651,7 +680,7 @@ class MissionControl:
             return 'DRIVE'
         self.confirmed = False
         self.tell_detector()
-        if self.p('guide_user') and not self.home:
+        if self.guide and not self.home:
             known = nearest_of_class(self.known(pose), self.target_class, pose[:2])
             if known is not None:
                 self.target_xy = known
@@ -687,7 +716,7 @@ class MissionControl:
         self.confirmed = True
         if self.home:
             return 'TAG'
-        return 'RETURN' if self.p('guide_user') else 'DRIVE'
+        return 'RETURN' if self.guide else 'DRIVE'
 
     def look_around(self, pose):
         """While mapping, the map only covers what the front-only LiDAR has seen. Right after start
@@ -992,6 +1021,7 @@ class MissionControl:
             if result == TaskResult.SUCCEEDED:
                 return True
             if result == 'wait':
+                self.waits += 1
                 self.log(f'user too far ({self.user_distance()}), waiting')
                 continue
             if result == 'check':

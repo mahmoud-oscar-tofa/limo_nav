@@ -6,8 +6,9 @@ targets.yaml ("water bottle" -> bottle). The longest phrase wins ("water bottle"
 import re
 
 FIND_WORDS = ('find', 'where is', "where's", 'look for', 'search for')
-GO_WORDS = ('go to', 'go back to', 'drive to', 'take me to', 'bring me to')     # something found before
-COMMAND_WORDS = FIND_WORDS + GO_WORDS
+GO_WORDS = ('go to', 'go back to', 'drive to')     # something found before
+LEAD_WORDS = ('take me to', 'bring me to', 'lead me to', 'guide me to', 'show me the way to')   # lead the person
+COMMAND_WORDS = FIND_WORDS + GO_WORDS + LEAD_WORDS
 COLORS = ('red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'brown', 'black', 'grey', 'white')
 
 DEFAULT_TARGETS = {
@@ -29,6 +30,12 @@ def phrases(targets):
     """[(phrase, class)], longest phrase first."""
     out = [(normalise(p), cls) for cls, ps in targets.items() for p in ps]
     return sorted(out, key=lambda pc: -len(pc[0]))
+
+
+def wants_to_lead(text):
+    """"take me to the chair": find it, come back to the person and lead them there."""
+    padded = f' {normalise(text)} '
+    return any(f' {w} ' in padded for w in LEAD_WORDS)
 
 
 def wants_to_go(text):

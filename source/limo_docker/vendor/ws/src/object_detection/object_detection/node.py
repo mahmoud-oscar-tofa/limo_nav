@@ -70,7 +70,7 @@ class ObjectDetection(Node):
         super().__init__('object_detection')
         p = self.declare_parameter
         self.model_path = model_file(p('model_path', 'yolo26n.onnx').value)
-        self.conf = p('conf', 0.4).value
+        self.conf = p('conf', 0.45).value                # fewer wrong names on the map; the target still from 0.25
         self.target_conf = p('target_conf', 0.25).value   # the class a mission looks for
         imgsz = p('imgsz', 416).value
         # camera JPEGs decoded at half size (640 x 480 -> 320 x 240): the model sees 416 x 416 anyway. The boxes

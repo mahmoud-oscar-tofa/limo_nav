@@ -122,27 +122,33 @@ class Missions:
     @expose("mission")
     def command(self, text: str, vla: bool = False) -> dict:
         """What you want, in words. "find the red backpack": look for the first object that fits, tag it
-        on the map, come back here. "go to the red backpack": drive to one on the map. "stop": cancel.
+        on the map, come back here. "go to the red backpack": drive to one on the map. "take me to the
+        chair": find it, come back to you and lead you there at walking pace. "stop": cancel.
         Works without a map: the robot then maps while it looks. vla: LightNav-0 does the looking."""
         what = intent(text)
         if what == "stop":
             return self.cancel()
+        if what == "lead":
+            return self.find(text, vla, home=False, lead=True)
         return self.go_to(text) if what == "goto" else self.find(text, vla)
 
     @expose("mission")
-    def find(self, target: str, vla: bool = False, home: bool = True) -> dict:
+    def find(self, target: str, vla: bool = False, home: bool = True, lead: bool = False) -> dict:
         """Find the first object that fits target ("chair", "the red backpack"), tag it on the map and
         return to where the robot is now. Everything that is needed starts by itself; a map is not needed.
 
         Ones on the map already are checked first. Words the detector has no class for need the VLA;
         vla=true lets LightNav-0 look in any case. home=false: end next to the object instead.
+        lead=true: once found, back to the person (who stays where the command was given) and lead them
+        there at walking pace, waiting whenever they fall behind.
         """
         d = describe(target)
         if not d["known"] and not self._navigation.vla_url():
             target_class(target)             # raises with suggestions
-        payload = {"class": d["class"], "color": d["color"], "home": home, "vla": vla}
-        return {**self._send("find", json.dumps(payload), f'find {d["name"]}'),
-                "class": d["class"], "color": d["color"], "vla": vla or not d["known"]}
+        payload = {"class": d["class"], "color": d["color"], "home": home and not lead, "vla": vla, "guide": lead}
+        said = f'take me to {d["name"]}' if lead else f'find {d["name"]}'
+        return {**self._send("find", json.dumps(payload), said),
+                "class": d["class"], "color": d["color"], "vla": vla or not d["known"], "lead": lead}
 
     @expose("mission")
     def go_to(self, target: str) -> dict:

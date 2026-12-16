@@ -32,7 +32,7 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from std_msgs.msg import String
 
-from speech_command.parse import DEFAULT_TARGETS, color, parse, wants_to_go
+from speech_command.parse import DEFAULT_TARGETS, color, parse, wants_to_go, wants_to_lead
 from speech_command.transcribe import Transcriber
 from speech_command.vad import RATE, Vad
 
@@ -114,10 +114,12 @@ class SpeechCommand(Node):
                                                        'source': source})))
         if result == 'target':
             self.instruction_pub.publish(String(data=text))
-            go = wants_to_go(text)
-            (self.goto_pub if go else self.find_pub).publish(
-                String(data=json.dumps({'class': cls, 'color': color(text)})))
-            self.get_logger().info(f'{"go to" if go else "find"} "{color(text)} {cls}"')
+            go, lead = wants_to_go(text), wants_to_lead(text)
+            what = {'class': cls, 'color': color(text)}
+            if lead:
+                what.update(home=False, guide=True)
+            (self.goto_pub if go and not lead else self.find_pub).publish(String(data=json.dumps(what)))
+            self.get_logger().info(f'{"take me to" if lead else "go to" if go else "find"} "{color(text)} {cls}"')
         elif result == 'unknown':
             self.get_logger().warn(f'"{text}": not an object I know')
             self.play('unknown.wav')

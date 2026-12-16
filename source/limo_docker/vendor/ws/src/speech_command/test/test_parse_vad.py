@@ -1,6 +1,6 @@
 import numpy as np
 
-from speech_command.parse import color, parse, wants_to_go
+from speech_command.parse import color, parse, wants_to_go, wants_to_lead
 from speech_command.vad import RATE, Vad
 
 
@@ -37,6 +37,11 @@ def test_vad_cuts_one_utterance():
                 got.append(out)
     assert len(got) == 1
     assert 1.2 <= len(got[0]) / RATE <= 2.5          # the voice + pre-roll + 0.8 s of silence
+
+
+def test_take_me_to_is_leading():
+    assert wants_to_lead('Take me to the chair') and wants_to_lead('please show me the way to my bag')
+    assert not wants_to_lead('go to the chair') and not wants_to_go('take me to the chair')
 
 
 def test_go_to_is_not_find():

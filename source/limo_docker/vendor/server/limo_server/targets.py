@@ -35,16 +35,20 @@ SYNONYMS = {
 COLORS = {c: c for c in ('red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'brown', 'black', 'grey',
                          'white')} | {'gray': 'grey', 'silver': 'grey', 'violet': 'purple', 'beige': 'brown'}
 
-GOTO = r'go to|go back to|drive to|navigate to|move to|take me to|bring me to'
+GOTO = r'go to|go back to|drive to|navigate to|move to'
+LEAD = r'take me to|bring me to|lead me to|guide me to|show me the way to|walk me to'
 FILLER = re.compile(r'\b(and (come|go|drive) back|and return( to (the )?start)?|please|can you|could you|go and|'
-                    + GOTO + r'|find|search for|search|look for|where is|where are|show me|the|a|an|my|some|me)\b')
+                    + LEAD + '|' + GOTO + r'|find|search for|search|look for|where is|where are|show me|the|a|an|my|'
+                    r'some|me)\b')
 
 
 def intent(text: str) -> str:
-    """'stop', 'goto' (something on the map) or 'find'."""
+    """'stop', 'lead' (find it, then guide the person there), 'goto' (something on the map) or 'find'."""
     t = ' '.join(text.lower().split())
     if re.match(r'(please )?(stop|cancel|halt)\b(?! sign)', t):
         return 'stop'
+    if re.search(rf'\b({LEAD})\b', t):
+        return 'lead'
     return 'goto' if re.search(rf'\b({GOTO})\b', t) and not re.search(r'\b(find|search|look for)\b', t) else 'find'
 
 

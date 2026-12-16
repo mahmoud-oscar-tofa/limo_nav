@@ -118,6 +118,7 @@ class LiveMap(Node):
         self.low_count = 0
         self.robot_at = (0.0, 0.0)
         self.robot_radius = p('robot_radius', 0.22).value     # m: half the LIMO's diagonal, + 2 cm
+        self.furniture_margin = p('furniture_margin', 0.15).value   # m added around chairs and other furniture
         self.header = None
         self.last_grid, self.last_map = None, 0.0       # the last /map it worked on, and when
         self.push = False                   # the distance to walls is 0: it may push things
@@ -190,7 +191,8 @@ class LiveMap(Node):
             best = max(d.results, key=lambda r: r.hypothesis.score, default=None)
             if best is not None and best.hypothesis.class_id in FURNITURE:
                 at = d.bbox.center.position
-                things.append((at.x, at.y, min(max(d.bbox.size.x / 2, 0.15), 0.3)))
+                # plus furniture_margin: the robot keeps away from chairs, their legs and the person on them
+                things.append((at.x, at.y, min(max(d.bbox.size.x / 2, 0.15), 0.3) + self.furniture_margin))
         if things != self.live.things:
             self.live.things = things
             self.dirty = True

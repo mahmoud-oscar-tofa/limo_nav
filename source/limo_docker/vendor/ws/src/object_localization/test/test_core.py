@@ -33,6 +33,18 @@ def test_back_project():
     assert (round(x, 6), y, z) == (0.4, 0.0, 2.0)
 
 
+def test_two_names_for_one_thing_the_majority_wins():
+    m = ObjectMap(min_hits=3)
+    for _ in range(5):
+        m.add('chair', 1.0, 1.0, 0.4, 0.5, 0.8, now=0.0)
+    for _ in range(3):
+        m.add('suitcase', 1.1, 1.0, 0.4, 0.5, 0.6, now=0.0)
+    m.add('suitcase', 3.0, 1.0, 0.4, 0.5, 0.6, now=0.0)        # a real suitcase elsewhere: not yet seen enough
+    for _ in range(2):
+        m.add('suitcase', 3.0, 1.0, 0.4, 0.5, 0.6, now=0.0)
+    assert sorted((o.cls, round(o.x)) for o in m.confirmed()) == [('chair', 1), ('suitcase', 3)]
+
+
 def test_object_needs_three_sightings_and_merges():
     m = ObjectMap(merge_dist=0.5, min_hits=3)
     for i in range(2):

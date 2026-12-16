@@ -164,6 +164,7 @@ def test_settings_survive_a_restart(tmp_path):
 def test_words():
     assert intent("find the red chair and come back") == "find"
     assert intent("Go to the chair") == "goto"
+    assert intent("take me to the red chair") == "lead" and describe("take me to the red chair")["class"] == "chair"
     assert intent("stop") == "stop" and intent("stop sign") == "find"
     d = describe("find the red backpack and return to start")
     assert (d["class"], d["color"], d["known"]) == ("backpack", "red", True)

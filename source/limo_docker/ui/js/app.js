@@ -2,6 +2,7 @@
 
 import { call, getPhoto, logIn } from "./api.js";
 import { JobsPage } from "./jobs.js";
+import { ResultsPage } from "./results.js";
 import { COLORS, MapView } from "./map.js";
 import { lidarStream, stateStream, videoStream } from "./streams.js";
 
@@ -44,6 +45,8 @@ async function tell(action) {
 
 const map = new MapView($("map"), pick);
 const jobs = new JobsPage($("job-list"), $("log"), tell);
+const results = new ResultsPage($, tell);
+const reloadResults = () => { if (!$("page-results").hidden) tell(() => results.load()); };
 
 const nameOf = (o) => `${o.color || ""} ${o.class_id}`.trim();
 const isBusy = () => !RESTING.includes(state.mission?.state);
@@ -199,6 +202,8 @@ function onState(now, changed) {
   if (has("log")) { jobs.add(changed.log); delete state.log; }
   if (has("jobs")) {
     jobs.states(state.jobs);
+    if (["done", "stopped"].includes(state.jobs?.explore) && onState.explore === "running") reloadResults();
+    onState.explore = state.jobs?.explore;
     $("explore").textContent = state.jobs?.explore === "running" ? "Stop mapping" : "Map the room";
     if (["save_map", "join_maps"].some((j) => state.jobs?.[j] === "done")) loadMaps();
   }
@@ -222,6 +227,9 @@ function onState(now, changed) {
   }
   let again = false;                                // the path to what is picked has to be worked out again
   if (has("mission")) {
+    const ended = JSON.stringify(state.mission?.result ?? null);
+    if (onState.ended !== undefined && ended !== onState.ended) reloadResults();     // a run was just saved
+    onState.ended = ended;
     const busy = isBusy();
     map.set({ start: state.mission?.home ?? null });
     $("go-home").disabled = busy || !state.mission?.home;
@@ -334,6 +342,21 @@ $("start-map").onclick = () => tell(async () => {
   }
   toast(name === "new" ? "Empty map: ready to map" : `Opened ${name}, looking where the robot is on it`);
 });
+$("res-map-run").onclick = () => $("explore").click();
+$("res-find-form").onsubmit = (e) => {
+  e.preventDefault();
+  tell(async () => {
+    await call("find", { target: $("res-find-words").value.trim(), vla });
+    toast("Finding it: it comes back here when it has");
+  });
+};
+$("res-lead-form").onsubmit = (e) => {
+  e.preventDefault();
+  tell(async () => {
+    await call("find", { target: $("res-lead-words").value.trim(), vla, home: false, lead: true });
+    toast("Finding it; stay here, it comes back for you and leads you there");
+  });
+};
 $("explore").onclick = () => tell(async () => {
   if (state.jobs?.explore === "running") return call("halt", { name: "explore" });
   if (state.jobs?.collect_point === "running") throw Object.assign(new Error("It is collecting data: cancel that first"), { status: 409 });
@@ -432,6 +455,7 @@ for (const b of document.querySelectorAll("nav button")) {
       $(`page-${other.dataset.page}`).hidden = other !== b;
     }
     if (b.dataset.page === "jobs") jobs.show();
+    if (b.dataset.page === "results") reloadResults();
   };
 }
 

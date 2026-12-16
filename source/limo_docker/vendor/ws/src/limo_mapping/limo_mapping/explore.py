@@ -64,6 +64,8 @@ from tf2_ros import Buffer, TransformException, TransformListener
 
 from limo_mapping.frontier import Grid
 from limo_mapping.ready import nav_active
+from limo_mapping.runlog import RunLog
+from limo_mapping.runlog import save as save_run
 from limo_mapping.scout import Scout
 from limo_mapping.sessions_core import part_of
 
@@ -107,6 +109,7 @@ class Explorer:
                            min_frontier=self.min_frontier, min_view=d['min_view'], views=p('views', False))
         self.padding, self.min_gap = 0.0, 0.0
         self.looked_at = 0.0
+        self.runlog = None          # RunLog of this mapping run, for the page's Results
         n.create_subscription(OccupancyGrid, '/map', self.on_map, LATCHED)
         n.create_subscription(Bool, '/safety/pause', lambda m: setattr(self, 'paused', m.data), LATCHED)
         n.create_subscription(String, '/localization/status', self.on_localization, LATCHED)
@@ -146,6 +149,8 @@ class Explorer:
         here = self.pose()
         if here:
             self.scout.look(self.grid(), here)
+            if self.runlog is not None:
+                self.runlog.sample(here[0], here[1], lambda: self.grid().known_area())
 
     def new_map(self, wall_s=5.0):
         """Wait (at most wall_s) for a map made after now: the one that shows what the robot just saw."""
@@ -305,6 +310,7 @@ class Explorer:
         if not self.wait(lambda: self.map is not None and self.pose() is not None, 60.0):
             raise SystemExit('no /map or no map -> base_link after 60 s: is mapping running?')
         start, t0, wall0 = self.pose(), self.now(), time.monotonic()
+        self.runlog = RunLog('mapping', self.mode, clock=self.now)
         area0 = self.grid().known_area()
         self.set_speed(self.speed)
         if self.turn_in_place:
@@ -334,6 +340,7 @@ class Explorer:
                     continue
                 empty_since = None
                 goals += 1
+                self.runlog.event(f'goal {goals}')
                 what = f'frontier {f.gain:.1f} m long' if f.kind == 'frontier' else f'{f.gain:.1f} m² for the camera'
                 say(f'goal {goals}: {what} at ({f.cx:.2f}, {f.cy:.2f}), {f.path:.1f} m away')
                 # a new goal replaces the one it drives to (Nav2 takes it over without stopping)
@@ -388,6 +395,12 @@ class Explorer:
         print('RESULT ' + json.dumps({'test': 'explore', 'mode': self.mode, 'area_m2': round(area, 1),
                                       'time_s': round(self.now() - t0), 'goals': goals, 'reached': reached,
                                       'left_out': len(self.scout.blocked), 'complete': complete, 'back': back}), flush=True)
+        path = save_run(self.runlog.finish('COMPLETE' if complete else 'TIME LIMIT', area_m2=round(area, 1),
+                                           added_m2=round(area - area0, 1), goals=goals, reached=reached,
+                                           left_out=len(self.scout.blocked), back=back,
+                                           camera_seen=round(self.scout.seen_share(self.grid()), 2)))
+        if path:
+            say(f'run saved: {path}')
         # verdicts for the test client: full must leave nothing reachable unmapped, fast must add map
         if self.mode == 'full':
             say(f'PASS: every reachable area mapped ({area:.1f} m²)' if complete else
@@ -416,6 +429,8 @@ def main():
         explorer.run()
     except KeyboardInterrupt:
         explorer.cancel()
+        if explorer.runlog is not None and explorer.map is not None:     # stopped by hand: kept as well
+            save_run(explorer.runlog.finish('STOPPED', area_m2=round(explorer.grid().known_area(), 1)))
     finally:
         explorer.nav.destroy_node()
         rclpy.try_shutdown()

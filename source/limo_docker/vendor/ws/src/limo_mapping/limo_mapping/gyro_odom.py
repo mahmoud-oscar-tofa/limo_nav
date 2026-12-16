@@ -79,6 +79,7 @@ class GyroOdomNode(Node):
         self.rate = 0.0          # its turn rate (rad/s)
         self.gyro_ok = False
         self.check, self.believed = GyroCheck(), True
+        self.odom_count = 0      # odometry messages: odom_fused -> odom goes out with every second one
         self.tf = TransformBroadcaster(self)
         self.pub = self.create_publisher(Odometry, '/odom_fused', 10)
         self.create_subscription(Imu, p('imu_topic'), self.on_imu, qos_profile_sensor_data)
@@ -201,6 +202,12 @@ class GyroOdomNode(Node):
         still = abs(tw.linear.x) < STILL and abs(tw.angular.z) < STILL
         self.est.wheels(wheel, still, gyro_ok)
 
+        # odom_fused -> odom changes only as fast as the heading drifts: 25 Hz is plenty, and every Python
+        # node that follows TF reads each of these messages
+        self.odom_count += 1
+        if self.odom_count % 2:
+            self.publish_odom(msg)
+            return
         x, y, yaw = offset(self.est.pose(), wheel)
         tf = TransformStamped()
         tf.header.stamp = msg.header.stamp
@@ -209,7 +216,9 @@ class GyroOdomNode(Node):
         tf.transform.translation.x, tf.transform.translation.y = x, y
         tf.transform.rotation = quaternion(yaw)
         self.tf.sendTransform(tf)
+        self.publish_odom(msg)
 
+    def publish_odom(self, msg):
         out = Odometry()
         out.header.stamp = msg.header.stamp
         out.header.frame_id = self.fused_frame

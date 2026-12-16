@@ -24,7 +24,7 @@ slam_toolbox:
 
     debug_logging: false
     throttle_scans: 1
-    transform_publish_period: 0.02
+    transform_publish_period: 0.05   # 20 Hz: every Python node that follows TF reads each of these
     map_update_interval: 2.0
     resolution: 0.05               # T4: 5 cm per cell
     min_laser_range: 0.1

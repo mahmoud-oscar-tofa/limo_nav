@@ -74,6 +74,20 @@ pushed over WebSockets, and a slow Wi-Fi gives fewer frames, not older ones.
 would take from the robot is drawn dashed, with its length; **Go there** drives it, and the line is solid while it
 does. What the robot is doing stands at the top, next to whether it knows where it is.
 
+**Results** (a tab next to *Jobs*) shows the three tests, for a presentation: each with its numbers, a graph and a
+table of every run, and a button to run it again. The robot records each run itself, in `data/results/runs/`
+(`limo_mapping/runlog.py`), so the page fills up while you use it:
+
+1. **Mapping a room** (**Map the room**): how long until the walls are closed, the known area over time, the
+   distance driven. It ends by itself once no open edge is left, and drives back to the start.
+2. **Finding an object** (**Find**, or "find the red backpack"): found or not, the time to find it and come back,
+   where it was.
+3. **Leading a person** (**Take me there**, or "take me to the chair", also spoken): it finds the object, comes back to
+   you and leads you there at walking pace. The graph shows your distance behind the robot: above 1.5 m it waits,
+   within 1 m it goes on. Needs the LiDAR to see your legs behind it.
+
+The page prints cleanly (the browser's *Print*, or *Save as PDF*).
+
 **Collect data for the VLA.** Click an object or a spot and press **Collect data**. The robot drives up to it from 8 sides,
 3 rounds long (both can be changed), each time from another angle, and saves 4 pictures per second with its position. It
 takes about half a minute per pass. **Cancel** stops it; what was recorded stays. Keep the page open: without anyone watching,

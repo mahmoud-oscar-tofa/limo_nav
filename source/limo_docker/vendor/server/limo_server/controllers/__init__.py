@@ -9,6 +9,7 @@ from .maps import Maps
 from .missions import Missions
 from .motion import Motion
 from .navigation import Navigation
+from .results import Results
 from .sensors import Sensors
 from .system import System
 
@@ -28,6 +29,7 @@ class Controllers:
         self.maps = Maps(adapter)
         self.navigation = Navigation(adapter, settings)
         self.missions = Missions(adapter, self.motion, self.navigation, self.maps)
+        self.results = Results()
         self.motion.on_estop = self.missions.forget_pending
         self.jobs = None
 
@@ -37,7 +39,7 @@ class Controllers:
 
     def providers(self) -> list:
         """The objects whose @expose methods clients can call."""
-        out = [self.system, self.motion, self.sensors, self.maps, self.navigation, self.missions]
+        out = [self.system, self.motion, self.sensors, self.maps, self.navigation, self.missions, self.results]
         return out + ([self.jobs] if self.jobs else [])
 
     def state(self) -> dict:

@@ -138,7 +138,15 @@ class ObjectMap:
         self.version = 0
 
     def confirmed(self):
-        return [o for o in self.objects if o.hits >= self.min_hits]
+        """Objects seen min_hits times. Where two of different classes lie within merge_dist (YOLO called one
+        thing a chair from here and a suitcase from there), only the one seen most often counts: the
+        majority of the views decides what it is. Tagged ones (pinned) always count."""
+        out = []
+        for o in sorted((o for o in self.objects if o.hits >= self.min_hits), key=lambda o: (not o.pinned, -o.hits)):
+            if o.pinned or not any(p.cls != o.cls and math.hypot(p.x - o.x, p.y - o.y) <= self.merge_dist
+                                   for p in out):
+                out.append(o)
+        return out
 
     def add(self, cls, x, y, z, size, score, now=None, color=''):
         now = time.monotonic() if now is None else now

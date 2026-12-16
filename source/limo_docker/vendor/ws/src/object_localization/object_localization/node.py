@@ -96,7 +96,7 @@ class ObjectLocalization(Node):
         self.classes = {c for c in p('classes', ['']).value if c}       # none: whatever is detected ...
         self.ignored = set(p('ignored', ['person', 'cat', 'dog', 'bird']).value)     # ... but what walks around
         # on the robot's CPU a frame can take 1-2 s: an object driven past is in two or three of them
-        self.objects = ObjectMap(merge_dist=p('merge_dist', 0.5).value, min_hits=p('min_hits', 2).value,
+        self.objects = ObjectMap(merge_dist=p('merge_dist', 0.5).value, min_hits=p('min_hits', 3).value,
                                  max_misses=p('max_misses', 10).value,
                                  forget_unconfirmed=p('forget_unconfirmed', 30.0).value)
         self.photos_pub = self.create_publisher(CompressedImage, '/objects/photos', PHOTOS)

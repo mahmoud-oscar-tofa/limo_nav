@@ -253,7 +253,10 @@ planner_server:
       downsample_costmap: true
       downsampling_factor: 2
       tolerance: 0.3
-      allow_unknown: true
+      # only through mapped floor: the LiDAR sees only ahead (220 degrees), so what is behind the robot is
+      # unknown, and with true a path could back the robot into it blind (it left the map that way).
+      # Frontier goals and search spots are on mapped floor; live_map marks the robot's own spot free
+      allow_unknown: false
       max_iterations: 1000000
       max_on_approach_iterations: 1000
       max_planning_time: 1.5

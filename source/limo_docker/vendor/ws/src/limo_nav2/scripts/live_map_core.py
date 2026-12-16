@@ -394,6 +394,9 @@ class LiveGrid:
         planner would not get it out again). push: everything that is not fixed() is PUSHABLE, so a
         path may lead through it where the way around is much longer."""
         out = self.base.copy()
+        # where the robot stands is floor, also before the LiDAR (front only) has seen it: the planner does not
+        # go through unknown space, and would find no path from there
+        out[(out < 0) & self.around(robot, robot_radius + 0.1)] = 0
         out[self.freed()] = 0
         # what the sensors added never where the robot stands: it would be shut in, with no path out
         out[(self.added() | self.low_cells() | self.clusters()) & ~self.around(robot, robot_radius + 0.05)] = 100

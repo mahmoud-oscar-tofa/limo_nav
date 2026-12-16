@@ -297,6 +297,10 @@ def test_scattered_returns_around_a_leg_are_an_obstacle():
             assert not live.clusters().any()                      # one return is no obstacle
     assert live.live()[g.cell(2.0, 2.0)] == 100
     assert live.virtual_only()[g.cell(2.0, 2.0)] == 100            # the controller avoids it too
+    unknown = LiveGrid()
+    unknown.set_map(g, np.full_like(empty, -1))
+    assert unknown.live((1.0, 1.0), robot_radius=0.2)[g.cell(1.0, 1.0)] == 0       # its own spot is floor
+    assert unknown.live((1.0, 1.0), robot_radius=0.2)[g.cell(2.0, 1.0)] == -1      # the rest stays unknown
     robot = (2.1, 2.0)                                             # the robot stands there: never shut in
     assert live.live(robot, robot_radius=0.2)[g.cell(2.0, 2.0)] == 0
     assert live.virtual_only(robot=robot, robot_radius=0.2)[g.cell(2.0, 2.0)] == -1

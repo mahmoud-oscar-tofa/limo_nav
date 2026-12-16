@@ -564,8 +564,12 @@ class MissionControl:
                 return True
             if result == 'stop':
                 return False
-            self.nav.get_logger().warn(f'goal ({x:.2f}, {y:.2f}) failed, attempt {attempt + 1}/{tries}')
-            self.sleep(1.0)
+            self.nav.get_logger().warn(f'goal ({x:.2f}, {y:.2f}) failed, attempt {attempt + 1}/{tries}: '
+                                       'clearing the costmaps (a person who walked by, an old reading)')
+            if attempt + 1 < tries:
+                # what really is there comes back with the next scans; what is gone stays gone
+                self.nav.clearAllCostmaps()
+                self.sleep(1.0)
         return False
 
     # ---------------------------------------------------------------- states

@@ -262,7 +262,14 @@ class Explorer:
         if not self.turn_in_place:
             say('   stuck: backing up 0.25 m the way it came')
             self.nav.backup(backup_dist=0.25, backup_speed=0.08, time_allowance=12)
-            self.run_task(20)
+            if self.run_task(20) == 'failed':
+                # "Collision Ahead": the costmap has something right behind it, often an old reading or the
+                # robot's own track. Clear it: what is really there is back with the next scans
+                say('   cannot back up: clearing the costmaps and trying again')
+                self.nav.clearAllCostmaps()
+                self.wait(lambda: False, 1.0)
+                self.nav.backup(backup_dist=0.25, backup_speed=0.08, time_allowance=12)
+                self.run_task(20)
             return
         say('   stuck: turning half a circle on the spot')
         self.nav.spin(spin_dist=math.pi, time_allowance=30)
@@ -320,7 +327,7 @@ class Explorer:
             say('driving 0.3 m ahead onto the map')
             self.step_ahead()
 
-        goals = reached = 0
+        goals = reached = failures = 0
         empty_since, complete = None, False
         try:
             while self.now() - t0 < self.time_limit and time.monotonic() - wall0 < self.time_limit * 3:
@@ -354,9 +361,15 @@ class Explorer:
                 if outcome in ('failed', 'timeout', 'stuck'):
                     self.scout.failed(f)
                     say(f'   {outcome}: leaving that one out')
+                    failures += 1
+                    if failures % 3 == 0:     # goal after goal fails: the costmaps hold what is not there
+                        say('   several goals in a row failed: clearing the costmaps')
+                        self.nav.clearAllCostmaps()
+                        self.wait(lambda: False, 1.0)
                     if outcome in ('stuck', 'failed'):
                         self.unstick()
                     continue
+                failures = 0
                 if outcome == 'ok':
                     reached += 1
                     self.scout.reached(f)

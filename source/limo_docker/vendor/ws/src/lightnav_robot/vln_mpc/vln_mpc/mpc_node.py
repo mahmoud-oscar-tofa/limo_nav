@@ -349,7 +349,8 @@ class MpcNode(Node):
             String, self.mpc_status_topic, latched
         )
         self.create_timer(1.0 / self.control_rate_hz, self._control_tick)
-        self.create_timer(0.01, self._consume_solution)
+        # LIMO: 50 Hz, not 100: it only picks up a finished solve, and the robot's CPU is shared with SLAM
+        self.create_timer(0.02, self._consume_solution)
         self.create_timer(self.metrics_log_period_s, self._log_metrics)
         self._publish_status()
         self.get_logger().info(

@@ -266,6 +266,9 @@ class Explorer:
         to the next goal. turn_in_place: half a turn on the spot, away from what held it; too close
         to a wall to turn (Nav2 refuses: a corner would hit it): back up 0.15 m first."""
         if not self.turn_in_place:
+            if not self.free_behind(0.25):
+                say('   stuck, but the floor behind it is not on the map: not backing up blind')
+                return
             say('   stuck: backing up 0.25 m the way it came')
             self.nav.backup(backup_dist=0.25, backup_speed=0.08, time_allowance=12)
             if self.run_task(20) == 'failed':
@@ -294,6 +297,22 @@ class Explorer:
         """0.3 m straight on, into what the LiDAR sees: the robot's own spot is not on the map yet."""
         self.nav.driveOnHeading(dist=0.3, speed=0.1, time_allowance=10)
         return self.run_task(15)
+
+    def free_behind(self, distance, rear=0.17, half_width=0.12):
+        """Is the floor from the robot's back to distance m behind it mapped and free? The LiDAR sees only
+        ahead, so backing up is blind: only over floor it has seen."""
+        here, g = self.pose(), self.grid()
+        if here is None:
+            return False
+        c, s = math.cos(here[2]), math.sin(here[2])
+        d = rear
+        while d <= rear + distance + 1e-9:
+            for side in (-half_width, 0.0, half_width):
+                cell = g.cell(here[0] - c * d - s * side, here[1] - s * d + c * side)
+                if cell is None or not g.free[cell]:
+                    return False
+            d += 0.05
+        return True
 
     def front_clear(self, distance=0.7, half_angle=math.radians(25)):
         """Does the LiDAR see nothing closer than distance m within half_angle of straight ahead?"""

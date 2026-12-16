@@ -113,6 +113,18 @@ def test_beams_through_a_wall_do_not_fit():
     assert c.fit(walls, pts, believed) < 0.3
 
 
+def test_the_map_to_compare_with_is_kept_for_a_while():
+    room, c = Layer(l_room(), RES, 0.0, 0.0), FitCheck(keep=10.0)
+    pose = (2.6, 3.5, 0.3)
+    pts = scan_points(*raycast(l_room(), pose), 0.05, 8.0)
+    c.update(room, pts, pose, now=0.0)
+    newer = Layer(l_room(), RES, 0.0, 0.0)
+    c.update(newer, pts, pose, now=5.0)
+    assert c.trusted is room                    # a slow error cannot draw itself into it within seconds
+    c.update(newer, pts, pose, now=11.0)
+    assert c.trusted is newer
+
+
 def drawn_twice(room, t):
     """room, and once more at t on top of it: what SLAM makes of a pose that is wrong by t."""
     twice = Layer(room.grid.copy(), RES, 0.0, 0.0)

@@ -74,7 +74,11 @@ class GyroOdomNode(Node):
         self.create_timer(1.0, self.measure_run)
         self.walls, self.scan, self.slam_yaw = WallHeading(), None, None
         self.create_subscription(LaserScan, '/scan', lambda m: setattr(self, 'scan', m), qos_profile_sensor_data)
-        self.create_timer(1.0, self.follow_walls)
+        # the walls as a landmark (WallHeading) assume walls at right angles: in a room where they are not, it
+        # pushed the heading off by a few degrees every second. sessions' fine_tune (/odom/correction) checks
+        # against the real map instead, so this is off unless asked for
+        if self.declare_parameter('wall_heading', False).value:
+            self.create_timer(1.0, self.follow_walls)
         self.create_subscription(String, '/odom/correction', self.on_correction, 10)
         self.create_timer(30.0, self.save_slip)
         self.last_imu = None     # stamp (s) of the last gyro message

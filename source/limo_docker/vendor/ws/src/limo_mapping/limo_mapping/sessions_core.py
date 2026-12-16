@@ -14,6 +14,7 @@ at transform(p, x, y, yaw) in the map.
 """
 import math
 import os
+import time
 from dataclasses import dataclass
 
 import numpy as np
@@ -126,15 +127,24 @@ class FitCheck:
     A pose close by that fits clearly better (`better`) counts as a misfit as well, however well the
     current one still does: near is then that pose, where the difference to the map is smallest."""
 
-    def __init__(self, good=0.5, low=0.3, checks=3, min_known=0.3, reach=6.0, better=0.15):
+    def __init__(self, good=0.5, low=0.3, checks=3, min_known=0.3, reach=6.0, better=0.15, keep=10.0):
         self.good, self.low, self.checks, self.min_known, self.reach = good, low, checks, min_known, reach
         self.better = better
+        # s a fitting map stays the one scans are compared with. Taking the newest every second let a slow
+        # turn draw itself into it bit by bit: the robot was 25 degrees off and still "fitted 86 %"
+        self.keep = keep
         self.models = {}            # id of a Layer -> (Layer, MapModel), for the two in use
         self.reset()
 
     def reset(self):
         self.trusted, self.bad, self.near = None, 0, None
+        self.trusted_at = -math.inf
         self.models.clear()
+
+    def trust(self, live, now, at_once=False):
+        """live becomes the map to compare with: at once (SLAM moved its map), else once keep s have passed."""
+        if at_once or now - self.trusted_at >= self.keep:
+            self.trusted, self.trusted_at = live, now
 
     def model(self, layer):
         if id(layer) not in self.models:
@@ -181,24 +191,26 @@ class FitCheck:
         stayed = self.model(live).score(walls, pose)
         return stayed < self.good or self.closest(live, walls, pose).score - stayed >= self.better
 
-    def update(self, live, points, pose):
+    def update(self, live, points, pose, now=None):
         """(score or None: cannot tell, lost). live: SLAM's newest map; points: robot frame."""
+        now = time.monotonic() if now is None else now
         self.near = None
         points = points[np.hypot(points[:, 0], points[:, 1]) <= self.reach]
         if live is None or len(points) < 30:
             return None, False
         if self.trusted is None:
-            self.trusted = live
+            self.trust(live, now, at_once=True)
         score = self.fit(self.trusted, points, pose)
         if score is not None and score >= self.good:
-            self.trusted, self.bad = live, 0
+            self.bad = 0
+            self.trust(live, now)
             return score, False
         newest = self.fit(live, points, pose)
         fits_newest = newest is not None and newest >= self.good
         if score is None or (fits_newest and self.map_moved(live, pose)):
             self.bad = 0
             if fits_newest:
-                self.trusted = live
+                self.trust(live, now, at_once=True)
             return newest, False
         near = self.closest(self.trusted, points, pose)
         if near.score >= self.good and near.score - score >= self.better:
@@ -206,7 +218,7 @@ class FitCheck:
         elif score >= self.low:             # people, moved chairs: no other place fits better
             self.bad = 0
             if fits_newest:
-                self.trusted = live
+                self.trust(live, now)
             return score, False
         self.bad += 1
         return score, self.bad >= self.checks

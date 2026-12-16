@@ -17,6 +17,7 @@ export class MapView {
     this.map = null;                            // {version, width, ..., picture}
     this.obstacles = null;                      // the same, of what it drives around
     this.showObstacles = false;
+    this.padding = 0.05;                        // m Nav2 keeps from everything ("Distance to walls")
     this.objects = [];
     this.scan = null;
     this.robot = null;
@@ -36,7 +37,9 @@ export class MapView {
   }
 
   set(values) {
+    const repad = "padding" in values && values.padding !== this.padding;
     Object.assign(this, values);
+    if (repad) this.paintHalo();
     if (!this.sure && values.robot) this.robot = this.lastSure || this.robot;
     if (this.sure) this.lastSure = this.robot;
     if (this.follow && this.robot) Object.assign(this.view, { x: this.robot.x, y: this.robot.y });
@@ -85,7 +88,43 @@ export class MapView {
         this.map.points.push([x0 + (i % width + 0.5) * res, y0 + (Math.floor(i / width) + 0.5) * res]);
       });
     }
-    if (this.obstacles) this.paintLayer(this.obstacles, null, "--danger");
+    if (this.obstacles) {
+      this.paintLayer(this.obstacles, null, "--danger");
+      this.paintHalo();
+    }
+  }
+
+  // The padding around everything it drives around: the obstacle cells grown by this.padding. Gaps the
+  // "Narrowest gap" closes are already obstacles in this layer (live_map), so both sliders show here.
+  paintHalo() {
+    this.dirty = true;
+    const m = this.obstacles;
+    if (!m) return;
+    const { width: w, height: h, cells, resolution: res } = m;
+    const k = this.padding > 0 ? Math.max(1, Math.round(this.padding / res)) : 0;
+    if (!k) { m.halo = null; return; }
+    const hex = getComputedStyle(this.canvas).getPropertyValue("--warn").trim();
+    const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const image = new ImageData(w, h), disc = [];
+    for (let dr = -k; dr <= k; dr++) for (let dc = -k; dc <= k; dc++) if (dr * dr + dc * dc <= k * k) disc.push([dr, dc]);
+    for (let row = 0; row < h; row++) {
+      for (let col = 0; col < w; col++) {
+        const v = cells[row * w + col];
+        if (v < 65 || v === 255) continue;
+        for (const [dr, dc] of disc) {
+          const r = row + dr, c = col + dc;
+          if (r < 0 || r >= h || c < 0 || c >= w) continue;
+          const i = ((h - 1 - r) * w + c) * 4;
+          image.data.set(rgb, i);
+          image.data[i + 3] = 255;
+        }
+      }
+    }
+    const picture = document.createElement("canvas");
+    picture.width = w;
+    picture.height = h;
+    picture.getContext("2d").putImageData(image, 0, 0);
+    m.halo = picture;
   }
 
   // the cells as a picture, one pixel per cell, north up. No floor colour: see-through
@@ -223,8 +262,12 @@ export class MapView {
     for (const m of [this.map, this.showObstacles && this.obstacles]) {
       if (!m?.picture) continue;
       g.imageSmoothingEnabled = false;
-      g.globalAlpha = m === this.map ? 1 : 0.45;
       const size = [m.width * m.resolution, m.height * m.resolution];
+      if (m !== this.map && m.halo) {           // the padding first, under the obstacles
+        g.globalAlpha = 0.25;
+        g.drawImage(m.halo, X(m.origin_x), Y(m.origin_y + size[1]), size[0] * s, size[1] * s);
+      }
+      g.globalAlpha = m === this.map ? 1 : 0.45;
       g.drawImage(m.picture, X(m.origin_x), Y(m.origin_y + size[1]), size[0] * s, size[1] * s);
       g.globalAlpha = 1;
     }
@@ -281,6 +324,14 @@ export class MapView {
       const { x, y, yaw } = this.robot, k = Math.max(s, 90);
       g.save();
       g.translate(X(x), Y(y));
+      // true to scale: the robot (0.32 x 0.22 m, 0.19 m to a corner) and the distance it keeps from everything
+      g.lineWidth = 1.5;
+      g.strokeStyle = color("--warn");
+      g.setLineDash([4, 4]);
+      g.beginPath();
+      g.arc(0, 0, (0.195 + this.padding) * s, 0, 2 * Math.PI);
+      g.stroke();
+      g.setLineDash([]);
       g.lineWidth = 3;
       g.strokeStyle = color(this.sure ? "--robot" : "--lidar");
       g.setLineDash(this.sure ? [] : [6, 5]);

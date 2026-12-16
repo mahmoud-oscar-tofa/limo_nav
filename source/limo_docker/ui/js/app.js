@@ -289,6 +289,7 @@ function drawBoxes(g) {
 
 function showPadding(cm) {
   $("padding").value = cm;
+  map.set({ padding: cm / 100 });
   $("padding-value").textContent = Number(cm) ? `${cm} cm` : "0 cm, pushes";
 }
 

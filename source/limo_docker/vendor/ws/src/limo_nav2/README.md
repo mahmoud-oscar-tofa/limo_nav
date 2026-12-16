@@ -7,7 +7,7 @@ handles the ones nothing saw.
 
 - No turning on the spot: on this floor the LIMO's wheels scrub and it hardly turns (told 0.89 rad, it turned
   0.04); with turning on the spot it turned endlessly. Planner: Smac Hybrid-A* with Reeds-Shepp moves (arcs of
-  at least 0.4 m radius, short reverses with a penalty, like a car's 3-point turn) on a 10 cm grid, only over
+  at least 0.4 m radius, short reverses with a penalty, like a car's 3-point turn) on the 5 cm grid, only over
   mapped floor (`allow_unknown: false`: a reverse is never blind). Controller: Regulated Pure Pursuit at
   0.5 m/s and 10 Hz, `use_rotate_to_heading: false`, `allow_reversing: true` (only where the path reverses,
   0.1 m/s at most). `yaw_goal_tolerance` 0.6 rad.

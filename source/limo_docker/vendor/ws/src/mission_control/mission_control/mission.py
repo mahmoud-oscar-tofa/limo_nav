@@ -7,6 +7,8 @@
   already is checked first (DRIVE -> CHECK). With "vla": true, or a thing the detector has no class
   for, LightNav-0 does the looking (VLA_SEARCH); silent or at the wrong thing: SEARCH takes over.
   "Go to the red backpack" (/mission/goto with {"class"[, "color"]}) then drives to what was tagged.
+  A goto with "vla": true: LightNav-0 drives there (VLA_DRIVE), told the way from where the robot is; Nav2
+  (DRIVE) takes over when it does not answer, stops short or comes no closer.
 
 "Find the <class>" (/mission/target_class, plain):
   IDLE -> COMMAND -> DRIVE -> CHECK -> APPROACH -> ARRIVED for one seen before (on the object map,
@@ -78,8 +80,8 @@ from limo_mapping.ready import nav_active
 from limo_mapping.runlog import RunLog
 from limo_mapping.runlog import save as save_run
 from limo_mapping.sessions_core import compose, is_far, part_of
-from mission_control.logic import (ahead, cost_at, handover_pose, keep_up_wait, known_of_class, mean_position,
-                                   nearest_of_class, nearest_tagged, vln_silence)
+from mission_control.logic import (ahead, bearing, cost_at, drive_instruction, handover_pose, keep_up_wait,
+                                   known_of_class, mean_position, nearest_of_class, nearest_tagged, vln_silence)
 from object_detection.color import of_detection, same
 from target_search.progress import Progress
 from target_search.search import CANCELLED, FOUND, TIMEOUT, TargetSearch, load_points
@@ -100,7 +102,7 @@ class TooLong(Exception):
     """Raised inside any wait once the mission has run for mission_timeout."""
 
 
-ACTIVE = ('COMMAND', 'SEARCH', 'VLA_SEARCH', 'LOCALIZE', 'TAG', 'HOME', 'RETURN', 'ALERT', 'GUIDE', 'DRIVE',
+ACTIVE = ('COMMAND', 'SEARCH', 'VLA_SEARCH', 'VLA_DRIVE', 'LOCALIZE', 'TAG', 'HOME', 'RETURN', 'ALERT', 'GUIDE', 'DRIVE',
           'CHECK', 'APPROACH')
 OPEN = ('IDLE', 'ARRIVED', 'FAILED')       # a new command is taken
 
@@ -122,6 +124,8 @@ class MissionControl:
             'arrive_distance': 0.5, 'camera_offset': 0.17, 'approach_timeout': 30.0,
             'use_vln': True, 'vln_wait': 20.0, 'min_gap': 0.25, 'low_gap': 0.45,
             'vla_search_time': 120.0,         # s LightNav-0 gets to find the object by itself
+            'vla_drive_stuck': 20.0,          # s VLA_DRIVE may go without getting 0.15 m closer
+            'vla_spot_reached': 0.3,          # m from a picked spot (no object there) that counts as there
             'tag_range': 0.7,     # m: an object on the map this close to what was found is the same one
             'idle_after': 5.0,
             'guide_user': False,  # find: back to the user and guide them (T9/T10), not drive to the object
@@ -681,7 +685,7 @@ class MissionControl:
             self.target_xy = (self.goto['x'], self.goto['y'])
             self.tell_detector()
             self.log(f'go to {self.target_class} at ({self.target_xy[0]:.2f}, {self.target_xy[1]:.2f})')
-            return 'DRIVE'
+            return 'VLA_DRIVE' if self.vla and self.p('use_vln') else 'DRIVE'
         self.confirmed = False
         self.tell_detector()
         if self.guide and not self.home:
@@ -799,6 +803,55 @@ class MissionControl:
         self.log(f'LightNav-0 stopped at the {self.target_name()}, about '
                  f'({self.target_xy[0]:.2f}, {self.target_xy[1]:.2f})')
         return self.after_found()
+
+    def state_vla_drive(self):
+        """LightNav-0 drives to the place picked on the map. It sees only the camera image, so it is told the
+        way again whenever that changes: "Go to the chair, about 2.0 m ahead, a little to the left, and stop."
+        Beside or behind the robot it is turned to first. Nav2 (DRIVE) takes over when LightNav-0 does not
+        answer, stops short, or comes no closer for vla_drive_stuck s."""
+        named = self.target_class not in (None, '', 'object')
+        robot = self.robot_pose()
+        if robot is None:
+            return self.fail('no robot pose in the map', go_home=False)
+        turn = bearing(robot, self.target_xy)
+        if abs(turn) > math.radians(60):            # out of the camera's view
+            self.log(f'turning {math.degrees(turn):.0f} deg toward it first')
+            self.nav.spin(spin_dist=turn, time_allowance=15)
+            self.run_task()
+        self.log(f'LightNav-0 drives to {self.target_name() if named else "the spot"}')
+        self.vln_stop, self.vln_heard = False, None
+        start = best_at = self.now()
+        best, told, why = math.inf, '', ''
+        self.enable_pub.publish(Bool(data=True))
+        try:
+            while True:
+                robot = self.robot_pose()
+                if robot is None:
+                    why = 'lost the robot pose'
+                    break
+                d = math.dist(robot[:2], self.target_xy)
+                there = self.close_enough() if named else d <= self.p('vla_spot_reached')
+                if there:
+                    self.log(f'LightNav-0 brought it there ({d:.2f} m from the place)')
+                    return 'ARRIVED'
+                text = drive_instruction(robot, self.target_xy, self.target_name() if named else None)
+                if text != told:
+                    self.instr_pub.publish(String(data=text))
+                    told = text
+                if d < best - 0.15:
+                    best, best_at = d, self.now()
+                why = self.vln_gone(start)
+                if not why and self.vln_stop:
+                    why = f'stopped {d:.1f} m short'
+                if not why and self.now() - best_at > self.p('vla_drive_stuck'):
+                    why = f'came no closer in {self.p("vla_drive_stuck"):.0f} s'
+                if why:
+                    break
+                self.spin(0.1)
+        finally:
+            self.stop_vln()
+        self.log(f'LightNav-0 {why}: Nav2 takes over')
+        return 'DRIVE'
 
     def vln_gone(self, start):
         """Why LightNav-0, told at `start`, is not worth waiting for any longer, or ''."""

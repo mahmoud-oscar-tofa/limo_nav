@@ -165,16 +165,22 @@ class Missions:
         return self._send("goto", json.dumps({"class": d["class"], "color": d["color"]}), f'go to {d["name"]}')
 
     @expose("mission")
-    def goto(self, object_id: str) -> dict:
+    def goto(self, object_id: str, vla: bool = False) -> dict:
         """Drive next to an object of objects(), as close as is safe, facing it. LightNav-0 drives the
-        last metres; Nav2 when it does not answer."""
-        goal = self._object_goal(object_id)
+        last metres; Nav2 when it does not answer. vla=true: LightNav-0 drives the whole way (Nav2 takes
+        over when it does not answer or gets stuck)."""
+        goal = self._with_vla(self._object_goal(object_id), vla)
         return self._send("goto", json.dumps(goal), f"go to {goal['id']}")
 
     @expose("mission")
-    def goto_point(self, x: float, y: float) -> dict:
-        """Drive next to the point x, y (m, map frame), as close as is safe, facing it."""
-        return self._send("goto", json.dumps(self._point_goal(x, y)), f"go to ({x:.2f}, {y:.2f})")
+    def goto_point(self, x: float, y: float, vla: bool = False) -> dict:
+        """Drive next to the point x, y (m, map frame), as close as is safe, facing it. vla: see goto."""
+        return self._send("goto", json.dumps(self._with_vla(self._point_goal(x, y), vla)), f"go to ({x:.2f}, {y:.2f})")
+
+    def _with_vla(self, goal: dict, vla: bool) -> dict:
+        if vla and not self._navigation.vla_url():
+            raise ValueError("the VLA is not set up: set its address under Driving first")
+        return {**goal, "vla": True} if vla else goal
 
     @expose("mission")
     def go_home(self) -> dict:

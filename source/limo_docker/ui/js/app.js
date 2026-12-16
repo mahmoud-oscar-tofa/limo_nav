@@ -9,7 +9,7 @@ import { lidarStream, stateStream, videoStream } from "./streams.js";
 const $ = (id) => document.getElementById(id);
 const RESTING = [null, undefined, "STARTING", "IDLE", "ARRIVED", "FAILED"];
 const DOING = {
-  COMMAND: "Getting ready for", SEARCH: "Exploring, looking for", VLA_SEARCH: "The VLA is looking for", LOCALIZE: "Found, measuring where it is:",
+  COMMAND: "Getting ready for", SEARCH: "Exploring, looking for", VLA_SEARCH: "The VLA is looking for", VLA_DRIVE: "The VLA drives to", LOCALIZE: "Found, measuring where it is:",
   TAG: "Putting it on the map:", HOME: "Found, on the way back to the start:", DRIVE: "Driving to", CHECK: "Checking whether it is there:",
   APPROACH: "The last metres to", RETURN: "Going back for you:", ALERT: "Found:", GUIDE: "Showing you the way to",
 };
@@ -122,6 +122,9 @@ function showChosen() {
     : chosen.problem || (mapping ? "Going there stops the mapping" : mine?.error)
     || (mine?.points ? `${mine.length.toFixed(1)} m to drive` : "Looking for a way…");
   $("go-picked").disabled = isBusy() || collecting || !(mine?.points || mapping);
+  // only while the laptop's VLA answers ("plugged in"): ready or driving
+  $("vla-picked").hidden = !["IDLE", "RUNNING"].includes(state.vla?.status) || !state.vla?.url;
+  $("vla-picked").disabled = isBusy() || collecting;
 }
 $("collect").onsubmit = (e) => {
   e.preventDefault();
@@ -135,11 +138,15 @@ $("collect").onsubmit = (e) => {
   });
 };
 $("unpick").onclick = unpick;
-$("go-picked").onclick = () => tell(async () => {
-  const { object, point } = chosen;
-  await (object ? call("goto", { object_id: object.id }) : call("goto_point", point));
-  unpick();
-});
+function goPicked(vla) {
+  return () => tell(async () => {
+    const { object, point } = chosen;
+    await (object ? call("goto", { object_id: object.id, vla }) : call("goto_point", { ...point, vla }));
+    unpick();
+  });
+}
+$("go-picked").onclick = goPicked(false);
+$("vla-picked").onclick = goPicked(true);
 
 // What the robot is doing, in words: "Driving to the red chair". "" when it has no mission
 function doing(m) {
@@ -268,6 +275,7 @@ function onState(now, changed) {
     if (document.activeElement !== $("vla-url")) $("vla-url").value = url;
     const words = { OFF: ["not set"], IDLE: ["ready"], RUNNING: ["driving", "good"], ERROR: ["not reachable", "bad"] };
     chip($("vla-status"), ...(words[status] || ["starts with the robot"]));
+    if (chosen) showChosen();             // "VLA drives" shows only while the VLA answers
   }
 }
 

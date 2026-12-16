@@ -55,7 +55,7 @@ python -m limo_server --backend ros2 --host 0.0.0.0 --token <secret>
 | navigation | `vla(url="")` | where LightNav-0 runs (`ws://<gpu host>:8051`, `off` forgets it) and its status |
 | mission | `command(text, vla=false)` | in words: "find the red backpack", "go to the red backpack", "stop" |
 | mission | `find(target, vla=false, home=true)` | find the first that fits, tag it, come back; starts what it needs, no map needed |
-| mission | `go_to(target)`, `goto(object_id)`, `goto_point(x, y)` | drive to something on the map |
+| mission | `go_to(target)`, `goto(object_id, vla)`, `goto_point(x, y, vla)` | drive to something on the map; vla=true: LightNav-0 drives, Nav2 takes over when it fails |
 | mission | `go_home()` | back to where the robot was when this map began |
 | mission | `plan(object_id)`, `plan_point(x, y)`, `route()` | the path `goto` would take, without driving; while it drives, the one it is on |
 | mission | `cancel()`, `mission()` | stop it; its state and how the last one ended |

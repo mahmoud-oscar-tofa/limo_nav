@@ -1,7 +1,8 @@
 import math
 from types import SimpleNamespace
 
-from mission_control.logic import (ahead, cost_at, handover_pose, keep_up_wait, nearest_of_class, nearest_tagged,
+from mission_control.logic import (ahead, bearing, cost_at, drive_instruction, handover_pose, keep_up_wait,
+                                   nearest_of_class, nearest_tagged,
                                    ray_free, vln_silence)
 
 NAN = float('nan')
@@ -83,3 +84,14 @@ def test_vln_silence():
     assert 'not set up' in vln_silence(4.0, 0.0, None, 'IDLE', 12.0)
     assert vln_silence(20.0, 0.0, 18.0, 'RUNNING', 12.0) == ''
     assert 'has not answered' in vln_silence(20.0, 0.0, 10.0, 'RUNNING', 12.0)
+
+
+def test_the_way_is_told_from_the_robot():
+    robot = (1.0, 1.0, math.pi / 2)                             # facing +y
+    assert abs(bearing(robot, (1.0, 3.0))) < 1e-9
+    assert bearing(robot, (0.0, 1.0)) > 0                       # -x is on its left
+    assert drive_instruction(robot, (1.0, 3.04), 'chair') == 'Go to the chair, about 2.0 m straight ahead, and stop.'
+    assert drive_instruction(robot, (0.5, 2.0)) == 'Go to the spot about 1.0 m ahead, a little to the left and stop.'
+    assert 'to the right' in drive_instruction(robot, (2.5, 1.2))
+    assert 'behind' in drive_instruction(robot, (1.0, -1.0))
+    assert 'about 0.5 m' in drive_instruction(robot, (1.0, 1.1))  # never "0.0 m"

@@ -115,3 +115,32 @@ def known_of_class(objects, cls, robot, rejected=(), apart=0.5):
     found = [(x, y) for c, x, y in objects if c == cls
              and all(math.dist((x, y), r) > apart for r in rejected)]
     return sorted(found, key=lambda p: math.dist(p, robot))
+
+
+def bearing(robot, target):
+    """Angle (rad, -pi..pi, left positive) from the robot's heading to target (x, y); robot (x, y, yaw)."""
+    b = math.atan2(target[1] - robot[1], target[0] - robot[0]) - robot[2]
+    return math.atan2(math.sin(b), math.cos(b))
+
+
+def way_words(robot, target):
+    """The way to target as a person tells it, seen from the robot: 'about 2.0 m ahead, a little to the left'.
+    The distance in half metres, so the words (and the instruction) change only now and then."""
+    d = max(0.5, round(math.dist(robot[:2], target) * 2) / 2)
+    deg = math.degrees(bearing(robot, target))
+    side = 'left' if deg > 0 else 'right'
+    if abs(deg) <= 15:
+        where = 'straight ahead'
+    elif abs(deg) <= 45:
+        where = f'ahead, a little to the {side}'
+    elif abs(deg) <= 110:
+        where = f'to the {side}'
+    else:
+        where = 'behind'
+    return f'about {d:.1f} m {where}'
+
+
+def drive_instruction(robot, target, name=None):
+    """What LightNav-0 is told to drive to a place on the map: the thing there (name) or only the spot."""
+    way = way_words(robot, target)
+    return f'Go to the {name}, {way}, and stop.' if name else f'Go to the spot {way} and stop.'

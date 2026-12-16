@@ -14,10 +14,10 @@ goes on from there.
 
 Needs mapping.launch.py (slam_toolbox, map -> base_link) and Nav2 (navigate_to_pose, spin). The
 LiDAR only sees forward (-110° to +110°). It drives straight on at once while the way is free, then to the
-frontiers; it can turn on the spot (turn_in_place, true) for a big change of direction and when stuck, and
+frontiers in arcs. turn_in_place (false) turns on the spot when stuck, and
 look_around_every s > 0 adds a full turn now and then (off: on the spot the LIMO's wheels scrub and turning
-takes long; sessions' drift checks correct the pose while it drives). Nav2 (Smac 2D) plans a path in any direction; the robot turns to
-face it and never reverses. Goals the robot cannot reach (Nav2 fails, no progress within goal_timeout, or
+takes long; sessions' drift checks correct the pose while it drives). Nav2 (Smac Hybrid-A*) plans arcs and
+short reverses, only over mapped floor. Goals the robot cannot reach (Nav2 fails, no progress within goal_timeout, or
 it got no closer within stuck_time) are left out from then on; when it got stuck it turns half a circle,
 or (turn_in_place false) backs up 0.25 m, but only over floor the map shows free.
 A pause (/safety/pause, limo_server pause()) cancels the current goal; after it, the next frontier is chosen again.
@@ -39,7 +39,8 @@ Parameters (-1 = the mode's default):
   views           after the frontiers, also drive to floor the camera has not seen (false: it stops
                   as soon as the room is closed)
   return_home     drive back to where it started (true)
-  turn_in_place   turn on the spot to look around (true; false: the LIMO's wheels scrub too much on this floor)
+  turn_in_place   turn on the spot when stuck or to look around (false: on this floor the wheels scrub and
+                  it hardly turns; it then backs up over mapped floor and drives arcs)
   look_around_every  s between two looks all around while mapping (0: never; the drift checks do it driving)
 """
 import json
@@ -98,7 +99,7 @@ class Explorer:
         self.stuck_time = p('stuck_time', 10.0)
         self.stuck_distance = p('stuck_distance', 0.15)
         self.return_home = p('return_home', True)
-        self.turn_in_place = p('turn_in_place', True)
+        self.turn_in_place = p('turn_in_place', False)
         self.look_around_every = p('look_around_every', 0.0)
         self.looked_around = time.monotonic()
         self.spin_at_goals = d['spin_at_goals'] and self.turn_in_place

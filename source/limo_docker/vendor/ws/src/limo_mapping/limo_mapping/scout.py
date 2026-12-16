@@ -116,7 +116,8 @@ class Scout:
         if goals:
             if mode == 'fast':
                 return max(goals, key=lambda g: g.gain / (self.cost(pose, g.x, g.y, g.path) + 1.0))
-            return min(goals, key=lambda g: self.cost(pose, g.x, g.y, g.path) - 0.5 * min(g.gain, 3.0))
+            # close ones first, but a big opening is worth a detour: it maps the most unknown floor per metre
+            return min(goals, key=lambda g: self.cost(pose, g.x, g.y, g.path) - 1.0 * min(g.gain, 4.0))
         return self._view(grid, pose) if self.views else None
 
     def _view(self, grid, pose, spacing=0.5, spots=150, rays=48):

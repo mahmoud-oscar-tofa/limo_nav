@@ -43,8 +43,9 @@ controller_server:
       # so with 0.15 it always stopped ~0.145 m away and the true error (plus the localization
       # error) was up to 0.21 m in the sim. The margin is for the robot's own position error.
       xy_goal_tolerance: 0.08
-      # it turns on the spot at the goal to face the way the goal says
-      yaw_goal_tolerance: 0.25
+      # 0.6 rad: it does not turn on the spot at the goal; the path ends in the goal's heading, the controller
+      # gets within ~0.3 rad of it
+      yaw_goal_tolerance: 0.6
     FollowPath:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
       # 0.5 m/s normally; mission control sets 0.35 for guiding (T10)
@@ -67,16 +68,16 @@ controller_server:
       regulated_linear_scaling_min_radius: 0.9
       regulated_linear_scaling_min_speed: 0.25
       use_fixed_curvature_lookahead: false
-      # Turns on the spot to face the path when it points more than rotate_to_heading_min_angle away (the 2D
-      # planner's paths start in any direction), and at the goal. The LIMO's wheels scrub when it turns on the
-      # spot: stall_guard notices when it does not get round, and gyro_odom measures the real turn
-      use_rotate_to_heading: true
+      # No turning on the spot: on this floor the wheels scrub and it hardly turns, so it turned endlessly. The
+      # planner (Hybrid-A*, Reeds-Shepp) plans arcs and short reverses instead; the controller follows them
+      use_rotate_to_heading: false
       # only for a big change of direction (70 deg): smaller ones are driven as an arc, which the LIMO does
       # well, while on the spot its wheels scrub and it turns slowly
       rotate_to_heading_min_angle: 1.2
       max_angular_accel: 1.5
-      # never backwards: it cannot see behind it (and Nav2 does not combine it with use_rotate_to_heading)
-      allow_reversing: false
+      # backwards only where the planned path does (a 3-point turn), over mapped floor (allow_unknown false);
+      # the velocity smoother keeps it to 0.1 m/s
+      allow_reversing: true
       max_robot_pose_search_dist: 10.0
       cost_scaling_dist: 0.3
       cost_scaling_gain: 1.0
@@ -243,25 +244,43 @@ planner_server:
   ros__parameters:
     expected_planner_frequency: 1.0
     planner_plugins: ["GridBased"]
-    # Smac 2D: a path over the grid in any direction. The robot turns on the spot to face it (the controller's
-    # use_rotate_to_heading) and never reverses, so it never backs up blind (the LiDAR sees only ahead). It
-    # replaced Hybrid-A* with Reeds-Shepp arcs and short reverses, which the controller cannot combine with
-    # turning on the spot. Quicker to plan, too.
+    # Smac Hybrid-A* with Reeds-Shepp moves: arcs (no tighter than minimum_turning_radius) and short reverses,
+    # never a turn on the spot: on this floor the LIMO's wheels scrub and it hardly turns on the spot (told
+    # 0.89 rad, it turned 0.04), so with turning on the spot (Smac 2D + use_rotate_to_heading) it turned
+    # endlessly. Reverses only over mapped floor (allow_unknown false): the LiDAR sees only ahead.
     GridBased:
-      plugin: "nav2_smac_planner::SmacPlanner2D"
+      plugin: "nav2_smac_planner::SmacPlannerHybrid"
       # searched on a 10 cm grid: four times fewer cells, a path in well under a second on the robot's busy
       # processor; the path is smoothed afterwards
       downsample_costmap: true
       downsampling_factor: 2
       tolerance: 0.3
-      # only through mapped floor: what is behind the robot is unknown to its LiDAR. Frontier goals and search
-      # spots are on mapped floor; live_map marks the robot's own spot free
+      # only through mapped floor: what is behind the robot is unknown to its LiDAR, and a reverse into it would
+      # be blind. Frontier goals and search spots are on mapped floor; live_map marks the robot's own spot free
       allow_unknown: false
       max_iterations: 1000000
       max_on_approach_iterations: 1000
       max_planning_time: 1.5
-      cost_travel_multiplier: 2.0      # keeps to the middle of passages, away from chairs and walls
-      use_final_approach_orientation: false
+      motion_model_for_search: "REEDS_SHEPP"
+      angle_quantization_bins: 72
+      analytic_expansion_ratio: 3.5
+      analytic_expansion_max_length: 3.0
+      analytic_expansion_max_cost: 200.0
+      analytic_expansion_max_cost_override: false
+      minimum_turning_radius: 0.4      # m: at 0.25 m/s that is 0.6 rad/s while driving on
+      reverse_penalty: 5.0             # forward arcs first; reverse only when it must, and briefly
+      change_penalty: 0.3
+      non_straight_penalty: 1.2
+      cost_penalty: 2.0
+      retrospective_penalty: 0.015
+      # m: the table of turning paths it computes before it can start; the work grows with its square
+      lookup_table_size: 5.0
+      cache_obstacle_heuristic: false
+      debug_visualizations: false
+      use_quadratic_cost_penalty: false
+      downsample_obstacle_heuristic: true
+      allow_primitive_interpolation: false
+      smooth_path: true
       smoother:
         max_iterations: 1000
         w_smooth: 0.3

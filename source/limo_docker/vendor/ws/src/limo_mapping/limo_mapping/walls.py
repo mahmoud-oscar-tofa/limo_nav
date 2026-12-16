@@ -341,12 +341,16 @@ def wall_points(grid, res, min_wall=0.4, reach=0.1, beside=0.15):
     where they were measured; the others are free floor. Only for showing and saving: planning and
     localization use the furniture as well."""
     grid = np.asarray(grid)
-    occ = remove_specks(grid >= OCC)
+    # no remove_specks here: a wall a few metres away is single cells 10-15 cm apart (the LiDAR's beams are
+    # 0.9 deg apart), all "specks", and it vanished from the map. A stray return makes no line of 30 cm and
+    # 4 points, so it stays out all the same. Lines may have gaps of 30 cm and be a third filled, as far walls
+    occ = grid >= OCC
     out = np.where(grid >= OCC, 0, grid).astype(np.int8)
     rr, cc = np.nonzero(occ)
     solid = ~((grid >= 0) & (grid < OCC))
     pieces = []
-    for s, _ in find_segments(np.stack([(cc + 0.5) * res, (rr + 0.5) * res], axis=1), res):
+    for s, _ in find_segments(np.stack([(cc + 0.5) * res, (rr + 0.5) * res], axis=1), res,
+                              max_gap=0.3, density=0.35):
         cells = island(solid, s, res)
         if cells is None:
             pieces.append(s)

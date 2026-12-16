@@ -5,12 +5,12 @@ skidding, plus three nodes of its own: `live_map` keeps the map up to date and c
 `depth_obstacles` finds obstacles lower than the LiDAR with the depth camera, and `bump_guard`
 handles the ones nothing saw.
 
-- Turning on the spot. Planner: Smac 2D on a 10 cm grid, only through mapped floor, paths in any direction.
-  Controller: Regulated Pure Pursuit at 0.5 m/s and 10 Hz, `use_rotate_to_heading: true` (it turns on the
-  spot, at 0.6 rad/s, to face the path when it points more than 45° away, and at the goal),
-  `allow_reversing: false` (it never drives backwards: the LiDAR sees only ahead). `yaw_goal_tolerance`
-  0.25 rad. The LIMO's wheels scrub when it turns on the spot: `stall_guard` notices when it does not get
-  round, and `gyro_odom` measures the real turn.
+- No turning on the spot: on this floor the LIMO's wheels scrub and it hardly turns (told 0.89 rad, it turned
+  0.04); with turning on the spot it turned endlessly. Planner: Smac Hybrid-A* with Reeds-Shepp moves (arcs of
+  at least 0.4 m radius, short reverses with a penalty, like a car's 3-point turn) on a 10 cm grid, only over
+  mapped floor (`allow_unknown: false`: a reverse is never blind). Controller: Regulated Pure Pursuit at
+  0.5 m/s and 10 Hz, `use_rotate_to_heading: false`, `allow_reversing: true` (only where the path reverses,
+  0.1 m/s at most). `yaw_goal_tolerance` 0.6 rad.
 - Behavior tree `behavior_trees/navigate_to_pose.xml`: keeps the path while it is valid, for at
   most 5 s (replanning every second let the path flip between two ways around an obstacle, and the
   robot turned back and forth); recoveries are clear costmaps and wait 1 s (no spin), at most

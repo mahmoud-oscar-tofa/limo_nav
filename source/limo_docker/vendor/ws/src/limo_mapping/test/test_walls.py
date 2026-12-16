@@ -70,5 +70,13 @@ def test_furniture_is_left_out_walls_stay():
     assert (clean[5, 5:85] >= OCC).all() and (clean[5:65, 5] >= OCC).all()
 
 
+def test_a_far_wall_of_single_cells_stays():
+    g = room()
+    g[64, 5:85] = 0
+    g[64, 5:85:3] = 100                  # the top wall seen from afar: one cell in three, 15 cm apart
+    out = wall_points(g, 0.05)
+    assert (out[64, 5:85:3] >= OCC).all()
+
+
 def test_an_empty_map_has_no_walls():
     assert (wall_points(np.full((20, 20), -1, np.int8), 0.05) == -1).all()

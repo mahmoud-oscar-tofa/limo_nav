@@ -36,7 +36,7 @@ jobs:
     doc: YOLO26 on the camera (/detections) and the objects it finds on the map (/objects), while a map exists
     params: {model: yolo26n.onnx, rate: "2"}
     cmd:
-      - ros2 launch object_detection detection.launch.py model:={model} max_rate:={rate}
+      - ros2 launch object_detection detection.launch.py model:={model} max_rate:={rate} threads:=1
       - ros2 launch object_localization localization.launch.py
 
   mapping:
@@ -150,7 +150,7 @@ jobs:
     # objects as in the objects job, but starting with the objects saved with the map
     cmd:
       - ros2 launch mission_control limo_mission.launch.py map:=/data/maps/{map} speech:={speech}
-      - ros2 launch object_detection detection.launch.py model:={model} max_rate:=2
+      - ros2 launch object_detection detection.launch.py model:={model} max_rate:=2 threads:=1
       - ros2 launch object_localization localization.launch.py objects_file:=/data/maps/{map}.objects.yaml
 
   collect:

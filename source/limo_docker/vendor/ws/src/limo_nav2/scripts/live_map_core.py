@@ -140,6 +140,7 @@ class LiveGrid:
         self.stray_decay, self.stray_max = stray_decay, stray_max
         self.stray = None             # scattered: returns per cell, fading with time
         self.scan_count = 0
+        self._clusters = None         # clusters() of the stray counts as they are now (None: work it out)
         self.grid = None
         self.base = None              # the map from slam_toolbox, cleaned
         self.votes = None             # gone
@@ -166,6 +167,7 @@ class LiveGrid:
             self.votes, self.hits, self.low, self.stray = (move_into(a, self.grid, grid)
                                                            for a in (self.votes, self.hits, self.low, self.stray))
         self.grid, self.base = grid, data
+        self._clusters = None
         self.walls = data >= OCCUPIED if walls is None else walls & (data >= OCCUPIED)
         self.near_wall = widen(data >= OCCUPIED, 2)     # 10 cm: the localization is a few cm off at times
 
@@ -248,6 +250,7 @@ class LiveGrid:
         self.scan_count += 1
         if self.scan_count % self.stray_decay == 0:
             self.stray[self.stray > 0] -= 1
+        self._clusters = None
         after = (self.freed(), self.added())
         return not (np.array_equal(before[0], after[0]) and np.array_equal(before[1], after[1])
                     and np.array_equal(clusters_before, self.clusters()))
@@ -281,6 +284,7 @@ class LiveGrid:
         near = (rows - r0) ** 2 + (cols - c0) ** 2 <= k * k
         for arr in (self.low, self.hits, self.stray):
             arr[rows, cols] = np.where(near, 0, arr[rows, cols])
+        self._clusters = None
 
     def around(self, robot, radius):
         """Cells within radius m of robot (x, y) (bool array); none when robot is None."""
@@ -329,11 +333,15 @@ class LiveGrid:
         thin things the LiDAR only grazes. A cell of its own, hit once, is noise."""
         if self.grid is None:
             return None
-        k = self.cluster_radius
-        s = np.pad(self.stray.astype(np.int32), k)
-        h, w = self.stray.shape
-        near = sum(s[dr:dr + h, dc:dc + w] for dr in range(2 * k + 1) for dc in range(2 * k + 1))
-        return (near >= self.cluster_hits) & (self.stray > 0) & ~self.near_wall
+        if self._clusters is None:          # worked out once per scan, however often it is asked for
+            k = self.cluster_radius
+            # sums over every (2k+1) x (2k+1) square at once, from running totals (an integral image)
+            s = np.pad(self.stray.astype(np.int32), ((k + 1, k), (k + 1, k))).cumsum(0).cumsum(1)
+            h, w = self.stray.shape
+            n = 2 * k + 1
+            near = s[n:n + h, n:n + w] - s[:h, n:n + w] - s[n:n + h, :w] + s[:h, :w]
+            self._clusters = (near >= self.cluster_hits) & (self.stray > 0) & ~self.near_wall
+        return self._clusters
 
     def low_cells(self):
         """Cells where the depth camera sees something lower than the LiDAR (bool array)."""

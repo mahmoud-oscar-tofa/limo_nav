@@ -115,8 +115,11 @@ def test_drift_is_taken_back_by_the_walls():
 
 
 def test_a_gyro_that_disagrees_with_the_wheels_is_not_believed():
-    # 0.05: turning on the spot, the wheels scrub and the robot hardly turns; the gyro is right then
-    for gyro_per_wheel, believed in ((0.8, True), (0.05, True), (-0.8, False), (57.3 * 0.8, False), (0.0, False)):
+    # 0.05: turning on the spot, the wheels scrub and the robot hardly turns; the gyro is right then.
+    # -0.05: stuck, the wheels turn and the robot does not; the gyro reads noise around 0 and is right too.
+    # 0.0 exactly: a dead gyro
+    for gyro_per_wheel, believed in ((0.8, True), (0.05, True), (-0.05, True), (-0.8, False), (57.3 * 0.8, False),
+                                     (0.0, False)):
         check = GyroCheck()
         assert check.believable()                   # nothing to compare yet
         for _ in range(40):

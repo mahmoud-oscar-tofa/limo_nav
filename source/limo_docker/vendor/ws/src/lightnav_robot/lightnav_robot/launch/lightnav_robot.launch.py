@@ -29,7 +29,9 @@ def generate_launch_description():
         Node(package='vln_client', executable='vln_client', name='vln_client', output='screen',
              parameters=[{'server_url': LaunchConfiguration('server_url'),
                           'image_topic': LaunchConfiguration('image_topic'),
-                          'image_transport': 'compressed', 'use_sim_time': sim}]),
+                          'image_transport': 'compressed', 'use_sim_time': sim,
+                          # vln_mpc refused every answer in base_link ("expected 'base_footprint'")
+                          'base_frame': 'base_footprint'}]),
         Node(package='vln_mpc', executable='vln_mpc', name='vln_mpc', output='screen',
              parameters=[os.path.join(share, 'config', 'vln_mpc_limo.yaml'), {'use_sim_time': sim}]),
         Node(package='lightnav_robot', executable='vln_mode', name='vln_mode', output='screen',

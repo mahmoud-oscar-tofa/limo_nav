@@ -40,6 +40,9 @@ class VlnClientNode(Node):
         self.declare_parameter("backup_url", os.environ.get("LIGHTNAV_BACKUP", ""))
         self.declare_parameter("image_topic", IMAGE_TOPIC)
         self.declare_parameter("image_transport", IMAGE_TRANSPORT)
+        # LIMO: the frame its paths are in, the same as vln_mpc's base_frame (base_footprint there)
+        self.declare_parameter("base_frame", BASE_FRAME)
+        self.base_frame = str(self.get_parameter("base_frame").value).strip() or BASE_FRAME
 
         self.image_topic = str(self.get_parameter("image_topic").value).strip()
         self.image_transport = str(
@@ -222,7 +225,7 @@ class VlnClientNode(Node):
                 result.frame.stamp_sec * 1_000_000_000
                 + result.frame.stamp_nanosec
             ),
-            "frame_id": BASE_FRAME,
+            "frame_id": self.base_frame,
             "waypoints": [list(point) for point in waypoints],
             "stop": result.stop,
             "visible": result.visible,
@@ -262,15 +265,15 @@ class VlnClientNode(Node):
             String(data=self._client.snapshot().server_url)
         )
 
-    @staticmethod
     def _make_path(
+        self,
         frame: CameraFrame,
         waypoints: list[tuple[float, float, float]],
     ) -> Path:
         path = Path()
         path.header.stamp.sec = frame.stamp_sec
         path.header.stamp.nanosec = frame.stamp_nanosec
-        path.header.frame_id = BASE_FRAME
+        path.header.frame_id = self.base_frame
         for forward, lateral, yaw in waypoints:
             pose = PoseStamped()
             pose.header = path.header

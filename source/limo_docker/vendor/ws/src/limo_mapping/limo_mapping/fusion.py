@@ -27,25 +27,29 @@ class GyroCheck:
     (the wheels slip, so the gyro says less) and far less turning on the spot (the wheels scrub: they turn,
     the robot hardly does), but never negative or much above 1. A driver that reports degrees per second
     (57 times too much) or the other sign would turn the map against the LiDAR on every turn: then the wheel
-    heading is better, until the gyro agrees again. A gyro that says less than the wheels is right: low only
-    catches one that says nothing at all. (With low 0.3, a turn on the spot made it trust the scrubbing wheels,
-    and the map turned by 20 degrees.)"""
+    heading is better, until the gyro agrees again. A gyro that says less than the wheels is right, also one
+    that says about nothing: the robot is stuck (against a chair, a wall) and the wheels turn on the spot. Low
+    (-0.3) only catches the wrong sign; a dead gyro reads exactly 0.0 every time, a real one never does.
+    (With low 0.3, a turn on the spot made it trust the scrubbing wheels, and the map turned by 20 degrees;
+    with 0.02 the same happened whenever the robot was stuck.)"""
 
-    def __init__(self, min_turn=0.3, samples=30, low=0.02, high=1.6):
+    def __init__(self, min_turn=0.3, samples=30, low=-0.3, high=1.6):
         self.min_turn, self.low, self.high = min_turn, low, high
         self.ratios = deque(maxlen=samples)
+        self.dead = deque(maxlen=samples)       # the gyro read exactly 0.0
 
     def add(self, gyro, wheel):
         """Rates (rad/s) at about the same time."""
         if abs(wheel) >= self.min_turn:
             self.ratios.append(gyro / wheel)
+            self.dead.append(gyro == 0.0)
 
     def ratio(self):
         return median(self.ratios) if len(self.ratios) >= self.ratios.maxlen // 2 else None
 
     def believable(self):
         r = self.ratio()
-        return r is None or self.low <= r <= self.high
+        return r is None or (self.low <= r <= self.high and not all(self.dead))
 
 
 class Slip:

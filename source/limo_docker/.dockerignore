@@ -1,0 +1,10 @@
+# What the robot image (Dockerfile here) is not built from: Docker sends everything else to the builder
+# first, on every build. data/ holds the maps, recordings and models (GBs after a while), .env the token.
+data/
+.env
+.env.*
+.build/
+*.log
+camera/
+driver/
+vla/

@@ -31,6 +31,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         python3-pip python3-colcon-common-extensions python3-pytest \
     && rm -rf /var/lib/apt/lists/*
 
+# The big ROS packages the workspace uses, in one apt run and before anything of ours: this layer only
+# changes when this list does, so a new or changed package.xml no longer reinstalls Nav2 and SLAM (rosdep
+# below then only adds what is missing, in seconds). rosdep installs one package per apt run, each
+# reading the package lists again: this way it is one run. No recommends: they are not needed to run.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ros-jazzy-slam-toolbox ros-jazzy-nav2-smac-planner ros-jazzy-nav2-regulated-pure-pursuit-controller \
+        ros-jazzy-nav2-planner ros-jazzy-nav2-navfn-planner ros-jazzy-nav2-map-server ros-jazzy-nav2-costmap-2d \
+        ros-jazzy-nav2-controller ros-jazzy-nav2-collision-monitor ros-jazzy-nav2-bt-navigator \
+        ros-jazzy-nav2-behaviors ros-jazzy-nav2-velocity-smoother ros-jazzy-nav2-lifecycle-manager \
+        ros-jazzy-nav2-simple-commander ros-jazzy-nav2-msgs ros-jazzy-twist-mux ros-jazzy-teleop-twist-joy \
+        ros-jazzy-joy ros-jazzy-vision-msgs ros-jazzy-sensor-msgs-py ros-jazzy-rosbag2-storage-mcap \
+        python3-opencv python3-numpy python3-yaml alsa-utils \
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
+
 # Layer order = how often it changes: the slow installs (pip, models, apt dependencies) first, the
 # code last. A code change then only rebuilds the workspace (colcon) and the small layers after it,
 # not 15 minutes of downloads. Changing a package.xml reruns rosdep; changing pyproject.toml reruns
@@ -58,11 +72,11 @@ RUN python3 -c "import tomllib; print('\n'.join(tomllib.load(open('/tmp/server/p
 COPY vendor/deps /opt/limo/deps
 RUN apt-get update && rosdep update --rosdistro jazzy \
     && rosdep install --from-paths /opt/limo/deps --ignore-src -y --rosdistro jazzy --skip-keys ament_python \
-    && rm -rf /var/lib/apt/lists/*
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 COPY vendor/ws/src /opt/limo/ws/src
 RUN source /opt/ros/jazzy/setup.bash && cd /opt/limo/ws \
-    && colcon build --event-handlers console_direct- \
+    && colcon build --event-handlers console_direct- --cmake-args -DCMAKE_BUILD_TYPE=Release \
     && rm -rf build log \
     && find /opt/limo/ws/install -path '*/lib/*' -type f \( -name '*.py' -o -name '*.sh' \) -exec chmod +x {} +
 # (scripts committed from Windows lose their executable bit, and ros2 run only finds executables)

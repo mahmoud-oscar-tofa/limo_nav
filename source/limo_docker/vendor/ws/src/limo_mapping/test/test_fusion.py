@@ -64,6 +64,7 @@ def test_the_distance_slip_is_learnt_from_slam_and_used():
     s = Slip()
     assert not s.add_run(0.5, 0.6)              # too short to tell
     assert not s.add_run(3.0, 1.0)              # carried, or SLAM jumped: left out
+    assert not s.add_run(0.3, 1.0)              # the wheels spun against a wall: left out
     for _ in range(30):
         s.add_run(0.9, 1.0)
     assert abs(s.distance - 0.9) < 0.01

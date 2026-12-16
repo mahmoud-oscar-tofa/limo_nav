@@ -52,7 +52,9 @@ class Slip:
     factor by `gain` of the difference: a few stretches settle it. Measurements outside the limits (the robot
     was carried, SLAM corrected a jump) are left out."""
 
-    def __init__(self, turn=1.0, distance=1.0, gain=0.15, turn_limits=(0.3, 1.3), distance_limits=(0.6, 1.3),
+    # distance: driving straight a skid-steer robot slips a few percent; much more than that is wheels spinning
+    # against a wall or a box, or SLAM being off, and learning it made every metre after that wrong
+    def __init__(self, turn=1.0, distance=1.0, gain=0.15, turn_limits=(0.3, 1.3), distance_limits=(0.85, 1.15),
                  min_turn=0.5, min_distance=0.8):
         self.turn_limits, self.distance_limits = turn_limits, distance_limits
         self.turn = min(max(turn, turn_limits[0]), turn_limits[1])

@@ -116,7 +116,7 @@ per scan, so after one turn on the spot its pose was 75° off and every goal aft
 `gyro_odom` measures it while the robot drives: turns against the gyro (every 0.5 rad of turning), distances
 against SLAM's position on the map (every 0.8 m driven straight). Wheel distances are multiplied by the
 distance factor, and without a gyro the wheel heading by the turn factor. Measurements that cannot be right
-(carried, a SLAM jump) are left out. The log shows `slip: turns x0.72, distances x0.95`; the factors are kept
+(carried, a SLAM jump, wheels spinning against a wall: a distance factor outside 0.85 to 1.15) are left out. The log shows `slip: turns x0.72, distances x0.95`; the factors are kept
 in `/data/odom_slip.json` (parameter `calibration_file`), so after a restart it starts from them. Delete the
 file to learn anew, for example on another floor.
 

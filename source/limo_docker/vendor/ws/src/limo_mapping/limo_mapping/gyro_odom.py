@@ -12,6 +12,10 @@ back to the wheel heading, and odom_fused is then just odom. So it does when the
 with the wheels on turns (fusion.GyroCheck: another driver's IMU in degrees, or turned over): the map
 then turned against the LiDAR whenever the robot turned.
 
+Walls (fusion.WallHeading): the room's walls as a landmark. Once a second the direction of the walls in the
+scan, modulo 90 degrees, is compared with that of the room on the map, and a small part of the difference
+is taken off the heading. The gyro drifts and slips a little; slam_toolbox does not always catch it in time.
+
 Slip (fusion.Slip): how much the wheels overstate turns (learnt from the gyro) and distances (learnt from
 SLAM: map -> base_footprint over straight stretches). Wheel distances are corrected by it, and so is the
 wheel heading when there is no gyro. Kept in calibration_file, so a restart starts from what was learnt.
@@ -22,6 +26,7 @@ import json
 import math
 import os
 
+import numpy as np
 import rclpy
 from geometry_msgs.msg import Quaternion, TransformStamped
 from nav_msgs.msg import Odometry
@@ -29,10 +34,10 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
-from sensor_msgs.msg import Imu
+from sensor_msgs.msg import Imu, LaserScan
 from tf2_ros import Buffer, TransformBroadcaster, TransformException, TransformListener
 
-from limo_mapping.fusion import GyroCheck, GyroOdom, Slip, offset, wrap
+from limo_mapping.fusion import GyroCheck, GyroOdom, Slip, WallHeading, offset, wall_direction, wrap
 
 STILL = 0.005   # m/s and rad/s: below this the wheels count as standing still
 
@@ -66,6 +71,9 @@ class GyroOdomNode(Node):
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
         self.create_timer(1.0, self.measure_run)
+        self.walls, self.scan, self.slam_yaw = WallHeading(), None, None
+        self.create_subscription(LaserScan, '/scan', lambda m: setattr(self, 'scan', m), qos_profile_sensor_data)
+        self.create_timer(1.0, self.follow_walls)
         self.create_timer(30.0, self.save_slip)
         self.last_imu = None     # stamp (s) of the last gyro message
         self.rate = 0.0          # its turn rate (rad/s)
@@ -125,6 +133,38 @@ class GyroOdomNode(Node):
             self.logged = (slip.turn, slip.distance)
             self.get_logger().info(f'slip: turns x{slip.turn:.2f} ({slip.turns} turns), '
                                    f'distances x{slip.distance:.2f} ({slip.runs} stretches)')
+
+    def lookup(self, target, source):
+        try:
+            t = self.tf_buffer.lookup_transform(target, source, Time())
+        except TransformException:
+            return None
+        q = t.transform.rotation
+        return (t.transform.translation.x, t.transform.translation.y,
+                math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)))
+
+    def follow_walls(self):
+        """Once a second: the heading against the room's walls (WallHeading)."""
+        msg, self.scan = self.scan, None
+        if msg is None:
+            return
+        laser, robot = self.lookup(self.base_frame, msg.header.frame_id), self.lookup(self.map_frame, self.base_frame)
+        if laser is None or robot is None:
+            return
+        # SLAM moved the map against the odometry (a loop closed, another map, carried): learn the room anew
+        slam = wrap(robot[2] - self.est.yaw)
+        if self.slam_yaw is not None and abs(wrap(slam - self.slam_yaw)) > 0.2:
+            self.walls.reset()
+        self.slam_yaw = slam
+        r = np.asarray(msg.ranges, dtype=float)
+        a = msg.angle_min + np.arange(len(r)) * msg.angle_increment
+        ok = np.isfinite(r) & (r > msg.range_min) & (r < min(msg.range_max, 6.0))
+        c, s = math.cos(laser[2]), math.sin(laser[2])
+        x, y = r[ok] * np.cos(a[ok]), r[ok] * np.sin(a[ok])
+        points = np.stack([laser[0] + c * x - s * y, laser[1] + s * x + c * y], axis=1)
+        fix = self.walls.correct(robot[2], *wall_direction(points))
+        if fix:
+            self.est.turn(fix)
 
     # -------------------------------------------------- odometry
 

@@ -77,7 +77,7 @@ relocalize likewise reports "ambiguous" instead of turning (`turn_when_ambiguous
 | goes to | every reachable frontier, nearest first, then floor the camera has not seen | the most new map per metre driven first |
 | shortest frontier | 0.3 m | 0.8 m |
 | at each goal | a full turn, only with `turn_in_place` | none |
-| speed | 0.4 m/s (sharper map) | 0.5 m/s |
+| speed | 0.5 m/s | 0.5 m/s |
 | stops | when no reachable frontier is left (or 30 min) | the same, or after 5 min |
 
 Not the same spot twice: `scout.py` remembers what the camera has seen, where the robot has been and which goals
@@ -111,6 +111,12 @@ Both launch files also start `gyro_odom`. With four-wheel differential steering 
 sideways in every turn: in the sim the robot really turns about 72° when the wheels report 90°. The
 wheel odometry is good at distance but not at heading, and slam_toolbox only corrects a small error
 per scan, so after one turn on the spot its pose was 75° off and every goal after that was wrong.
+
+**The walls as a landmark.** Most rooms have walls at right angles. Once a second `gyro_odom` finds the
+direction of the walls in the scan (modulo 90°) and compares it with the room's on the map, learnt from the
+first ten scans with clear walls. A small part of the difference is taken off the heading, so the gyro's drift
+and slip never add up. Differences above 8° are left alone (a wall at another angle), and when SLAM moves the
+map against the odometry (a loop closed, another map) the room is learnt anew.
 
 **Slip, learnt from the data.** How much the wheels overstate depends on the floor and the speed, so
 `gyro_odom` measures it while the robot drives: turns against the gyro (every 0.5 rad of turning), distances

@@ -1,6 +1,8 @@
 import math
 
-from limo_mapping.fusion import GyroCheck, GyroOdom, Slip, offset
+import numpy as np
+
+from limo_mapping.fusion import GyroCheck, GyroOdom, Slip, WallHeading, offset, wall_direction
 
 
 def compose(a, b):
@@ -73,6 +75,35 @@ def test_the_distance_slip_is_learnt_from_slam_and_used():
     est.wheels((0.0, 0.0, 0.0), still=False)
     est.wheels((1.0, 0.0, 0.0), still=False)
     assert abs(est.x - s.distance) < 1e-9 and est.driven == 1.0
+
+
+def room_scan(turned):
+    """The points of a 4 x 3 m room seen from its middle by a robot turned by `turned` (rad), robot frame."""
+    pts = []
+    for a in np.linspace(-1.9, 1.9, 380):
+        world = a + turned
+        c, s = math.cos(world), math.sin(world)
+        r = min(2.0 / abs(c) if abs(c) > 1e-6 else 1e9, 1.5 / abs(s) if abs(s) > 1e-6 else 1e9)
+        pts.append((r * math.cos(a), r * math.sin(a)))
+    return pts
+
+
+def test_the_walls_give_the_heading_modulo_90_degrees():
+    for turned in (0.0, 0.3, -0.6, 1.2):
+        seen, strength = wall_direction(room_scan(turned))
+        assert strength > 0.8
+        assert abs(math.remainder(seen + turned, math.pi / 2)) < math.radians(1)     # the walls lie at 0 / 90
+
+
+def test_drift_is_taken_back_by_the_walls():
+    w = WallHeading()
+    for _ in range(w.learn):                                     # the robot's heading is right: learn the room
+        assert w.correct(0.4, *wall_direction(room_scan(0.4))) == 0.0
+    drift = math.radians(5)                                      # then the heading drifts 5 degrees
+    fix = w.correct(0.4 + drift, *wall_direction(room_scan(0.4)))
+    assert fix < 0 and abs(fix + w.gain * drift) < math.radians(0.5)
+    assert w.correct(0.4 + math.radians(30), *wall_direction(room_scan(0.4))) == 0.0     # no drift: left alone
+    assert w.correct(0.4, 0.0, 0.1) == 0.0                       # clutter, no clear walls
 
 
 def test_a_gyro_that_disagrees_with_the_wheels_is_not_believed():

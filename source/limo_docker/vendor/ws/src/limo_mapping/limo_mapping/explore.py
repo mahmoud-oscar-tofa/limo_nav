@@ -31,7 +31,7 @@ Parameters (-1 = the mode's default):
   mode            full | fast
   min_frontier    shortest frontier to go to, m (full 0.3, fast 0.8)
   time_limit      s of exploring before it goes back (full 1800, fast 300)
-  speed           m/s while exploring (full 0.4: a sharper map, fast 0.5)
+  speed           m/s while exploring (0.5; the next goal is sent while driving, so it does not stop)
   robot_radius    m: gaps narrower than twice this are not driven through (0.22)
   approach       m: how far from a frontier the robot may stand (0.6)
   goal_timeout    s for one goal (90)
@@ -66,7 +66,7 @@ from limo_mapping.scout import Scout
 from limo_mapping.sessions_core import part_of
 
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
-DEFAULTS = {'full': {'min_frontier': 0.3, 'time_limit': 1800.0, 'speed': 0.4, 'spin_at_goals': True, 'min_view': 0.6},
+DEFAULTS = {'full': {'min_frontier': 0.3, 'time_limit': 1800.0, 'speed': 0.5, 'spin_at_goals': True, 'min_view': 0.6},
             'fast': {'min_frontier': 0.8, 'time_limit': 300.0, 'speed': 0.5, 'spin_at_goals': False, 'min_view': 1.5}}
 NORMAL_SPEED = 0.5      # Nav2's speed for everything else (limo_nav2 nav2_params.yaml)
 
@@ -214,10 +214,11 @@ class Explorer:
         msg.pose.orientation.z, msg.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
         return msg
 
-    def run_task(self, timeout, done_early=None, target=None):
+    def run_task(self, timeout, done_early=None, target=None, stop_early=True):
         """Wait for the running Nav2 task: 'ok', 'failed', 'timeout', 'paused', 'early' (done_early()
         said the goal is not needed any more) or 'stuck' (target given: no closer to it by
-        stuck_distance within stuck_time; Nav2 alone can keep turning back and forth for minutes)."""
+        stuck_distance within stuck_time; Nav2 alone can keep turning back and forth for minutes).
+        stop_early False: 'early' leaves the robot driving, the caller sends the next goal right away."""
         end, check_at = self.now() + timeout, 0.0
         wall_end = time.monotonic() + timeout * 3 + 30
         best, best_at, stuck_check = math.inf, self.now(), 0.0
@@ -231,7 +232,8 @@ class Explorer:
             if done_early and time.monotonic() > check_at:
                 check_at = time.monotonic() + 0.5
                 if done_early():
-                    self.cancel()
+                    if stop_early:
+                        self.cancel()
                     return 'early'
             here = None
             if target and time.monotonic() > stuck_check:
@@ -275,6 +277,10 @@ class Explorer:
 
     # -------------------------------------------------- exploring
 
+    def near(self, x, y, distance):
+        here = self.pose()
+        return here is not None and math.hypot(x - here[0], y - here[1]) < distance
+
     def explored(self, cx, cy, radius=0.3):
         """True once no unknown cell is left within radius of the frontier's middle."""
         g = self.grid()
@@ -314,10 +320,10 @@ class Explorer:
                 self.spin()
                 here = self.pose()
                 f = self.scout.next(self.grid(), here, self.mode) if here else None
-                if f is None:      # the map can lag behind the last scans: be sure twice, 3 s apart
+                if f is None:      # the map can lag behind the last scans (1 s): be sure twice
                     if empty_since is None:
                         empty_since = time.monotonic()
-                    elif time.monotonic() - empty_since > 3.0:
+                    elif time.monotonic() - empty_since > 1.5:
                         say('no reachable frontier left and nothing the camera has not seen: the map is complete')
                         complete = True
                         break
@@ -327,11 +333,14 @@ class Explorer:
                 goals += 1
                 what = f'frontier {f.gain:.1f} m long' if f.kind == 'frontier' else f'{f.gain:.1f} m² for the camera'
                 say(f'goal {goals}: {what} at ({f.cx:.2f}, {f.cy:.2f}), {f.path:.1f} m away')
+                # a new goal replaces the one it drives to (Nav2 takes it over without stopping)
                 self.nav.goToPose(self.goal(f.x, f.y, f.yaw))
-                # no need to go all the way: the edge is mapped, or the camera saw most of it in passing
-                early = (lambda: self.explored(f.cx, f.cy)) if f.kind == 'frontier' else \
-                    (lambda: self.scout.left(self.grid(), f) < 0.4 * f.gain)
-                outcome = self.run_task(self.goal_timeout, early, target=(f.x, f.y))
+                # no need to go all the way: the edge is mapped, the robot is nearly there (the LiDAR sees
+                # 6 m: the rest of it will be mapped anyway), or the camera saw most of it in passing.
+                # The robot drives on meanwhile: the next goal comes before it stops.
+                early = (lambda: self.explored(f.cx, f.cy) or self.near(f.x, f.y, 0.5)) if f.kind == 'frontier' \
+                    else (lambda: self.scout.left(self.grid(), f) < 0.4 * f.gain)
+                outcome = self.run_task(self.goal_timeout, early, target=(f.x, f.y), stop_early=False)
                 if outcome in ('failed', 'timeout', 'stuck'):
                     self.scout.failed(f)
                     say(f'   {outcome}: leaving that one out')
@@ -341,12 +350,8 @@ class Explorer:
                 if outcome == 'ok':
                     reached += 1
                     self.scout.reached(f)
-                    if f.kind == 'view':        # stand still: the detector runs a few times a second
-                        self.wait(lambda: False, 1.0)
                     if self.spin_at_goals:
                         self.turn_around()
-                    if f.kind == 'frontier':
-                        self.new_map()
                 say(f'   {"revealed on the way" if outcome == "early" else outcome}; '
                     f'{self.grid().known_area():.1f} m² known, '
                     f'{100 * self.scout.seen_share(self.grid()):.0f} % of the floor seen by the camera')

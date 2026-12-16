@@ -8,6 +8,8 @@ import math
 from collections import deque
 from statistics import median
 
+import numpy as np
+
 
 def wrap(angle):
     return math.atan2(math.sin(angle), math.cos(angle))
@@ -88,6 +90,55 @@ class Slip:
         return True
 
 
+def wall_direction(points, step=5, shortest=0.03, longest=0.3):
+    """The direction of the walls in a scan, modulo 90 degrees: (rad in -45..45, strength 0..1).
+    points: N x 2, in beam order. Each pair of points `step` beams apart on the same surface (shortest to
+    longest m apart: long enough that the LiDAR's cm of noise does not turn it) votes with its length for
+    its direction times four, so walls at right angles vote alike. strength is near 1 for a room of
+    straight walls at right angles, near 0 for clutter."""
+    p = np.asarray(points, dtype=float).reshape(-1, 2)
+    if len(p) < 10 + step:
+        return 0.0, 0.0
+    d = p[step:] - p[:-step]
+    length = np.hypot(d[:, 0], d[:, 1])
+    ok = (length >= shortest) & (length <= longest)
+    if ok.sum() < 10:
+        return 0.0, 0.0
+    v = (length[ok] * np.exp(4j * np.arctan2(d[ok, 1], d[ok, 0]))).sum() / length[ok].sum()
+    return float(np.angle(v) / 4), float(abs(v))
+
+
+class WallHeading:
+    """The room's walls as a landmark for the heading. Most rooms have walls at right angles: once the
+    direction of the room on the map is known (the first `learn` good scans), every scan tells how far the
+    heading has drifted, modulo 90 degrees, and correct() takes `gain` of it back. Errors above max_error are
+    no drift (a wall at another angle, a SLAM jump): left alone."""
+
+    def __init__(self, learn=10, gain=0.3, max_error=math.radians(8), min_strength=0.5):
+        self.learn, self.gain, self.max_error, self.min_strength = learn, gain, max_error, min_strength
+        self.reset()
+
+    def reset(self):
+        self.sum, self.n = 0j, 0
+
+    def room(self):
+        """The direction of the room's walls on the map (rad, modulo 90 degrees), None while learning."""
+        return float(np.angle(self.sum) / 4) if self.n >= self.learn else None
+
+    def correct(self, map_yaw, seen, strength):
+        """map_yaw: the robot's heading on the map; seen, strength: wall_direction() of its scan, in the
+        robot frame. Returns the heading correction (rad), 0.0 when there is nothing to correct."""
+        if strength < self.min_strength:
+            return 0.0
+        wall = map_yaw + seen
+        if self.n < self.learn:
+            self.sum += np.exp(4j * wall)
+            self.n += 1
+            return 0.0
+        error = math.remainder(wall - self.room(), math.pi / 2)
+        return -self.gain * error if abs(error) <= self.max_error else 0.0
+
+
 def offset(fused, wheel):
     """Transform (x, y, yaw) from the fused frame to the wheel odom frame, so that offset followed
     by the wheel pose gives the fused pose. Published as odom_fused -> odom."""
@@ -140,6 +191,11 @@ class GyroOdom:
         self.wheel = pose
         self.yaw_at_wheel = self.yaw
         self.still = still
+
+    def turn(self, by):
+        """Correct the heading by `by` rad (walls): not a turn of the robot, so slip learning leaves it out."""
+        self.yaw = wrap(self.yaw + by)
+        self.yaw_at_wheel = wrap(self.yaw_at_wheel + by)
 
     def pose(self):
         return self.x, self.y, self.yaw

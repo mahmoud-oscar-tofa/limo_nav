@@ -1,7 +1,8 @@
 """Drive around on its own while slam_toolbox maps: to the edges of the known map (frontiers) the
 robot can reach, until none is left (mode full) or only the big open parts, quickly (mode fast).
-Then to the spots that show the camera floor it has not seen yet, so that every object in the room
-gets detected and tagged (views: false leaves that out). limo_mapping/scout.py chooses the goals and
+No reachable frontier left: the room is closed all around, and it stops (the camera tags the objects
+it saw on the way). views: true also drives to the spots that show the camera floor it has not seen
+yet, so that every object in the room gets detected. limo_mapping/scout.py chooses the goals and
 remembers what was seen and visited, so the robot does not come back to the same spot again and again.
 
 Carried away while it explores (sessions.py): it stops, waits until the robot knows where it is and
@@ -23,7 +24,7 @@ With turn_in_place true it turns once at the start, a full circle at every goal 
 half a circle when stuck, as before. A pause (/safety/pause, limo_server
 pause()) cancels the current goal; after it, the next frontier is chosen again.
 
-After reaching a goal it waits for the next map from slam_toolbox (every 2 s) before it chooses again.
+It does not stop between goals: the next one is sent while it still drives to the last.
 A frontier that is still there after the robot stood in front of it (glass, a black surface, beyond
 the LiDAR's range) is left out: without this it would drive to the same spot again and again.
 
@@ -37,7 +38,8 @@ Parameters (-1 = the mode's default):
   goal_timeout    s for one goal (90)
   stuck_time      s without getting stuck_distance closer to the goal: stuck (10)
   stuck_distance  m (0.15)
-  views           also look at floor the camera has not seen, after the frontiers (true)
+  views           after the frontiers, also drive to floor the camera has not seen (false: it stops
+                  as soon as the room is closed)
   return_home     drive back to where it started (true)
   turn_in_place   turn on the spot to look around (false)
 """
@@ -102,7 +104,7 @@ class Explorer:
         self.paused = False
         self.lost = False           # carried away, and the robot does not know where it is yet
         self.scout = Scout(robot_radius=self.robot_radius, approach=self.approach,
-                           min_frontier=self.min_frontier, min_view=d['min_view'], views=p('views', True))
+                           min_frontier=self.min_frontier, min_view=d['min_view'], views=p('views', False))
         self.padding, self.min_gap = 0.0, 0.0
         self.looked_at = 0.0
         n.create_subscription(OccupancyGrid, '/map', self.on_map, LATCHED)
@@ -324,7 +326,8 @@ class Explorer:
                     if empty_since is None:
                         empty_since = time.monotonic()
                     elif time.monotonic() - empty_since > 1.5:
-                        say('no reachable frontier left and nothing the camera has not seen: the map is complete')
+                        say('the room is closed: no open edge left that it can reach' if not self.scout.views else
+                            'no reachable frontier left and nothing the camera has not seen: the map is complete')
                         complete = True
                         break
                     self.wait(lambda: False, 1.0)

@@ -51,9 +51,9 @@ jobs:
 
   explore:
     kind: task
-    doc: map by itself to the frontiers, while mapping (or robot with map=new) runs; mode fast (big open parts first) or full (everything reachable)
-    params: {mode: fast}
-    cmd: ros2 run limo_mapping explore --ros-args -p mode:={mode}
+    doc: "map by itself to the frontiers until the room is closed all around, while mapping (or robot with map=new) runs; mode fast (big open parts first) or full (everything reachable); views true: then also every floor spot the camera has not seen"
+    params: {mode: fast, views: "false"}
+    cmd: ros2 run limo_mapping explore --ros-args -p mode:={mode} -p views:={views}
 
   join_maps:
     kind: task

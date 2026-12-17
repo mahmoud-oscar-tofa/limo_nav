@@ -125,6 +125,12 @@ def test_keep_to_open_space_widens_the_plan_only(client, robot):
     assert p[("/global_costmap/global_costmap", "inflation_layer.inflation_radius")] == 0.45
 
 
+def test_go_straight_makes_turns_cost_more(client, robot):
+    assert call(client, "explore_style", straight=1).json()["result"]["straight"] is True
+    assert robot.adapter.params[("/planner_server", "GridBased.non_straight_penalty")] == 2.0
+    assert robot.adapter.sent[-1] == ("explore_style", robot.adapter.sent[-1][1]) and '"straight": true' in robot.adapter.sent[-1][1]
+
+
 def test_no_padding_lets_the_robot_push_things(client, robot):
     guards = [("/collision_monitor", "stop_zone.enabled"), ("/collision_monitor", "low_stop_zone.enabled"),
               ("/local_costmap/local_costmap", "obstacle_layer.enabled"),

@@ -89,3 +89,11 @@ def test_keep_to_open_space_leaves_a_tight_channel_for_later():
     assert s.next(grid_of(cells), pose).cx > pose[0] + 0.5
     s.apply({'wide': True})                                     # along pathways: the open door
     assert s.next(grid_of(cells), pose).cy > pose[1] + 1.0
+
+
+def test_go_straight_makes_a_turn_cost_more():
+    s = Scout()
+    bend = s.cost((0.0, 0.0, 0.0), 0.0, 2.0, 2.0)               # 90 degrees to the left
+    s.apply({'straight': True})
+    assert s.cost((0.0, 0.0, 0.0), 0.0, 2.0, 2.0) - bend > 2.0
+    assert s.cost((0.0, 0.0, 0.0), 2.0, 0.0, 2.0) == 2.0        # straight ahead: no extra

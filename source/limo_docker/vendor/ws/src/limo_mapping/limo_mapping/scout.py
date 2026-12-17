@@ -57,6 +57,7 @@ class Scout:
         self.open_first = True      # the page's tickboxes (/explore/style), see apply()
         self.big_first = None       # True: biggest openings first, False: nearest first, None: as next() is asked
         self.wide = False           # keep to open space: goals only where the robot gets along pathways
+        self.straight = False       # go straight: a turn weighs 4 x as much (every turn adds error to the map)
         self.visited = []           # (x, y) where it has stood for a goal
         self.stared = []            # middles of frontiers it has stood in front of
         self.blocked = []           # middles of goals it could not get to
@@ -104,7 +105,7 @@ class Scout:
     def cost(self, pose, x, y, path):
         """m: the way there, a turn (an arc: the robot cannot turn on the spot), earlier visits."""
         turn = abs(math.remainder(math.atan2(y - pose[1], x - pose[0]) - pose[2], 2 * math.pi))
-        return path + 0.5 * turn + 3.0 * self.visits(x, y)
+        return path + (2.0 if self.straight else 0.5) * turn + 3.0 * self.visits(x, y)
 
     def apply(self, style, views=False):
         """The page's way of exploring: {"open": most open way first, "big": biggest openings (else nearest)
@@ -112,6 +113,7 @@ class Scout:
         lets the page decide it (mapping; a search always looks)."""
         self.open_first = bool(style.get('open', self.open_first))
         self.wide = bool(style.get('wide', self.wide))
+        self.straight = bool(style.get('straight', self.straight))
         if 'big' in style:
             self.big_first = bool(style['big'])
         if views and 'views' in style:

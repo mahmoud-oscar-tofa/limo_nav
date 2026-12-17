@@ -126,6 +126,10 @@ class Sessions(Node):
         self.opening = None                 # path of the map to change to ('': an empty one)
         self.carried = False                # lost while the wheels were not driven: picked up and moved
         self.placed = False                 # lost, but the new session is drawn at its best guess already
+        # mapping on from a guess (carried or slipped, not found exactly): what it maps is shown, but not
+        # merged into the piece below for good until the scan is seen to fit that piece (align). Otherwise every
+        # wrong guess stays in the map, turned or shifted, and the walls come out twice
+        self.unsure = False
         self.driven_at = -math.inf          # when the wheels were last told to move (/cmd_vel)
 
         self.tf = Buffer()
@@ -315,8 +319,11 @@ class Sessions(Node):
             here = self.pieces.get(self.part)
             if here is None and self.part and (layer is None or len(layer.occupied()) < 60):
                 self.event({'event': 'dropped', 'part': self.part})     # too little to ever find its place
+            elif layer is not None and self.unsure and here is not None:
+                self.get_logger().warn('what was mapped since the last guess is left out: it never fitted the map')
             elif layer is not None:
                 self.pieces[self.part] = Piece(merge(here.layer, layer, self.at) if here else moved(layer, self.at))
+            self.unsure = False
             self.hint = hint
             self.best_seen = None
             self.last_guess = (guess, self.part) if guess is not None else None
@@ -337,6 +344,7 @@ class Sessions(Node):
             return False
         with self.lock:
             self.at, self.hint, self.placed = compose(guess, invert(odom)), guess, True
+            self.unsure = self.part in self.pieces  # a guess on a map that is there: not merged until it fits
             self.text = 'lost while driving: mapping on where it was, looking up the exact place'
         self.jumped()
         return True
@@ -375,6 +383,7 @@ class Sessions(Node):
         if self.placed and waited > self.give_up:
             with self.lock:                 # its own mistake: map on from the guess, align() corrects it
                 self.hint = None
+                self.unsure = self.part in self.pieces
                 self.set_state('separate' if self.part else 'localized',
                                'not found again exactly: mapping on from where it was')
                 self.placed = False
@@ -404,7 +413,7 @@ class Sessions(Node):
         if where is None or part not in self.pieces or not self.place_at(where):
             return False
         with self.lock:
-            self.part, self.hint, self.placed = part, None, False
+            self.part, self.hint, self.placed, self.unsure = part, None, False, True
             self.set_state('separate' if part else 'localized',
                            'not found exactly: mapping on the map from where it most likely is'
                            + (f' (fits {seen[0].score:.2f})' if seen else ' (where it was picked up)'))
@@ -466,10 +475,21 @@ class Sessions(Node):
         if pose is None:
             return
         score = here.partial.score(pts, pose)
-        near = local_search(here.partial, pts, pose, xy=0.4, xy_step=0.05, ang=math.radians(10),
-                            ang_step=math.radians(1))
+        if self.unsure:                     # on a guess: wider, until the scan fits the map below
+            few = subsample(pts, 150)
+            near = local_search(here.partial, few, pose, xy=1.0, xy_step=0.1, ang=math.radians(30),
+                                ang_step=math.radians(2))
+            near = local_search(here.partial, pts, (near.x, near.y, near.yaw))
+            if near.score >= self.verdict.good:
+                near = by_landmarks(here.partial, pts, near)
+        else:
+            near = local_search(here.partial, pts, pose, xy=0.4, xy_step=0.05, ang=math.radians(10),
+                                ang_step=math.radians(1))
         if self.verdict.correct(score, near):
             self.anchor(near, self.part, stamp, f'drift of {math.dist(pose[:2], (near.x, near.y)):.2f} m taken out')
+        elif self.unsure and score >= self.verdict.good:
+            self.unsure = False
+            self.get_logger().info(f'the guess fits the map ({score:.2f}): what it maps is kept from now on')
 
     # -------------------------------------------------- changes
 
@@ -480,7 +500,7 @@ class Sessions(Node):
             return False
         with self.lock:
             self.at, self.part, self.hint = compose((match.x, match.y, match.yaw), invert(slam)), part, None
-            self.placed = False
+            self.placed = self.unsure = False
             self.score = match.score
             self.overlaps.clear()
             self.set_state('separate' if part else 'localized', text)

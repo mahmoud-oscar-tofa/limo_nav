@@ -12,11 +12,14 @@ COSTMAPS = ("/local_costmap/local_costmap", "/global_costmap/global_costmap")
 CONTACT_GUARDS = (("/collision_monitor", "stop_zone.enabled"), ("/collision_monitor", "low_stop_zone.enabled"),
                   *((node, "obstacle_layer.enabled") for node in COSTMAPS))
 MAX_PADDING = 0.3       # m: more and the LIMO no longer fits through a 1 m door
-EXPLORE_STYLE = {"open": True, "big": True, "views": False, "wide": False}   # the page's tickboxes, see explore_style()
+EXPLORE_STYLE = {"open": True, "big": True, "views": False, "wide": False, "straight": False}   # the page's tickboxes, see explore_style()
 # "wide" (keep to open space): the global costmap's cost falls off over 0.9 m instead of 0.45 m and slowly, and
 # the planner weighs it more, so paths keep to the middle of aisles instead of brushing past chair legs
 WIDE_RADIUS, WIDE_SCALING, NORMAL_SCALING = 0.9, 1.5, 3.0
 PLANNER, WIDE_PENALTY, NORMAL_PENALTY = "/planner_server", 3.5, 2.0
+# "straight" (go straight): the planner pays more for curves and for changing direction (limo_nav2: 1.2, 0.3)
+TURNS = {False: {"GridBased.non_straight_penalty": 1.2, "GridBased.change_penalty": 0.3},
+         True: {"GridBased.non_straight_penalty": 2.0, "GridBased.change_penalty": 1.0}}
 MAX_MIN_GAP = 0.65      # m: more and doorways (0.7 m) close as well
 CHECK_PERIOD = 3.0      # s between checks that Nav2 (restarted since) still has the padding
 URL = re.compile(r"^(wss?://)?[A-Za-z0-9.-]+(:\d{1,5})?(/[\w./-]*)?$")
@@ -63,12 +66,13 @@ class Navigation:
                 out[node] = round(chosen, 3)
             except (Unavailable, ValueError):
                 out[node] = None
-        try:
-            penalty = WIDE_PENALTY if wide else NORMAL_PENALTY
-            if abs(self._adapter.get_param(PLANNER, "GridBased.cost_penalty") - penalty) > 1e-4:
-                self._adapter.set_param(PLANNER, "GridBased.cost_penalty", penalty)
-        except (Unavailable, ValueError):
-            pass                            # it does not run (yet): _keep_padding tries again
+        planner = {"GridBased.cost_penalty": WIDE_PENALTY if wide else NORMAL_PENALTY, **TURNS[self._style()["straight"]]}
+        for name, value in planner.items():
+            try:
+                if abs(self._adapter.get_param(PLANNER, name) - value) > 1e-4:
+                    self._adapter.set_param(PLANNER, name, value)
+            except (Unavailable, ValueError):
+                pass                        # it does not run (yet): _keep_padding tries again
         for node, name in CONTACT_GUARDS:
             try:
                 if self._adapter.get_param(node, name) is not (chosen > 0):
@@ -117,14 +121,16 @@ class Navigation:
         return {**EXPLORE_STYLE, **(self._settings.get("explore_style") or {})}
 
     @expose("navigation")
-    def explore_style(self, open: int = -1, big: int = -1, views: int = -1, wide: int = -1) -> dict:
+    def explore_style(self, open: int = -1, big: int = -1, views: int = -1, wide: int = -1,
+                      straight: int = -1) -> dict:
         """How mapping and searches pick where to go next, remembered across restarts. 1 on, 0 off, -1 (or
         left out) unchanged. open: the way with the most room behind it first. big: the biggest openings
         first, else the nearest. views: Map the room also drives to look at floor the camera has not seen
         (a search always does). wide: Nav2 plans through the middle of open space, well away from chairs
-        and tables, even when that is longer."""
+        and tables, even when that is longer. straight: as few turns as possible, goals ahead first and
+        straighter paths (every turn adds a little error to the map)."""
         style = self._style()
-        for key, value in (("open", open), ("big", big), ("views", views), ("wide", wide)):
+        for key, value in (("open", open), ("big", big), ("views", views), ("wide", wide), ("straight", straight)):
             if value >= 0:
                 style[key] = bool(value)
         self._settings.set("explore_style", style)

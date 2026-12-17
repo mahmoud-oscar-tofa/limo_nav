@@ -272,7 +272,13 @@ class Explorer:
         to a wall to turn (Nav2 refuses: a corner would hit it): back up 0.15 m first."""
         if not self.turn_in_place:
             if not self.free_behind(0.25):
-                say('   stuck, but the floor behind it is not on the map: not backing up blind')
+                # no backing up blind; standing still ends nothing either: a look all around (it maps the
+                # spot and shows the planner where it is), else a bit forward where the LiDAR sees floor
+                say('   stuck, the floor behind not on the map: turning on the spot, else creeping ahead')
+                self.nav.clearAllCostmaps()
+                self.nav.spin(spin_dist=2 * math.pi, time_allowance=60)
+                if self.run_task(80) == 'failed':
+                    self.creep(lambda: False, 3.0)
                 return
             say('   stuck: backing up 0.25 m the way it came')
             self.nav.backup(backup_dist=0.25, backup_speed=0.08, time_allowance=12)

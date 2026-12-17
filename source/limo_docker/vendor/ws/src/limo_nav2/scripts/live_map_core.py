@@ -419,8 +419,9 @@ class LiveGrid:
             if push:
                 fixed |= close_gaps(fixed, gap, spare)
         # where the robot has driven is floor, whatever the sensors or a closed gap say; only a virtual
-        # wall (the user's) stays
-        safe = self.driven.copy()
+        # wall (the user's) stays. So is where it stands now (its body, 0.14 m): a wall drawn there is a map
+        # that slipped, and the planner would say "Start occupied" and plan nothing at all
+        safe = self.driven | self.around(robot, 0.14)
         for r, c in self.virtual_cells():
             safe[r, c] = False
         out[safe] = 0

@@ -13,6 +13,12 @@ global_search: every free cell on a `step` m grid that is at least `clearance` m
 are refined by local_search on all points. The answer is ambiguous when a different pose (more than
 0.5 m or 20 deg away) scores within `margin` of the best: a long corridor, a symmetric room.
 
+Landmarks: small separate things (chair and table legs, posts) are found in the scan and on the map. The
+pattern they make is matched (landmark_poses): every pair of scan landmarks is tried on every pair of map
+landmarks as far apart, and a pose counts when more of the scan's landmarks then land on map landmarks.
+Rooms full of chairs look alike from many places by their walls, but not by where the legs stand. Those
+poses join the global search; between poses that fit about as well, the one more landmarks agree on wins.
+
 Points are (N x 2) in the robot frame (base_footprint), metres. Poses are (x, y, yaw) in the map.
 """
 import math
@@ -20,7 +26,12 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from limo_mapping.walls import components
+
 OCC = 65
+LEG = 0.15          # m: a landmark (chair or table leg, post) is at most this wide
+GAP = 0.15          # m of free space around it
+AGREE = 0.1         # m: a scan landmark this close to a map landmark agrees
 
 
 @dataclass
@@ -51,6 +62,30 @@ class MapModel:
             like[self.grid < 0] = close[self.grid < 0] = 0.0      # a point in unknown space does not fit
         self.like, self.close = like, close
         self.free = (self.grid >= 0) & (self.grid < OCC)
+        self._landmarks = self._near = None
+
+    def landmarks(self):
+        """(K x 2) map landmarks, and the cells within AGREE of one (bool grid); worked out once."""
+        if self._landmarks is None:
+            self._landmarks = map_landmarks(self.grid, self.res, self.ox, self.oy)
+            mark = np.zeros((self.h, self.w), bool)
+            c = np.floor((self._landmarks[:, 0] - self.ox) / self.res).astype(int)
+            r = np.floor((self._landmarks[:, 1] - self.oy) / self.res).astype(int)
+            mark[r, c] = True
+            k = int(math.ceil(AGREE / self.res))
+            self._near = distance_cells(mark, cap=k + 1) <= k
+        return self._landmarks, self._near
+
+    def support(self, scan_marks, pose):
+        """How many scan landmarks (robot frame) land on a map landmark from pose."""
+        if len(scan_marks) == 0:
+            return 0
+        _, near = self.landmarks()
+        p = transform(scan_marks, *pose)
+        c = np.floor((p[:, 0] - self.ox) / self.res).astype(int)
+        r = np.floor((p[:, 1] - self.oy) / self.res).astype(int)
+        ok = (c >= 0) & (c < self.w) & (r >= 0) & (r < self.h)
+        return int(near[r[ok], c[ok]].sum())
 
     def score_points(self, xs, ys, wide=False):
         """Mean likelihood of map points (any shape); outside the map counts 0. wide: for finding."""
@@ -95,6 +130,124 @@ def distance_cells(occ, cap=12):
             break
         d = n
     return np.minimum(d, big)
+
+
+def map_landmarks(grid, res, ox, oy, leg=LEG, gap=GAP):
+    """(K x 2) centres of the small occupied blobs of grid with gap m of nothing else around them."""
+    occ = np.asarray(grid) >= OCC
+    labels, sizes = components(occ)
+    n = len(sizes)
+    if n <= 1:
+        return np.zeros((0, 2))
+    rr, cc = np.nonzero(occ)
+    idx = labels[rr, cc]
+    lo_r, hi_r, lo_c, hi_c = (np.full(n, f) for f in (1e9, -1.0, 1e9, -1.0))
+    np.minimum.at(lo_r, idx, rr)
+    np.maximum.at(hi_r, idx, rr)
+    np.minimum.at(lo_c, idx, cc)
+    np.maximum.at(hi_c, idx, cc)
+    most = leg / res + 1
+    small = (hi_r - lo_r + 1 <= most) & (hi_c - lo_c + 1 <= most)
+    small[0] = False
+    mid_r = np.bincount(idx, rr, n) / np.maximum(sizes, 1)
+    mid_c = np.bincount(idx, cc, n) / np.maximum(sizes, 1)
+    # nothing else occupied in a square of leg / 2 + gap around it: summed-area table
+    total = np.pad(occ.cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+    h, w = occ.shape
+    k = int(math.ceil((leg / 2 + gap) / res))
+    out = []
+    for i in np.nonzero(small)[0]:
+        r0, r1 = max(int(mid_r[i]) - k, 0), min(int(mid_r[i]) + k + 1, h)
+        c0, c1 = max(int(mid_c[i]) - k, 0), min(int(mid_c[i]) + k + 1, w)
+        if total[r1, c1] - total[r0, c1] - total[r1, c0] + total[r0, c0] == sizes[i]:
+            out.append((ox + (mid_c[i] + 0.5) * res, oy + (mid_r[i] + 0.5) * res))
+    return np.array(out).reshape(-1, 2)
+
+
+def scan_landmarks(points, leg=LEG, gap=GAP, most=30):
+    """(K x 2) centres of the small separate things in a scan (points in beam order, robot frame): a run
+    of points without a jump over 6 cm, at most leg m across, with the next points on both sides at least gap
+    m farther away (or none): a leg in front of the room, not a piece of a wall. The nearest most."""
+    if len(points) == 0:
+        return np.zeros((0, 2))
+    jumps = np.nonzero(np.hypot(*np.diff(points, axis=0).T) > 0.06)[0] + 1
+    r = np.hypot(points[:, 0], points[:, 1])
+    out = []
+    for run in np.split(np.arange(len(points)), jumps):
+        p = points[run]
+        if np.hypot(*(p.max(axis=0) - p.min(axis=0))) > leg:
+            continue
+        near = r[run].min()
+        if all(not 0 <= nb < len(points) or r[nb] >= near + gap for nb in (run[0] - 1, run[-1] + 1)):
+            out.append(p.mean(axis=0))
+    out = np.array(out).reshape(-1, 2)
+    return out[np.argsort(np.hypot(out[:, 0], out[:, 1]))[:most]]
+
+
+def landmark_poses(model, points, tol=0.06, need=3, keep=8, pairs=40, longest=5.0):
+    """Poses where the scan's landmarks fall on the map's: the longest `pairs` pairs of scan landmarks, each
+    tried on every pair of map landmarks as far apart (within tol m), both ways round. A pose counts when need
+    or more scan landmarks agree. Returns the best keep distinct ones as Match, score = landmarks agreeing."""
+    marks = scan_landmarks(points)
+    found, near = model.landmarks()
+    if len(marks) < need or len(found) < need:
+        return []
+    i, j = np.triu_indices(len(found), 1)
+    dm = np.hypot(*(found[j] - found[i]).T)
+    keep_m = dm < longest
+    i, j, dm = i[keep_m], j[keep_m], dm[keep_m]
+    order = np.argsort(dm)
+    i, j, dm = np.concatenate([i[order], j[order]]), np.concatenate([j[order], i[order]]), np.concatenate([dm[order]] * 2)
+    order = np.argsort(dm, kind='stable')
+    i, j, dm = i[order], j[order], dm[order]
+    si, sj = np.triu_indices(len(marks), 1)
+    ds = np.hypot(*(marks[sj] - marks[si]).T)
+    rows = []                                       # (agreeing, x, y, yaw)
+    for a in np.argsort(-ds)[:pairs]:
+        lo, hi = np.searchsorted(dm, [ds[a] - tol, ds[a] + tol])
+        if hi <= lo:
+            continue
+        sl = slice(lo, min(hi, lo + 3000))
+        s1, s2 = marks[si[a]], marks[sj[a]]
+        m1, m2 = found[i[sl]], found[j[sl]]
+        yaw = np.arctan2(m2[:, 1] - m1[:, 1], m2[:, 0] - m1[:, 0]) - math.atan2(s2[1] - s1[1], s2[0] - s1[0])
+        c, s = np.cos(yaw), np.sin(yaw)
+        tx, ty = m1[:, 0] - (c * s1[0] - s * s1[1]), m1[:, 1] - (s * s1[0] + c * s1[1])
+        X = tx[:, None] + c[:, None] * marks[:, 0] - s[:, None] * marks[:, 1]
+        Y = ty[:, None] + s[:, None] * marks[:, 0] + c[:, None] * marks[:, 1]
+        cols = np.floor((X - model.ox) / model.res).astype(int)
+        rws = np.floor((Y - model.oy) / model.res).astype(int)
+        ok = (cols >= 0) & (cols < model.w) & (rws >= 0) & (rws < model.h)
+        votes = np.where(ok, near[np.where(ok, rws, 0), np.where(ok, cols, 0)], False).sum(axis=1)
+        for k in np.nonzero(votes >= need)[0]:
+            rows.append((int(votes[k]), float(tx[k]), float(ty[k]), float(math.atan2(s[k], c[k]))))
+    rows.sort(reverse=True)
+    picked = []
+    for v, x, y, a in rows:
+        m = Match(x, y, a, float(v))
+        if all(distinct(m, p) for p in picked):
+            picked.append(m)
+        if len(picked) >= keep:
+            break
+    return picked
+
+
+def by_landmarks(model, points, match, margin=0.06, need=4):
+    """match, or a distinct pose that fits the scan about as well (within margin) and on which clearly
+    more landmarks agree (need or more, 2 more than on match): the same walls, but the legs stand right."""
+    marks = scan_landmarks(points)
+    if len(marks) < need:
+        return match
+    have = model.support(marks, (match.x, match.y, match.yaw))
+    best, most = match, have
+    for m in landmark_poses(model, points):
+        if not distinct(m, match):
+            continue
+        m = local_search(model, points, (m.x, m.y, m.yaw))
+        n = model.support(marks, (m.x, m.y, m.yaw))
+        if m.score >= match.score - margin and n >= max(need, have + 2) and n > most:
+            best, most = m, n
+    return best
 
 
 def subsample(points, n):
@@ -161,10 +314,18 @@ def global_search(model, points, step=0.2, headings=72, coarse_beams=60, keep=12
             break
     refined = [local_search(model, points, (m.x, m.y, m.yaw), xy=step, ang=math.pi / headings * 1.5)
                for m in picked]
+    # where the legs fit: these may lie between the grid's steps and headings
+    refined += [m for m in landmark_poses(model, points) if all(distinct(m, p) for p in refined)]
     refined = [local_search(model, points, (m.x, m.y, m.yaw)) for m in refined]
     refined.sort(key=lambda m: -m.score)
     best = refined[0]
-    other = next((m for m in refined[1:] if distinct(m, best)), None)
+    marks = scan_landmarks(points)
+    if len(marks) >= 3:                         # about as good a fit: the one more landmarks agree on
+        support = {id(m): model.support(marks, (m.x, m.y, m.yaw)) for m in refined}
+        best = max((m for m in refined if m.score >= best.score - 0.06), key=lambda m: (support[id(m)], m.score))
+    other = next((m for m in refined if m is not best and distinct(m, best)), None)
+    if other is not None and len(marks) >= 4 and support[id(best)] >= max(4, support[id(other)] + 2):
+        other = None                            # the walls fit both, the legs only this one
     return best, other
 
 

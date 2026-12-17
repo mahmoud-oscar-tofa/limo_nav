@@ -2,7 +2,8 @@ import math
 
 import numpy as np
 
-from limo_mapping.relocalize_core import MapModel, Verdict, global_search, local_search, scan_points
+from limo_mapping.relocalize_core import (MapModel, Verdict, global_search, local_search, map_landmarks,
+                                          scan_landmarks, scan_points)
 
 RES = 0.05
 
@@ -86,3 +87,38 @@ def test_wrong_estimate_is_corrected_right_one_kept():
     found = local_search(model, pts, wrong, xy=0.5, ang=math.radians(20))
     assert v.correct(model.score(pts, wrong), found)
     assert math.hypot(found.x - truth[0], found.y - truth[1]) < 0.1
+
+
+LEGS = [(2.6, 3.0), (3.3, 2.9), (3.0, 1.2), (2.0, 3.4)]       # m: chair legs, no two pairs alike
+
+
+def legs_room():
+    """A square room (its walls fit four ways round) with four chair legs of 10 cm."""
+    g = np.zeros((80, 80), np.int8)
+    g[0, :] = g[-1, :] = 100
+    g[:, 0] = g[:, -1] = 100
+    for x, y in LEGS:
+        r, c = int(y / RES), int(x / RES)
+        g[r:r + 2, c:c + 2] = 100
+    return g
+
+
+def test_legs_are_landmarks_walls_are_not():
+    g = legs_room()
+    found = map_landmarks(g, RES, 0.0, 0.0)
+    assert len(found) == len(LEGS)
+    for x, y in LEGS:
+        assert min(math.dist((x + RES, y + RES), f) for f in found) < 0.05
+    ranges, a0, inc = raycast(g, (2.0, 2.0, 0.3))
+    marks = scan_landmarks(scan_points(ranges, a0, inc, 0.05, 8.0))
+    assert len(marks) >= 3                      # those in view; never a piece of a wall
+
+
+def test_the_legs_tell_a_square_room_apart():
+    g = legs_room()
+    model, truth = MapModel(g, RES, 0.0, 0.0), (2.0, 2.0, 0.3)
+    ranges, a0, inc = raycast(g, truth)
+    best, other = global_search(model, scan_points(ranges, a0, inc, 0.05, 8.0))
+    assert math.hypot(best.x - truth[0], best.y - truth[1]) < 0.1
+    assert abs(math.atan2(math.sin(best.yaw - truth[2]), math.cos(best.yaw - truth[2]))) < math.radians(3)
+    assert Verdict().accept_global(best, other)

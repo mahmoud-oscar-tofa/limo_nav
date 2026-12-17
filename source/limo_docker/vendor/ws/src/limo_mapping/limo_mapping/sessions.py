@@ -66,7 +66,7 @@ from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, StaticTransformBroadcaster, TransformException, TransformListener
 
-from limo_mapping.relocalize_core import Verdict, global_search, local_search, scan_points, subsample
+from limo_mapping.relocalize_core import Verdict, by_landmarks, global_search, local_search, scan_points, subsample
 from limo_mapping.sessions_core import (FAR, IDENTITY, FitCheck, JumpDetector, Layer, cloud_around, compose, invert,
                                         match_cloud, merge, model_of, moved, read_map, same_place, wall_direction)
 
@@ -347,6 +347,8 @@ class Sessions(Node):
             near = local_search(here.partial, pts, self.hint, xy=0.6, xy_step=0.05, ang=math.radians(35),
                                 ang_step=math.radians(1))
             fits = near.score >= self.verdict.good
+            if fits:                        # the walls fit; do the legs stand right too?
+                near = by_landmarks(here.partial, pts, near)
             if fits and self.anchor(near, self.part, stamp, 'put back where the LiDAR fits the map'):
                 return
             if not fits or waited > 6.0:

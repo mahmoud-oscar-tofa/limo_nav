@@ -378,3 +378,14 @@ def test_noise_specks_do_not_close_the_floor():
     live.set_map(g, data)
     out = live.live()
     assert out[13, 13] == 0 and out[10, 13] == 0                # between them: still floor
+
+
+def test_floor_the_camera_saw_is_cheaper_to_plan_over():
+    g, data = room(box=False)
+    live = LiveGrid(low_votes=2)
+    live.set_map(g, data)
+    live.add_low([], [(2.0, 2.0)])
+    seen, other = g.cell(2.0, 2.0), g.cell(4.0, 2.0)
+    out = live.live(unseen=10)
+    assert out[seen] == 0 and out[other] == 10
+    assert live.live()[other] == 0                  # unseen 0: as before

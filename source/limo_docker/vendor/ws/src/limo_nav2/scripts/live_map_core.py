@@ -147,6 +147,7 @@ class LiveGrid:
         self.hits = None              # new
         self.low = None               # low, from the depth camera
         self.driven = None            # where the robot has been (bool): floor, whatever is seen there later
+        self.floor_seen = None        # where the depth camera saw bare floor (bool): live(unseen=...) prefers it
         self.near_wall = None         # cells of the map's walls and next to them: never "new"
         self.walls = None             # cells of the room's walls, the only ones that cannot be pushed
         self.virtual = []             # (x, y) of virtual wall points, map frame
@@ -165,10 +166,12 @@ class LiveGrid:
             self.votes, self.hits, self.low, self.stray = (np.zeros((grid.height, grid.width), dtype=np.uint8)
                                                            for _ in range(4))
             self.driven = np.zeros((grid.height, grid.width), dtype=bool)
+            self.floor_seen = np.zeros((grid.height, grid.width), dtype=bool)
         elif not grid.same(self.grid):
             self.votes, self.hits, self.low, self.stray = (move_into(a, self.grid, grid)
                                                            for a in (self.votes, self.hits, self.low, self.stray))
             self.driven = move_into(self.driven, self.grid, grid, fill=False)
+            self.floor_seen = move_into(self.floor_seen, self.grid, grid, fill=False)
         self.grid, self.base = grid, data
         self._clusters = None
         self.walls = data >= OCCUPIED if walls is None else walls & (data >= OCCUPIED)
@@ -269,6 +272,8 @@ class LiveGrid:
             if len(flat):
                 v = self.low.reshape(-1)
                 v[flat] = np.clip(v[flat].astype(np.int16) + step, 0, 2 * self.low_votes).astype(np.uint8)
+                # floor the camera saw is bare floor; where it saw something low, not (any more)
+                self.floor_seen.reshape(-1)[flat] = step < 0
         return not np.array_equal(before, self.low_cells())
 
     def free_robot(self, x, y, radius, body=0.12):
@@ -396,10 +401,12 @@ class LiveGrid:
             out[r, c] = True
         return out
 
-    def live(self, robot=None, robot_radius=0.2, push=False):
+    def live(self, robot=None, robot_radius=0.2, push=False, unseen=0):
         """The map to plan on (int8 array). robot: its (x, y), never inside a gap that is closed (the
         planner would not get it out again). push: everything that is not fixed() is PUSHABLE, so a
-        path may lead through it where the way around is much longer."""
+        path may lead through it where the way around is much longer. unseen: the value (a small cost) of
+        free cells the depth camera has not seen as bare floor and the robot has not driven over: the
+        LiDAR sees only 0.12 m up, the camera also what lies lower, so paths keep to the floor it saw."""
         out = self.base.copy()
         # where the robot stands is floor, also before the LiDAR (front only) has seen it: the planner does not
         # go through unknown space, and would find no path from there
@@ -425,6 +432,8 @@ class LiveGrid:
         for r, c in self.virtual_cells():
             safe[r, c] = False
         out[safe] = 0
+        if unseen > 0:
+            out[(out == 0) & ~self.floor_seen & ~safe] = unseen
         if push:
             out[(out >= OCCUPIED) & ~fixed] = PUSHABLE
         return out

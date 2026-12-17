@@ -122,6 +122,9 @@ class LiveMap(Node):
         self.header = None
         self.last_grid, self.last_map = None, 0.0       # the last /map it worked on, and when
         self.push = False                   # the distance to walls is 0: it may push things
+        # the value (0..64) of free map cells the depth camera has not seen as bare floor: a small cost, so
+        # Nav2 plans over the floor the camera saw (10: a cost of about 25 of 254)
+        self.unseen_cost = p('unseen_cost', 10).value
         self.dirty = False
         self.scans = 0
         self.freed_count = 0
@@ -342,7 +345,8 @@ class LiveMap(Node):
             robot = (t.x, t.y)
         except TransformException:
             robot = None
-        self.live_pub.publish(self.grid_msg(self.live.live(robot, robot_radius=self.robot_radius, push=self.push)))
+        self.live_pub.publish(self.grid_msg(self.live.live(robot, robot_radius=self.robot_radius, push=self.push,
+                                                                 unseen=self.unseen_cost)))
         self.virtual_pub.publish(self.grid_msg(self.live.virtual_only(self.push, robot, self.robot_radius)))
         freed = int(self.live.freed().sum())
         added = int(self.live.added().sum())

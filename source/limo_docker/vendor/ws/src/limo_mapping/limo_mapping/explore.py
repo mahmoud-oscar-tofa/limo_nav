@@ -53,7 +53,7 @@ import rclpy
 from geometry_msgs.msg import PoseStamped, Twist, Vector3
 from lifecycle_msgs.srv import GetState
 from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
-from nav_msgs.msg import OccupancyGrid
+from nav_msgs.msg import OccupancyGrid, Path
 from rcl_interfaces.msg import Parameter, ParameterType
 from rcl_interfaces.srv import SetParameters
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
@@ -69,6 +69,7 @@ from limo_mapping.runlog import RunLog
 from limo_mapping.runlog import save as save_run
 from limo_mapping.scout import Scout
 from limo_mapping.sessions_core import part_of
+from limo_mapping.trail import Trail
 
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
 DEFAULTS = {'full': {'min_frontier': 0.3, 'time_limit': 1800.0, 'speed': 0.5, 'spin_at_goals': False, 'min_view': 0.6},
@@ -112,6 +113,8 @@ class Explorer:
                            min_frontier=self.min_frontier, min_view=d['min_view'], views=p('views', False))
         self.padding, self.min_gap = 0.0, 0.0
         self.looked_at = 0.0
+        self.trail = Trail()        # the track it drove: known to fit, it backs along it when a goal fails
+        self.recording = True       # not while it backs along it
         self.runlog = None          # RunLog of this mapping run, for the page's Results
         self.scan = None            # the latest /scan, for creep()
         n.create_subscription(LaserScan, '/scan', lambda m: setattr(self, 'scan', m), qos_profile_sensor_data)
@@ -164,6 +167,8 @@ class Explorer:
         self.looked_at = time.monotonic()
         here = self.pose()
         if here:
+            if self.recording:
+                self.trail.add(here)
             self.scout.look(self.grid(), here)
             if self.runlog is not None:
                 self.runlog.sample(here[0], here[1], lambda: self.grid().known_area())
@@ -270,6 +275,33 @@ class Explorer:
                     self.cancel()
                     return 'stuck'
         return 'ok' if self.nav.getResult() == TaskResult.SUCCEEDED else 'failed'
+
+    def back_along(self, attempt):
+        """Back along its own track to the attempt-th latest junction (or attempt m back): floor it has
+        driven over, so it fits, and from there Nav2 plans another way. False: no track to back along, or it
+        could not."""
+        i = self.trail.back_to(attempt)
+        if i is None:
+            return False
+        route, length = self.trail.route(i), self.trail.along[-1] - self.trail.along[i]
+        junction = i in self.trail.junctions()
+        say(f'   backing {length:.1f} m along its own track to {"a junction" if junction else "where it was"}, '
+            'to try another way from there')
+        path = Path()
+        path.header.frame_id = 'map'
+        path.header.stamp = self.nav.get_clock().now().to_msg()
+        path.poses = [self.goal(*p) for p in route]     # facing as it drove there: it backs up
+        self.recording = False
+        try:
+            self.nav.followPath(path)
+            outcome = self.run_task(30 + 20 * length, target=route[-1][:2])
+        finally:
+            self.recording = True
+        if outcome in ('ok', 'early'):
+            self.trail.cut(i)
+            return True
+        say(f'   could not back along its track ({outcome})')
+        return False
 
     def unstick(self):
         """Back up 0.25 m along the track it came (no turn_in_place), so Nav2 has room for an arc
@@ -455,6 +487,14 @@ class Explorer:
                 early = (lambda: self.explored(f.cx, f.cy) or self.near(f.x, f.y, 0.5)) if f.kind == 'frontier' \
                     else (lambda: self.scout.left(self.grid(), f) < 0.4 * f.gain)
                 outcome = self.run_task(self.goal_timeout, early, target=(f.x, f.y), stop_early=False)
+                backed = False
+                for attempt in (1, 2):      # back along its own track to a junction, and from there again
+                    if outcome not in ('failed', 'timeout', 'stuck') or not self.back_along(attempt):
+                        break
+                    backed = True
+                    say(f'   goal {goals} again, from there')
+                    self.nav.goToPose(self.goal(f.x, f.y, f.yaw))
+                    outcome = self.run_task(self.goal_timeout, early, target=(f.x, f.y), stop_early=False)
                 if outcome in ('failed', 'timeout', 'stuck'):
                     self.scout.failed(f)
                     say(f'   {outcome}: leaving that one out')
@@ -463,7 +503,7 @@ class Explorer:
                         say('   several goals in a row failed: clearing the costmaps')
                         self.nav.clearAllCostmaps()
                         self.wait(lambda: False, 1.0)
-                    if outcome in ('stuck', 'failed'):
+                    if outcome in ('stuck', 'failed') and not backed:
                         self.unstick()
                     continue
                 failures = 0

@@ -192,7 +192,9 @@ class LiveMap(Node):
             if best is not None and best.hypothesis.class_id in FURNITURE:
                 at = d.bbox.center.position
                 # plus furniture_margin: the robot keeps away from chairs, their legs and the person on them
-                things.append((at.x, at.y, min(max(d.bbox.size.x / 2, 0.15), 0.3) + self.furniture_margin))
+                # at least 0.3 m: a chair's feet stand out about that far from its middle, under the LiDAR,
+                # and the robot drove up onto them (the size seen is often only the seat or one leg)
+                things.append((at.x, at.y, min(max(d.bbox.size.x / 2, 0.3), 0.45) + self.furniture_margin))
         if things != self.live.things:
             self.live.things = things
             self.dirty = True

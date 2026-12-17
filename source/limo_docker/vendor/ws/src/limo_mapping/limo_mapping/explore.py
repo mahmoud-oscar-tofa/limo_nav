@@ -134,7 +134,10 @@ class Explorer:
         self.maps += 1
 
     def on_localization(self, msg):
-        self.lost = json.loads(msg.data).get('state') not in ('localized', 'separate')
+        # lost while driving itself: sessions maps on where it was (explore goes on); carried away or
+        # looking itself up on a saved map: wait until it knows where it is
+        s = json.loads(msg.data)
+        self.lost = s.get('state') == 'searching' or (s.get('state') == 'lost' and s.get('carried', True))
 
     def on_padding(self, msg):
         """The distance Nav2 keeps (the app's padding): goals closer to a wall cannot be reached."""
@@ -396,6 +399,7 @@ class Explorer:
 
         goals = reached = failures = 0
         empty_since, complete = None, False
+        rechecked = None        # known m² when it last turned around and retried what failed, before believing it
         try:
             while self.now() - t0 < self.time_limit and time.monotonic() - wall0 < self.time_limit * 3:
                 self.wait_unpaused()
@@ -405,6 +409,17 @@ class Explorer:
                 if f is None:      # the map can lag behind the last scans (1 s): be sure twice
                     if empty_since is None:
                         empty_since = time.monotonic()
+                    elif time.monotonic() - empty_since > 1.5 and (
+                            rechecked is None or self.grid().known_area() > rechecked + 1.0):
+                        # a scan that hit nothing, a costmap full of old marks, goals left out after a slip:
+                        # one look all around and a second chance for those before calling it done
+                        say('   no open edge left: a look all around and a second try before stopping')
+                        rechecked, empty_since = self.grid().known_area(), None
+                        self.scout.blocked.clear()
+                        self.nav.clearAllCostmaps()
+                        self.turn_around()
+                        self.looked_around = time.monotonic()
+                        continue
                     elif time.monotonic() - empty_since > 1.5:
                         say('the room is closed: no open edge left that it can reach' if not self.scout.views else
                             'no reachable frontier left and nothing the camera has not seen: the map is complete')

@@ -13,7 +13,13 @@ and everything else:
 - Turned or slipped bit by bit: every second the scan is compared with the map (sessions_core.FitCheck).
   Three times in a row it does not fit, or a place close by fits clearly better: the same as carried
   away, with the last map that did fit. That place close by is tried first, then the whole map.
-- Not found (another room, an unmapped corner): the robot maps a piece of its own, "separate". The
+- Lost while it drives itself (wheel slip, a fast turn the scan matcher got wrong): it is not taken
+  off the map. SLAM starts over at the place the robot was last sure of, and what it maps from then on
+  is drawn there at once, on top of the map (status "lost", "carried": false), so exploring goes on.
+  The scan is looked up around that place meanwhile; found, the new part moves onto the map where it
+  fits. Not found within give_up s: it maps on from there ("localized"), and align() takes out what is
+  left as soon as the two fit clearly better a little apart.
+- Carried by hand and not found (another room, an unmapped corner): the robot maps a piece of its own, "separate". The
   k-th piece lies k * FAR metres off in the map frame, so nothing mixes them up. Carried away again:
   the piece is kept, and the robot is looked up on every piece there is.
 - Every few seconds the surroundings of the robot are compared with all other pieces. Two that overlap
@@ -45,7 +51,7 @@ from collections import deque
 
 import numpy as np
 import rclpy
-from geometry_msgs.msg import TransformStamped
+from geometry_msgs.msg import TransformStamped, Twist
 from nav2_msgs.srv import ClearEntireCostmap
 from nav_msgs.msg import OccupancyGrid
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
@@ -114,6 +120,9 @@ class Sessions(Node):
         self.check = FitCheck(good=self.verdict.good, low=self.verdict.lost, better=self.verdict.better)
         self.scan = None                    # (points in base_footprint, stamp)
         self.opening = None                 # path of the map to change to ('': an empty one)
+        self.carried = False                # lost while the wheels were not driven: picked up and moved
+        self.placed = False                 # lost, but the new session is drawn at its best guess already
+        self.driven_at = -math.inf          # when the wheels were last told to move (/cmd_vel)
 
         self.tf = Buffer()
         TransformListener(self.tf, self)
@@ -130,6 +139,7 @@ class Sessions(Node):
         self.create_subscription(OccupancyGrid, p('slam_topic', '/map_slam'), self.on_map, LATCHED,
                                  callback_group=scans)
         self.create_subscription(LaserScan, '/scan', self.on_scan, qos_profile_sensor_data, callback_group=scans)
+        self.create_subscription(Twist, '/cmd_vel', self.on_cmd, 10, callback_group=calls)
         self.create_service(Trigger, '~/moved', self.on_moved, callback_group=calls)
         self.create_subscription(String, '/map/open', self.on_open, 10, callback_group=calls)
         self.create_timer(1.0, self.tick, callback_group=checks)
@@ -150,8 +160,17 @@ class Sessions(Node):
             self.live = layer
             if self.jump is None:
                 self.history.append((now, layer))
-            if self.state in ('localized', 'separate'):
+            if self.state in ('localized', 'separate') or self.placed:
                 self.publish_map()
+
+    def on_cmd(self, msg):
+        if abs(msg.linear.x) > 0.01 or abs(msg.angular.z) > 0.05:
+            self.driven_at = time.monotonic()
+
+    def driving(self):
+        """The wheels were driven in the last 2 s: a scan that jumps is the robot's own mistake (slip, a
+        fast turn), not someone carrying it away."""
+        return time.monotonic() - self.driven_at < 2.0
 
     def on_scan(self, msg):
         laser = self.lookup(self.base_frame, msg.header.frame_id, Time())
@@ -277,13 +296,18 @@ class Sessions(Node):
                 self.get_logger().info(f'the view changed at once, but the map still fits ({score:.2f})')
                 self.jump = None
                 return
-        self.lose(layer, 'moved by hand: looking up where it is')
+        self.lose(layer, 'moved by hand: looking up where it is' if told or not self.driving() else
+                  'the view jumped while driving: looking up where it is', told=told)
 
-    def lose(self, layer, text, hint=None):
+    def lose(self, layer, text, hint=None, told=False):
         """Keep layer (SLAM's map from when the pose was still right) and look the robot up on it, first
-        at hint, a pose on the map."""
+        at hint, a pose on the map. Driving itself: the new session is drawn at hint (else where the robot
+        thought it was) at once, and mapping goes on there."""
         self.get_logger().warn(text)
+        carried = told or not self.driving()
+        guess = hint or self.lookup(self.map_frame, self.base_frame, Time())
         with self.lock:
+            self.carried = carried
             here = self.pieces.get(self.part)
             if here is None and self.part and (layer is None or len(layer.occupied()) < 60):
                 self.event({'event': 'dropped', 'part': self.part})     # too little to ever find its place
@@ -293,9 +317,22 @@ class Sessions(Node):
             self.overlaps.clear()
             self.score = 0.0
             self.set_state('lost', text)
-        self.publish_status()               # missions and explore stop their goals on it
+        self.publish_status()               # missions stop their goals on it; explore only when carried
         self.restart_slam()
         self.jump = None
+        if not carried and guess is not None:
+            self.place_at(guess)
+
+    def place_at(self, guess):
+        """Draw the new session so that the robot stands at guess (map frame): it stays where it was on
+        the page and goes on mapping there. slam_toolbox starts its new map where odom is now."""
+        odom = self.lookup(self.odom_frame, self.base_frame, Time())
+        if odom is None:
+            return
+        with self.lock:
+            self.at, self.hint, self.placed = compose(guess, invert(odom)), guess, True
+            self.text = 'lost while driving: mapping on where it was, looking up the exact place'
+        self.jumped()
 
     def look_up(self, pts, stamp):
         """Where does this scan fit on the pieces there are? After give_up s: nowhere, map a new one."""
@@ -324,6 +361,14 @@ class Sessions(Node):
                     return
             elif best is not None:
                 self.text = f'best place so far fits {best.score:.2f}'
+        if self.placed and waited > self.give_up:
+            with self.lock:                 # its own mistake: map on from the guess, align() corrects it
+                self.hint = None
+                self.set_state('separate' if self.part else 'localized',
+                               'not found again exactly: mapping on from where it was')
+                self.placed = False
+                self.jumped()
+            return
         if not self.pieces or waited > self.give_up:
             with self.lock:
                 self.hint = None
@@ -406,6 +451,7 @@ class Sessions(Node):
             return False
         with self.lock:
             self.at, self.part, self.hint = compose((match.x, match.y, match.yaw), invert(slam)), part, None
+            self.placed = False
             self.score = match.score
             self.overlaps.clear()
             self.set_state('separate' if part else 'localized', text)
@@ -461,7 +507,7 @@ class Sessions(Node):
     def publish_map(self):
         with self.lock:
             here = self.pieces.get(self.part) or (self.pieces.get(0) if self.state == 'lost' else None)
-            if self.live is not None and self.state in ('localized', 'separate'):
+            if self.live is not None and (self.state in ('localized', 'separate') or self.placed):
                 layer = merge(here.layer, self.live, self.at) if here else moved(self.live, self.at)
             else:
                 layer = here.layer if here else None
@@ -484,6 +530,7 @@ class Sessions(Node):
         pose = self.lookup(self.map_frame, self.base_frame, Time())
         self.status_pub.publish(String(data=json.dumps({
             'state': self.state, 'score': round(self.score, 3), 'text': self.text,
+            'carried': self.state == 'lost' and self.carried,
             'pose': [round(v, 3) for v in pose] if pose else None, 'corrections': self.session - 1})))
         self.sessions_pub.publish(String(data=json.dumps({
             'session': self.session, 'separate': self.state == 'separate', 'joined': self.joined,

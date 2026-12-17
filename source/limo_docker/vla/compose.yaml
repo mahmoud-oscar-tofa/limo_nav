@@ -2,7 +2,7 @@
 #   docker compose up -d --build      start / update (the first time it downloads about 5 GB)
 #   docker compose logs -f            what it does; "answer 0: ..." = ready
 #   docker compose down               stop
-# Settings in a file .env next to this one (VLA_MODEL=..., VLA_GPU_LAYERS=..., VLA_PORT=...).
+# Settings in a file .env next to this one (example: env.example): which model, GPU layers, port.
 # laptop.ps1 does the same, opens the firewall for the robot only and prints the line for the robot's .env.
 name: limo-vla-laptop
 
@@ -20,6 +20,10 @@ services:
     environment:
       VLA_MODEL: ${VLA_MODEL:-Q3_K_S}          # the smallest: fits in about 4 GB of video memory
       VLA_GPU_LAYERS: ${VLA_GPU_LAYERS:-999}   # of 36; fewer = less video memory, slower
+      VLA_REPO: ${VLA_REPO:-}                  # another GGUF of LightNav-0 (serve.py, env.example)
+      VLA_REVISION: ${VLA_REVISION:-}
+      VLA_GGUF: ${VLA_GGUF:-}
+      VLA_MMPROJ: ${VLA_MMPROJ:-}
     volumes:
       - models:/models                         # a docker volume: much faster than a Windows folder
 

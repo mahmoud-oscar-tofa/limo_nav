@@ -111,7 +111,7 @@ mkdir -p "$STAMPS"
 stale=()
 check_image() {   # service, image, files it is built from
   local svc=$1 image=$2; shift 2
-  local now; now=$(fingerprint compose.yaml "$@")
+  local now; now=$( { fingerprint compose.yaml "$@"; echo "$EXTRA"; } | sha256sum | cut -c1-16)
   if [ -n "$REBUILD" ] || ! docker image inspect "$image" > /dev/null 2>&1 \
      || [ "$(cat "$STAMPS/$svc" 2>/dev/null)" != "$now" ]; then
     stale+=("$svc"); echo "$now" > "$STAMPS/$svc.new"
@@ -119,7 +119,9 @@ check_image() {   # service, image, files it is built from
     echo "  $svc: image up to date"
   fi
 }
+EXTRA="$(get_env YOLO_MODEL) $(get_env YOLO_IMGSZ)"   # another model in .env: a new export
 check_image limo limo_robot:latest Dockerfile vendor ui jobs.yaml goals_example.yaml entrypoint.sh
+EXTRA=""
 check_image camera limo_camera:latest camera
 if [ ${#stale[@]} -gt 0 ]; then
   echo "  building: ${stale[*]}"

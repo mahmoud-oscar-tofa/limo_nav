@@ -122,7 +122,11 @@ services:
     stop_grace_period: 15s
 
   limo:
-    build: .
+    build:
+      context: .
+      args:                                    # .env: which YOLO the image exports (a rebuild)
+        YOLO_MODEL: ${YOLO_MODEL:-yolo26n-seg}
+        YOLO_IMGSZ: ${YOLO_IMGSZ:-416}
     image: limo_robot:latest
     container_name: limo
     depends_on: [discovery]

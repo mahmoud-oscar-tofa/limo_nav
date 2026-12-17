@@ -2,7 +2,8 @@
 #   powershell -ExecutionPolicy Bypass -File laptop.ps1 -Robot 192.168.1.50    start; only that robot may connect
 #   powershell -ExecutionPolicy Bypass -File laptop.ps1 -Stop                  stop, and close the firewall again
 # -Model Q3_K_S | Q3_K_L | Q4_K_M    -GpuLayers 30 (less video memory, slower)
-param([string]$Robot = '', [string]$Model = 'Q3_K_S', [int]$GpuLayers = 999, [switch]$Stop)
+# Without them: what .env in this folder says (env.example: also another model repository), else Q3_K_S, all
+param([string]$Robot = '', [string]$Model = '', [int]$GpuLayers = 0, [switch]$Stop)
 
 Set-Location $PSScriptRoot
 $compose = 'compose.yaml'
@@ -29,8 +30,8 @@ if ($Robot -and -not [Net.IPAddress]::TryParse($Robot, [ref]$address)) {
 docker info --format '{{.ServerVersion}}' | Out-Null
 if ($LASTEXITCODE -ne 0) { Write-Host 'Docker does not run: start Docker Desktop first'; exit 1 }
 
-$env:VLA_MODEL = $Model
-$env:VLA_GPU_LAYERS = $GpuLayers
+if ($Model) { $env:VLA_MODEL = $Model }             # given here: wins over .env
+if ($GpuLayers -gt 0) { $env:VLA_GPU_LAYERS = $GpuLayers }
 docker compose -f $compose up -d --build
 if ($LASTEXITCODE -ne 0) { Write-Host 'The VLA could not be built or started, see above'; exit 1 }
 

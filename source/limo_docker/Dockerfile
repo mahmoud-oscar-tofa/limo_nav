@@ -104,5 +104,10 @@ RUN chmod +x /opt/limo/entrypoint.sh
 
 ENV LIMO_PORT=8000 \
     RCUTILS_COLORIZED_OUTPUT=0
+# last, so another model does not rebuild the layers above
+# the detector's model "auto" = this one (.env YOLO_MODEL also sets it at run time, without a rebuild,
+# for another exported file or one in /data/models)
+ARG YOLO_MODEL=yolo26n-seg
+ENV YOLO_MODEL=${YOLO_MODEL}
 VOLUME /data
 ENTRYPOINT ["/opt/limo/entrypoint.sh"]

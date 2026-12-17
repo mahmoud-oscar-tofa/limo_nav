@@ -11,7 +11,12 @@ Quick because: 3-bit weights, a frame pair is looked at once (LightNav-0's cache
 the prompt that did not change since the last answer is not read again.
 
 VLA_GPU_LAYERS  how many of the 36 layers run on the GPU (all)
-VLA_MODEL  Q3_K_S (2.1 GB, the least memory) | Q3_K_L (2.4 GB) | Q4_K_M (2.7 GB, the most exact)
+VLA_MODEL  Q3_K_S (2.1 GB, the least memory) | Q3_K_L (2.4 GB) | Q4_K_M (2.7 GB, 4-bit, the most exact)
+Another GGUF of LightNav-0 (e.g. a classmate's own quantisation on Hugging Face):
+VLA_REPO      its repository (prithivMLmods/LightNav-0-GGUF)
+VLA_REVISION  a commit or branch (the tested commit of the default repository; main for any other)
+VLA_GGUF      the model file in it (LightNav-0.<VLA_MODEL>.gguf), or a path: /models/<file>.gguf
+VLA_MMPROJ    its vision file (LightNav-0.mmproj-bf16.gguf), or a path
 """
 import ctypes
 import os
@@ -22,15 +27,20 @@ from pathlib import Path
 MODELS = Path(os.environ.get('VLA_MODELS', '/models'))
 QUANT = os.environ.get('VLA_MODEL') or 'Q3_K_L'
 HOME = MODELS / 'LightNav-0'
-GGUF = f'LightNav-0.{QUANT}.gguf'
-MMPROJ = 'LightNav-0.mmproj-bf16.gguf'
+GGUF = os.environ.get('VLA_GGUF') or f'LightNav-0.{QUANT}.gguf'
+MMPROJ = os.environ.get('VLA_MMPROJ') or 'LightNav-0.mmproj-bf16.gguf'
+REPO = os.environ.get('VLA_REPO') or 'prithivMLmods/LightNav-0-GGUF'
+REVISION = os.environ.get('VLA_REVISION') or (
+    'eb888d29b2d51db66b8bf0ce419b456d2ba80019' if REPO == 'prithivMLmods/LightNav-0-GGUF' else 'main')
+# another repository's files get a folder of their own: the same file name must not mix two models
+WEIGHTS = HOME if REPO == 'prithivMLmods/LightNav-0-GGUF' else MODELS / 'gguf' / REPO.replace('/', '--')
 TOKENIZER = ['alpha_per_source.json', 'codebook_l0.npy', 'codebook_l1.npy', 'codebook_l2.npy', 'distance_l0.npy',
              'distance_l1.npy', 'distance_l2.npy', 'jacobian_weights.npy', 'manifest.json']
-FILES = [   # (repository, commit, its files)
+FILES = [   # (repository, commit, its files, the folder they go to)
     ('LightOriginsHQ/LightNav-0', '35dc5337259e0f793c19e9c30a62ec01d35bc5d4',
      ['config.json', 'eval_config.json', 'processor_config.json', 'chat_template.jinja', 'tokenizer.json',
-      'tokenizer_config.json', *(f'action_tokenizer/{f}' for f in TOKENIZER)]),
-    ('prithivMLmods/LightNav-0-GGUF', 'eb888d29b2d51db66b8bf0ce419b456d2ba80019', [MMPROJ, GGUF])]
+      'tokenizer_config.json', *(f'action_tokenizer/{f}' for f in TOKENIZER)], HOME),
+    (REPO, REVISION, [f for f in (MMPROJ, GGUF) if not os.path.isabs(f)], WEIGHTS)]   # a path: there already
 CONTEXT = 3072          # tokens; a prompt is about 1400
 CACHED_PAIRS = 96       # frame pairs kept, 2.3 MB each (LightNav-0's own choice is 512: 1.2 GB)
 THREADS = 4
@@ -38,11 +48,11 @@ THREADS = 4
 
 def download():
     from huggingface_hub import hf_hub_download
-    for repo, commit, files in FILES:
+    for repo, commit, files, folder in FILES:
         for name in files:
-            if not (HOME / name).exists():
-                print(f'downloading {name}', flush=True)
-                hf_hub_download(repo, name, revision=commit, local_dir=HOME)
+            if not (folder / name).exists():
+                print(f'downloading {name} from {repo}', flush=True)
+                hf_hub_download(repo, name, revision=commit, local_dir=folder)
 
 
 class Llama:
@@ -54,7 +64,7 @@ class Llama:
                                    ('vla_answer', i, [p, i, p, p, p, p, i, p, c.POINTER(i)])):
             f = getattr(self.lib, name)
             f.restype, f.argtypes = result, args
-        self.handle = self.lib.vla_load(str(HOME / GGUF).encode(), str(HOME / MMPROJ).encode(), CONTEXT, THREADS)
+        self.handle = self.lib.vla_load(str(WEIGHTS / GGUF).encode(), str(WEIGHTS / MMPROJ).encode(), CONTEXT, THREADS)
         if not self.handle:
             sys.exit(f'{GGUF} could not be loaded (out of memory? docker compose logs vla, README: VLA)')
         self.width = self.lib.vla_n_embd(self.handle)

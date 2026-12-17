@@ -49,7 +49,12 @@ def to_bgr(msg, reduce=1):
 
 
 def model_file(path):
-    """A bare file name is looked for in $LIMO_MODELS (the robot image: /opt/limo/models)."""
+    """A bare file name is looked for in $LIMO_MODELS (the robot image: /opt/limo/models). auto: $YOLO_MODEL
+    (.env; a name such as yolo26n-seg, or a path to an .onnx file)."""
+    if path in ('', 'auto'):
+        path = os.environ.get('YOLO_MODEL') or 'yolo26n-seg'
+        if not os.path.splitext(path)[1]:
+            path += '.onnx'
     if os.path.isabs(path) or os.path.exists(path):
         return path
     return os.path.join(os.environ.get('LIMO_MODELS', '/opt/limo/models'), path)
@@ -71,7 +76,7 @@ class ObjectDetection(Node):
     def __init__(self):
         super().__init__('object_detection')
         p = self.declare_parameter
-        self.model_path = model_file(p('model_path', 'yolo26n-seg.onnx').value)
+        self.model_path = model_file(p('model_path', 'auto').value)
         self.conf = p('conf', 0.45).value                # fewer wrong names on the map; the target still from 0.25
         self.target_conf = p('target_conf', 0.25).value   # the class a mission looks for
         imgsz = p('imgsz', 416).value

@@ -9,6 +9,16 @@ def test_seg_rows_keep_their_mask_numbers():
     assert len(boxes[0].coef) == 32
 
 
+def test_classic_seg_output_mask_numbers_are_no_classes():
+    # (1, 4 + 80 + 32, N): one chair, and big mask numbers that must not become class 106
+    out = np.zeros((1, 116, 2), np.float32)
+    out[0, :4, 0] = [150, 280, 100, 200]               # cx cy w h
+    out[0, 4 + 56, 0] = 0.9                            # chair
+    out[0, 84:, :] = 5.0                               # mask numbers
+    boxes = decode(out, 0.5, r=1.0, left=0, top=80, width=640, height=480)
+    assert [b.cls for b in boxes] == ['chair'] and len(boxes[0].coef) == 32
+
+
 def test_masks_are_painted_per_detection_the_surest_on_top():
     protos = np.where(np.arange(16) < 8, 1.0, -1.0)[None, None, :].repeat(16, 1).astype(np.float32)
     # a 64 x 48 picture letterboxed into 64 (8 px bars above and below), protos at a quarter: 16 x 16

@@ -54,7 +54,9 @@ def decode(output, conf, r, left, top, width, height, names=COCO, iou=0.5):
 
     YOLO26 is end-to-end (no NMS needed): (1, N, 6) rows of x1 y1 x2 y2 score class; a segmentation
     model adds 32 mask numbers to each row, kept in Box.coef for paint_masks().
-    Older YOLO exports give (1, 4 + classes, N) with cx cy w h and one score per class; those get NMS.
+    Other exports give (1, 4 + classes [+ 32], N) with cx cy w h, one score per class and, for a
+    segmentation model, the 32 mask numbers last; those get NMS. The mask numbers are no scores: only
+    the first len(names) rows after the box are classes.
     """
     out = np.asarray(output)[0]
     coefs = None
@@ -63,16 +65,19 @@ def decode(output, conf, r, left, top, width, height, names=COCO, iou=0.5):
         xyxy, scores, ids = rows[:, :4], rows[:, 4], rows[:, 5].astype(int)
         coefs = rows[:, 6:] if out.shape[1] == 38 else None
     else:
-        out = out.T                                    # (N, 4 + classes)
-        cls_scores = out[:, 4:]
+        out = out.T                                    # (N, 4 + classes [+ 32])
+        nc = len(names) if out.shape[1] in (4 + len(names), 4 + len(names) + 32) else out.shape[1] - 4
+        cls_scores = out[:, 4:4 + nc]
         ids = cls_scores.argmax(1)
         scores = cls_scores[np.arange(len(ids)), ids]
         keep = scores >= conf
         c, ids, scores = out[keep, :4], ids[keep], scores[keep]
+        extra = out[keep, 4 + nc:] if out.shape[1] == 4 + nc + 32 else None
         xyxy = np.stack([c[:, 0] - c[:, 2] / 2, c[:, 1] - c[:, 3] / 2,
                          c[:, 0] + c[:, 2] / 2, c[:, 1] + c[:, 3] / 2], 1)
         keep = _nms(xyxy, scores, ids, iou)
         xyxy, scores, ids = xyxy[keep], scores[keep], ids[keep]
+        coefs = None if extra is None else extra[keep]
     boxes = []
     for j, ((x1, y1, x2, y2), s, i) in enumerate(zip(xyxy, scores, ids)):
         x1, x2 = [min(max((v - left) / r, 0.0), width) for v in (x1, x2)]

@@ -2,8 +2,20 @@ import math
 
 import numpy as np
 
-from object_localization.core import (ObjectMap, TargetTrack, back_project, box_depth, box_to_depth, photo_box,
-                                      photo_folder, view_quality)
+from object_localization.core import (ObjectMap, TargetTrack, back_project, box_depth, box_to_depth, mask_depth,
+                                      photo_box, photo_folder, view_quality)
+
+
+def test_mask_depth_reads_only_the_object():
+    depth = np.full((40, 40), 3.0)           # the wall behind
+    depth[10:30, 10:20] = 1.2                 # the object fills only the left half of its box (x 10-30)
+    labels = np.zeros((10, 10), np.uint8)     # a quarter of the size, as the detector sends it
+    labels[3:7, 3:5] = 1                      # its outline: x 12-20, y 12-28
+    k = (40.0, 40.0, 20.0, 20.0)
+    z, u, v = mask_depth(depth, labels, 1, k, k, 40, min_depth=0.3, max_depth=4.0, min_pixels=4)
+    assert abs(z - 1.2) < 0.05
+    assert 12 <= u <= 20 and 12 <= v <= 28   # the middle of the object, not of the box (x 20)
+    assert mask_depth(depth, labels, 2, k, k, 40, min_pixels=4) is None   # no such detection
 
 
 def test_box_depth_uses_inner_half_and_ignores_bad_pixels():

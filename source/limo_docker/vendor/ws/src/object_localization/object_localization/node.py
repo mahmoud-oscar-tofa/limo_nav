@@ -46,7 +46,8 @@ from visualization_msgs.msg import Marker, MarkerArray
 from limo_mapping.sessions_core import part_of
 from object_detection import color as colors
 from object_localization.core import (PHOTO, ObjectMap, TargetTrack, back_project, box_depth, box_to_depth,
-                                      depth_in_m, photo_box, photo_folder, to_centre, view_quality)
+                                      depth_in_m, mask_depth, photo_box, photo_folder, to_centre,
+                                      view_quality)
 
 # The detections of an image come 1-2 s after it, and need the depth image of that moment
 DEPTH_KEPT, DEPTH_EVERY = 4.0, 0.1      # s
@@ -120,6 +121,8 @@ class ObjectLocalization(Node):
         self.create_subscription(Image, p('depth_topic', '/camera/depth/image_raw').value,
                                  self.on_depth, qos_profile_sensor_data)
         self.create_subscription(Detection2DArray, '/detections', self.on_detections, 10)
+        self.masks = deque(maxlen=5)  # (stamp, label image) from a seg model: the objects' own pixels
+        self.create_subscription(Image, '/detections/mask', self.on_mask, 5)
         self.create_subscription(CompressedImage, '/detections/frame', self.on_frame, 5)
         self.create_subscription(String, '/mission/target_class', self.on_target_class, 10)
         self.create_subscription(String, '/mission/target_color', self.on_target_color, 10)
@@ -264,6 +267,15 @@ class ObjectLocalization(Node):
         self.objects.version += 1
 
     # --- per detection message --------------------------------------------------------------------
+    def on_mask(self, msg):
+        labels = np.frombuffer(msg.data, np.uint8).reshape(msg.height, msg.step)[:, :msg.width]
+        self.masks.append(((msg.header.stamp.sec, msg.header.stamp.nanosec), labels))
+
+    def mask_of(self, stamp):
+        """The label image of exactly these detections, or None (no seg model, or it came late)."""
+        key = (stamp.sec, stamp.nanosec)
+        return next((m for s, m in reversed(self.masks) if s == key), None)
+
     def nearest_depth(self, stamp):
         best = min(self.depths, key=lambda d: abs((d[0] - stamp).nanoseconds), default=None)
         if best is None or abs((best[0] - stamp).nanoseconds) > 0.25e9:
@@ -292,7 +304,8 @@ class ObjectLocalization(Node):
         now = time.monotonic()
         seen = []                              # (cls, map point) of this frame
         views = []                             # (object, box, quality): better pictures than there were
-        for det in msg.detections:
+        labels = self.mask_of(msg.header.stamp)
+        for i, det in enumerate(msg.detections):
             best = max(det.results, key=lambda r: r.hypothesis.score, default=None)
             cls = best.hypothesis.class_id if best else det.id
             score = best.hypothesis.score if best else 0.0
@@ -304,10 +317,15 @@ class ObjectLocalization(Node):
             box = (c.x - det.bbox.size_x / 2, c.y - det.bbox.size_y / 2,
                    c.x + det.bbox.size_x / 2, c.y + det.bbox.size_y / 2)
             dbox = box_to_depth(box, self.color_k, depth_k)
-            z = box_depth(depth, dbox, self.min_depth, self.max_depth)
-            if z is None:
-                continue
-            u, v = (dbox[0] + dbox[2]) / 2, (dbox[1] + dbox[3]) / 2
+            got = None if labels is None or i > 253 else mask_depth(
+                depth, labels, i + 1, self.color_k, depth_k, self.color_size[0], self.min_depth, self.max_depth)
+            if got is not None:                # the object's own pixels
+                z, u, v = got
+            else:                              # no outline: the inner half of the box
+                z = box_depth(depth, dbox, self.min_depth, self.max_depth)
+                if z is None:
+                    continue
+                u, v = (dbox[0] + dbox[2]) / 2, (dbox[1] + dbox[3]) / 2
             size = det.bbox.size_x / self.color_k[0] * z
             p_cam = to_centre(back_project(u, v, z, depth_k), min(size, self.max_object_depth))
             if wanted and to_base is not None:

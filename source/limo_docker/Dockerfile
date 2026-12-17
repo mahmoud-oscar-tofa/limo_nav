@@ -9,8 +9,10 @@
 # the model: everything else works, and the objects job says the model is missing.
 # YOLO_IMGSZ: the size the model sees. 416, not 640: 2.4 times less work per frame on the robot's CPU, which
 # the detector shares with SLAM; a chair or a backpack across the room is still 20 pixels big.
+# YOLO_MODEL yolo26n-seg: the same boxes plus each object's outline, so the distance is read from the
+# object's own depth pixels, not from the floor and wall around it (about 15 % slower than yolo26n).
 FROM python:3.12-slim AS model
-ARG YOLO_MODEL=yolo26n
+ARG YOLO_MODEL=yolo26n-seg
 WORKDIR /models
 RUN (apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 \
      && pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu \

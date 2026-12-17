@@ -9,7 +9,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 def generate_launch_description():
     arg = LaunchConfiguration
     return LaunchDescription([
-        DeclareLaunchArgument('model', default_value='yolo26n.onnx',
+        DeclareLaunchArgument('model', default_value='yolo26n-seg.onnx',
                               description='file in $LIMO_MODELS, or a path (.onnx, .pt or .engine)'),
         DeclareLaunchArgument('conf', default_value='0.4'),
         DeclareLaunchArgument('target_conf', default_value='0.25',

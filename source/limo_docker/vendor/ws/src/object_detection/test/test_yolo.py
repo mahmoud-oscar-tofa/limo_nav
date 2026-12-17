@@ -1,6 +1,22 @@
 import numpy as np
 
-from object_detection.yolo import decode, letterbox
+from object_detection.yolo import Box, decode, letterbox, paint_masks
+
+
+def test_seg_rows_keep_their_mask_numbers():
+    row = [100, 180, 200, 380, 0.9, 56] + [0.5] * 32
+    boxes = decode(np.array([[row]], np.float32), 0.5, r=1.0, left=0, top=80, width=640, height=480)
+    assert len(boxes[0].coef) == 32
+
+
+def test_masks_are_painted_per_detection_the_surest_on_top():
+    protos = np.where(np.arange(16) < 8, 1.0, -1.0)[None, None, :].repeat(16, 1).astype(np.float32)
+    # a 64 x 48 picture letterboxed into 64 (8 px bars above and below), protos at a quarter: 16 x 16
+    big = Box('table', 0.5, 0, 0, 64, 48, np.array([1.0]))      # its outline: the left half
+    small = Box('cup', 0.9, 0, 0, 16, 48, np.array([1.0]))      # inside it, sure: wins its pixels
+    out = paint_masks([big, small], protos, 64, 1.0, 0, 8, 64, 48, 16, 12)
+    assert out.shape == (12, 16)
+    assert out[6, 2] == 2 and out[6, 6] == 1 and out[6, 12] == 0
 
 
 def test_letterbox_keeps_aspect():

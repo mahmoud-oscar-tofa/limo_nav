@@ -71,6 +71,38 @@ def box_depth(depth, box, min_depth=0.3, max_depth=4.0, min_valid=0.2, share=0.1
     valid = patch[np.isfinite(patch) & (patch >= min_depth) & (patch <= max_depth)]
     if len(valid) < max(3, min_valid * len(patch)):
         return None
+    return nearest_band(valid, min_depth, share, bin_size)
+
+
+def mask_depth(depth, labels, index, color_k, depth_k, color_width, min_depth=0.3, max_depth=4.0,
+               min_pixels=10, min_valid=0.2, share=0.15, bin_size=0.1):
+    """(depth in m, u, v in depth pixels) of the object's own pixels, from the detector's label image
+    (labels == index where the object is); None when its outline is too small or has too little depth.
+
+    Better than the box: only the object's pixels count, not the floor, the wall or the table seen
+    around and through it, and (u, v) is the middle of the object, not of its box (an L-shaped chair's
+    box centre can be empty space). The nearest band is still used against the edge pixels."""
+    ys, xs = np.nonzero(labels == index)
+    if len(xs) < min_pixels:
+        return None
+    k = color_width / labels.shape[1]                       # label pixels -> colour pixels
+    fx, fy, cx, cy = color_k
+    dfx, dfy, dcx, dcy = depth_k
+    u = ((xs + 0.5) * k - cx) / fx * dfx + dcx              # -> depth pixels, as in box_to_depth
+    v = ((ys + 0.5) * k - cy) / fy * dfy + dcy
+    h, w = depth.shape
+    inside = (u >= 0) & (u < w) & (v >= 0) & (v < h)
+    u, v = u[inside].astype(int), v[inside].astype(int)
+    z = depth[v, u]
+    good = np.isfinite(z) & (z >= min_depth) & (z <= max_depth)
+    if good.sum() < max(min_pixels, min_valid * len(z)):
+        return None
+    return nearest_band(z[good], min_depth, share, bin_size), float(u[good].mean()), float(v[good].mean())
+
+
+def nearest_band(valid, min_depth=0.3, share=0.15, bin_size=0.1):
+    """The median of the nearest 10 cm depth band (with its neighbours) that holds at least `share` of
+    the depths: the object in front, not what is seen beside or behind it."""
     bins = np.floor((valid - min_depth) / bin_size).astype(int)
     counts = np.bincount(bins)
     near = np.convolve(counts, [1, 1, 1], mode='same')        # a band and its two neighbours

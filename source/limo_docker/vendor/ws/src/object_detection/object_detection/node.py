@@ -8,6 +8,8 @@ detections of everything else. Each detection keeps the
 image's stamp and frame, so object_localization can look up the camera pose at that moment; the image
 itself goes out on /detections/frame (CompressedImage), for the pictures of the objects. Only the
 newest image is processed: when inference is slower than the camera, old frames are skipped, not queued.
+With a segmentation model it also publishes /detections/mask (mono8, a quarter of the camera's size, same
+stamp): pixel value i + 1 where detection i is, 0 elsewhere.
 """
 import json
 import os
@@ -69,7 +71,7 @@ class ObjectDetection(Node):
     def __init__(self):
         super().__init__('object_detection')
         p = self.declare_parameter
-        self.model_path = model_file(p('model_path', 'yolo26n.onnx').value)
+        self.model_path = model_file(p('model_path', 'yolo26n-seg.onnx').value)
         self.conf = p('conf', 0.45).value                # fewer wrong names on the map; the target still from 0.25
         self.target_conf = p('target_conf', 0.25).value   # the class a mission looks for
         imgsz = p('imgsz', 416).value
@@ -83,7 +85,7 @@ class ObjectDetection(Node):
 
         if not os.path.exists(self.model_path):
             raise SystemExit(f'model {self.model_path} not found: export it with '
-                             '"yolo export model=yolo26n.pt format=onnx imgsz=640" (README)')
+                             '"yolo export model=yolo26n-seg.pt format=onnx imgsz=640" (README)')
         self.model = yolo.load(self.model_path, imgsz, threads)
         self.target = ''
         self.names_pub = self.create_publisher(String, '/detections/classes', QoSProfile(
@@ -92,6 +94,7 @@ class ObjectDetection(Node):
         self.pub = self.create_publisher(Detection2DArray, '/detections', 10)
         self.image_pub = self.create_publisher(Image, '/detections/image', 1)
         self.frame_pub = self.create_publisher(CompressedImage, '/detections/frame', 5)
+        self.mask_pub = self.create_publisher(Image, '/detections/mask', 5)
         self.create_subscription(String, '/mission/target_class', self.on_target, 10)
         self.mission_state = None
         self.create_subscription(String, '/mission/state', self.on_mission_state, 10)
@@ -151,6 +154,11 @@ class ObjectDetection(Node):
         s = self.reduce if isinstance(msg, CompressedImage) and self.reduce in (2, 4, 8) else 1
         boxes = keep(self.model(bgr, min(self.conf, self.target_conf)), self.classes, self.conf,
                      self.target, self.target_conf)
+        h_img, w_img = bgr.shape[:2]
+        labels = self.model.labels(boxes, max(1, round(w_img * s / 4)), max(1, round(h_img * s / 4)))
+        if labels is not None:      # before the detections, so object_localization has it when they come
+            self.mask_pub.publish(Image(header=msg.header, height=labels.shape[0], width=labels.shape[1],
+                                        encoding='mono8', step=labels.shape[1], data=labels.tobytes()))
         out = Detection2DArray(header=msg.header)
         for b in boxes:
             d = Detection2D(header=msg.header, id=b.cls)

@@ -317,7 +317,7 @@ by STOP and by the watchdog.
 | --- | --- | --- |
 | `safety` | stack | twist_mux + collision monitor + e-stop locks. In `robot`; runs by itself while `robot` does not |
 | `teleop` | stack, like `safety` | gamepad driving and its e-stop button |
-| `objects` | stack, like `safety` | YOLO26 (`yolo26n.onnx`, CPU, up to `rate` Hz) on the camera, and every chair, bottle, cup, backpack and laptop it sees put on the map while `mapping` or `localization` runs (live view: View → Objects found) |
+| `objects` | stack, like `safety` | YOLO26 (`yolo26n-seg.onnx`: boxes and outlines, CPU, up to `rate` Hz) on the camera, and every chair, bottle, cup, backpack and laptop it sees put on the map while `mapping` or `localization` runs (live view: View → Objects found) |
 | `mapping` | stack | slam_toolbox mapping + gyro odometry + Nav2 |
 | `explore` | task | maps by itself while `mapping` (or `robot` with `map=new`) runs: `mode=fast` (big open parts first, ~5 min) or `full` (every place it can reach), then back to the start |
 | `save_map` | task | saves the map and the objects on it to `data/maps/<map>` |
@@ -425,7 +425,7 @@ them alone. Take such a change over on the package's branch, then remove its lin
 from those before the code arrives). Then `git pull && bash setup.sh` on the robot.
 
 The first build after `objects` was added also downloads Ultralytics and PyTorch (CPU) in a separate
-stage, to export `yolo26n.onnx`; only the `.onnx` file (10 MB) goes into the robot image. Another model:
+stage, to export `yolo26n-seg.onnx`; only the `.onnx` file (10 MB) goes into the robot image. Another model:
 `docker compose build --build-arg YOLO_MODEL=yolo26s limo`, then run `objects` with `model=yolo26s.onnx`.
 
 ## Status

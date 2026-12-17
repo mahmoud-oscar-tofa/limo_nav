@@ -19,6 +19,8 @@ import numpy as np
 
 from limo_mapping.frontier import dilate, find, path_lengths
 
+WIDE = 0.2          # m more room on every side with "keep to open space": goals and the way to them on pathways
+
 
 @dataclass
 class Goal:
@@ -54,6 +56,7 @@ class Scout:
         self.max_visits, self.views = max_visits, views
         self.open_first = True      # the page's tickboxes (/explore/style), see apply()
         self.big_first = None       # True: biggest openings first, False: nearest first, None: as next() is asked
+        self.wide = False           # keep to open space: goals only where the robot gets along pathways
         self.visited = []           # (x, y) where it has stood for a goal
         self.stared = []            # middles of frontiers it has stood in front of
         self.blocked = []           # middles of goals it could not get to
@@ -108,6 +111,7 @@ class Scout:
         first, "views": also drive to look at floor the camera has not seen}. views only where the caller
         lets the page decide it (mapping; a search always looks)."""
         self.open_first = bool(style.get('open', self.open_first))
+        self.wide = bool(style.get('wide', self.wide))
         if 'big' in style:
             self.big_first = bool(style['big'])
         if views and 'views' in style:
@@ -121,10 +125,19 @@ class Scout:
 
     def next(self, grid, pose, mode='full'):
         """The next Goal from pose (x, y, yaw), or None: everything reachable is mapped and seen.
-        mode full: what is close first, so nothing is left behind; fast: the most new map per metre."""
+        mode full: what is close first, so nothing is left behind; fast: the most new map per metre.
+        wide: first only goals it reaches along pathways (WIDE m more room on every side, as the page's green;
+        from a tight spot the way out to the nearest one counts), only then the rest."""
         self._fit(grid)
+        if self.wide:
+            goal = self._next(grid, pose, mode, self.robot_radius + WIDE)
+            if goal is not None:
+                return goal
+        return self._next(grid, pose, mode, self.robot_radius)
+
+    def _next(self, grid, pose, mode, radius):
         goals = []
-        for f in find(grid, pose[0], pose[1], robot_radius=self.robot_radius, min_size=self.min_frontier,
+        for f in find(grid, pose[0], pose[1], robot_radius=radius, min_size=self.min_frontier,
                       approach=self.approach, blacklist=self.blocked):
             # still there after standing in front of it: glass, black, too far for the LiDAR
             if any(math.dist((f.cx, f.cy), s) < 0.5 for s in self.stared):
@@ -142,10 +155,10 @@ class Scout:
             # close ones first, but a big, open opening is worth a detour: it maps the most unknown floor
             return min(goals, key=lambda g: self.cost(pose, g.x, g.y, g.path) - 1.0 * min(g.gain, 4.0)
                        - 2.0 * room[id(g)])
-        return self._view(grid, pose) if self.views else None
+        return self._view(grid, pose, radius) if self.views else None
 
-    def _view(self, grid, pose, spacing=0.5, spots=150, rays=48):
-        dist = distances(grid, pose[0], pose[1], self.robot_radius)
+    def _view(self, grid, pose, radius=None, spacing=0.5, spots=150, rays=48):
+        dist = distances(grid, pose[0], pose[1], self.robot_radius if radius is None else radius)
         if dist is None:
             return None
         k = max(1, round(spacing / grid.res))

@@ -75,3 +75,17 @@ def test_more_room_through_an_opening_than_towards_a_wall():
     grid, (x, y) = grid_of(cells), centre(m, rw, rh)
     s = Scout()
     assert s.openness(grid, x, y, 0.0) > s.openness(grid, x, y, math.pi)
+
+
+def test_keep_to_open_space_leaves_a_tight_channel_for_later():
+    cells, m, rw, rh = room()
+    yc, right = m + rh // 2, m + rw - 1
+    cells[yc - 4:yc + 4, right] = 0                             # a door on the right, close by ...
+    cells[yc - 5, right - 16:right] = cells[yc + 4, right - 16:right] = 100     # ... at the end of a 40 cm channel
+    cells[m + rh - 1, m + rw // 2 - 4:m + rw // 2 + 4] = 0       # the same door at the top, in the open
+    pose = ((right - 24) * RES, (yc + 0.5) * RES, 0.0)           # facing the channel
+    s = Scout(views=False)
+    s.apply({'open': False, 'big': False})                      # nearest first: the channel
+    assert s.next(grid_of(cells), pose).cx > pose[0] + 0.5
+    s.apply({'wide': True})                                     # along pathways: the open door
+    assert s.next(grid_of(cells), pose).cy > pose[1] + 1.0

@@ -83,6 +83,7 @@ from mission_control.approach import approach_poses, front_clearance, front_gap,
 from limo_mapping.ready import nav_active
 from limo_mapping.runlog import RunLog
 from limo_mapping.runlog import save as save_run
+from limo_mapping.scout import Scout
 from limo_mapping.sessions_core import compose, is_far, part_of
 from mission_control.logic import (ahead, bearing, cost_at, drive_instruction, handover_pose, keep_up_wait,
                                    known_of_class, mean_position, nearest_of_class, nearest_tagged, vln_silence)
@@ -129,8 +130,10 @@ class MissionControl:
             'use_vln': True, 'vln_wait': 20.0, 'min_gap': 0.25, 'low_gap': 0.45,
             'vla_search_time': 120.0,         # s LightNav-0 gets to find the object by itself
             'vla_drive_stuck': 20.0,          # s VLA_DRIVE may go without getting 0.15 m closer
-            'vla_search_stuck': 12.0,         # s VLA_SEARCH may stay within 0.3 m (pushing into something,
-                                              # backed off by the bump guard, again): the explorer takes over
+            'vla_search_stuck': 12.0,         # s VLA_SEARCH may go without getting 0.15 m closer to the spot it
+                                              # explores (then the next one); twice that without moving 0.3 m
+                                              # at all: Nav2's explorer takes over
+            'vla_look_time': 8.0,             # s LightNav-0 looks around at each explored spot (no detector class)
             'vla_spot_reached': 0.3,          # m from a picked spot (no object there) that counts as there
             'park_gap': 0.05,     # m left between the front and the object when parking (revisit)
             'park_speed': 0.025,  # m/s of the creep: inside the collision monitor's small "park" zone
@@ -776,42 +779,96 @@ class MissionControl:
         return self.fail(f'{self.target_name()} not found: looked everywhere it can get to')
 
     def state_vla_search(self):
-        """LightNav-0 looks for the target itself, from the words alone. The detector decides when it
-        has a class for it; otherwise the model's stop flag does, and the target is what is ahead."""
+        """LightNav-0 searches the unknown. The explorer's Scout picks the next unexplored edge of the map (then
+        floor the camera has not seen), and LightNav-0 is told the way there in words: "Go to the spot about
+        2.0 m ahead, a little to the left, and stop." Reached, it gets the next one; no closer for
+        vla_search_stuck s, that one is left out. The detector watches all along. Without a detector class
+        for the target, LightNav-0 looks around itself at every spot (vla_look_time s), and its stop means
+        found. Before the map has any edge it is told to find the target straight away, as before."""
         s = self.search
         s.target, s.color = self.target_class, self.color
         s.confirmer.reset()
+        s.scout = Scout()                           # a new search: nothing explored yet
+        s.scout.robot_radius = s.robot_radius
+        detect = self.can_detect()
+        search_text = SEARCH_INSTRUCTION.format(self.target_name())
         self.vln_stop, self.vln_heard = False, None
         start = self.now()
-        self.log(f'LightNav-0 looks for the {self.target_name()}')
-        self.instr_pub.publish(String(data=SEARCH_INSTRUCTION.format(self.target_name())))
+        self.log(f'LightNav-0 looks for the {self.target_name()}, exploring the unknown')
         self.enable_pub.publish(Bool(data=True))
-        stopped = None
-        moved_at, moved_from, checked = start, None, 0.0
+        goal, phase, told, why, stopped = None, 'pick', '', '', None
+        best, best_at, look_end, picked = math.inf, start, 0.0, 0.0
+        moved_at, moved_from = start, None
+
+        def tell(text):
+            nonlocal told
+            if text != told:
+                self.instr_pub.publish(String(data=text))
+                self.vln_stop, told = False, text   # a stop counts only for what it was told last
+
         try:
             while True:
                 if s.found():
                     self.found_at = self.now()
                     return 'LOCALIZE'
-                if self.now() - checked > 1.0:      # does it get anywhere? (not robot_pose(): it waits)
-                    checked = self.now()
-                    here = self._pose_now()
-                    if here is not None and (moved_from is None or math.dist(here, moved_from) > 0.3):
-                        moved_at, moved_from = self.now(), here
-                    elif stopped is None and self.now() - moved_at > self.p('vla_search_stuck'):
-                        why = f'got nowhere in {self.p("vla_search_stuck"):.0f} s (it kept pushing ahead)'
-                        break
-                if self.vln_stop and stopped is None:
-                    stopped = self.now()
-                if stopped is not None and (not self.can_detect() or self.now() - stopped > 3.0):
-                    why = 'stopped'
-                    break
-                why = self.vln_gone(start) if stopped is None else ''
+                why = self.vln_gone(start)
                 if not why and self.now() - start > self.p('vla_search_time'):
                     why = f'did not find it in {self.p("vla_search_time"):.0f} s'
                 if why:
                     break
-                self.spin(0.05)
+                here = self._pose_now()
+                if here is None:
+                    self.spin(0.1)
+                    continue
+                s._watch()                          # the floor the camera saw is not searched again
+                if moved_from is None or math.dist(here[:2], moved_from) > 0.3:
+                    moved_at, moved_from = self.now(), here[:2]
+                elif self.now() - moved_at > 2 * self.p('vla_search_stuck'):
+                    why = f'got nowhere in {2 * self.p("vla_search_stuck"):.0f} s'
+                    break
+                if phase == 'look':                 # no detector class: LightNav-0 looks here itself
+                    if self.vln_stop:
+                        stopped, why = self.now(), 'stopped'
+                        break
+                    if self.now() > look_end:
+                        phase = 'pick'
+                if phase == 'pick' or (phase == 'wander' and self.now() - picked > 2.0):
+                    picked = self.now()
+                    goal = s.scout.next(s._grid(), here, 'fast')
+                    if goal is None:
+                        if phase == 'pick':
+                            self.log('no unexplored edge on the map yet: LightNav-0 looks straight on')
+                        phase = 'wander'
+                    else:
+                        self.log(f'LightNav-0 explores: {goal.kind} at ({goal.cx:.2f}, {goal.cy:.2f}), '
+                                 f'{math.dist(here[:2], (goal.x, goal.y)):.1f} m away')
+                        if abs(bearing(here, (goal.x, goal.y))) > math.radians(110):    # behind: the camera
+                            self.nav.spin(spin_dist=bearing(here, (goal.x, goal.y)), time_allowance=10)
+                            self.run_task()                                              # cannot see it
+                        phase, best, best_at = 'drive', math.inf, self.now()
+                if phase == 'wander':
+                    tell(search_text)
+                    if self.vln_stop and not detect:
+                        stopped, why = self.now(), 'stopped'
+                        break
+                elif phase == 'drive':
+                    d = math.dist(here[:2], (goal.x, goal.y))
+                    if d <= self.p('vla_spot_reached') or (self.vln_stop and d < 1.0):
+                        s.scout.reached(goal)
+                        if detect:
+                            phase = 'pick'
+                        else:
+                            phase, look_end = 'look', self.now() + self.p('vla_look_time')
+                            tell(search_text)
+                    elif self.now() - best_at > self.p('vla_search_stuck') or self.vln_stop:
+                        s.scout.failed(goal)        # stopped short (in front of something) or no closer
+                        self.log(f'LightNav-0 got no closer to ({goal.cx:.2f}, {goal.cy:.2f}): leaving it out')
+                        phase = 'pick'
+                    else:
+                        if d < best - 0.15:
+                            best, best_at = d, self.now()
+                        tell(drive_instruction(here, (goal.x, goal.y)))
+                self.spin(0.1)
         finally:
             s.target = None
             self.stop_vln()
@@ -882,12 +939,14 @@ class MissionControl:
         return 'DRIVE'
 
     def _pose_now(self):
-        """(x, y) of the robot on the map now, or None; no waiting."""
+        """(x, y, yaw) of the robot on the map now, or None; no waiting."""
         try:
             t = self.tf.lookup_transform(self.p('map_frame'), self.p('base_frame'), Time()).transform
         except TransformException:
             return None
-        return t.translation.x, t.translation.y
+        q = t.rotation
+        return (t.translation.x, t.translation.y,
+                math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z)))
 
     def vln_gone(self, start):
         """Why LightNav-0, told at `start`, is not worth waiting for any longer, or ''."""

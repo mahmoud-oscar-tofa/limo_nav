@@ -129,6 +129,8 @@ class MissionControl:
             'use_vln': True, 'vln_wait': 20.0, 'min_gap': 0.25, 'low_gap': 0.45,
             'vla_search_time': 120.0,         # s LightNav-0 gets to find the object by itself
             'vla_drive_stuck': 20.0,          # s VLA_DRIVE may go without getting 0.15 m closer
+            'vla_search_stuck': 12.0,         # s VLA_SEARCH may stay within 0.3 m (pushing into something,
+                                              # backed off by the bump guard, again): the explorer takes over
             'vla_spot_reached': 0.3,          # m from a picked spot (no object there) that counts as there
             'park_gap': 0.05,     # m left between the front and the object when parking (revisit)
             'park_speed': 0.025,  # m/s of the creep: inside the collision monitor's small "park" zone
@@ -785,11 +787,20 @@ class MissionControl:
         self.instr_pub.publish(String(data=SEARCH_INSTRUCTION.format(self.target_name())))
         self.enable_pub.publish(Bool(data=True))
         stopped = None
+        moved_at, moved_from, checked = start, None, 0.0
         try:
             while True:
                 if s.found():
                     self.found_at = self.now()
                     return 'LOCALIZE'
+                if self.now() - checked > 1.0:      # does it get anywhere? (not robot_pose(): it waits)
+                    checked = self.now()
+                    here = self._pose_now()
+                    if here is not None and (moved_from is None or math.dist(here, moved_from) > 0.3):
+                        moved_at, moved_from = self.now(), here
+                    elif stopped is None and self.now() - moved_at > self.p('vla_search_stuck'):
+                        why = f'got nowhere in {self.p("vla_search_stuck"):.0f} s (it kept pushing ahead)'
+                        break
                 if self.vln_stop and stopped is None:
                     stopped = self.now()
                 if stopped is not None and (not self.can_detect() or self.now() - stopped > 3.0):
@@ -869,6 +880,14 @@ class MissionControl:
             self.stop_vln()
         self.log(f'LightNav-0 {why}: Nav2 takes over')
         return 'DRIVE'
+
+    def _pose_now(self):
+        """(x, y) of the robot on the map now, or None; no waiting."""
+        try:
+            t = self.tf.lookup_transform(self.p('map_frame'), self.p('base_frame'), Time()).transform
+        except TransformException:
+            return None
+        return t.translation.x, t.translation.y
 
     def vln_gone(self, start):
         """Why LightNav-0, told at `start`, is not worth waiting for any longer, or ''."""

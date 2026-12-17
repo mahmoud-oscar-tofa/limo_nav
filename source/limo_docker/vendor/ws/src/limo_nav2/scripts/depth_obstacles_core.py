@@ -156,10 +156,11 @@ def overhead(points, floor=(0.0, 0.0, 0.0), cell=0.05, low=0.35, high=1.0, min_h
 
 
 def freeness(points, columns, width, floor=(0.0, 0.0, 0.0), bins=24, top=0.28, min_height=0.015,
-             height_per_m=0.006, min_range=0.2, max_range=1.5):
+             height_per_m=0.006, min_range=0.2, max_range=1.5, holes=None):
     """How free the way is in each of bins slices of the image, left to right: the distance to the nearest
     thing the robot would hit (min_height..top m over the floor) in that slice, over max_range (1: nothing
-    within max_range, 0: right in front of it). None for a slice without depth."""
+    within max_range, 0: right in front of it). None for a slice without depth. holes: (points, columns)
+    of holes() (something black on the floor): they count as hits too."""
     h = heights(points, floor)
     dist = np.hypot(points[:, 0], points[:, 1])
     which = np.clip((np.asarray(columns) * bins) // max(int(width), 1), 0, bins - 1).astype(np.int64)
@@ -168,4 +169,56 @@ def freeness(points, columns, width, floor=(0.0, 0.0, 0.0), bins=24, top=0.28, m
     hit = (dist >= min_range) & (h >= min_height + height_per_m * dist) & (h <= top)
     nearest = np.full(bins, max_range)
     np.minimum.at(nearest, which[hit], np.minimum(dist[hit], max_range))
+    if holes is not None and len(holes[0]):
+        hw = np.clip((np.asarray(holes[1]) * bins) // max(int(width), 1), 0, bins - 1).astype(np.int64)
+        some[hw] = True
+        np.minimum.at(nearest, hw, np.minimum(np.hypot(holes[0][:, 0], holes[0][:, 1]), max_range))
     return [round(float(v) / max_range, 2) if s else None for v, s in zip(nearest, some)]
+
+
+def holes(depth, fx, fy, cx, cy, stride, rot, trans, floor=(0.0, 0.0, 0.0), cell=0.05, min_range=0.2,
+          max_range=1.2, min_points=6, margin=0.08, floor_cells=None):
+    """Where the floor should be but the camera got no depth at all: black things (the steel feet of chairs,
+    a bag) reflect too little of its infrared light. Each pixel without depth, below the horizon, is traced
+    to where its ray meets the floor; a 5 cm cell with min_points of those within min_range..max_range m is
+    something there. The ray passes over a low black thing and meets the floor just behind it, so the cell
+    is up to a few cm too far: still in the way. margin: the image's left and right edges are skipped (the
+    depth camera's stereo baseline leaves a band without depth there on every frame). floor_cells: (N, 3)
+    centres where floor was seen this frame: not a hole there (a few lost pixels on a lit floor).
+    Returns (cells (N, 3) at z = 0, (points (M, 3), columns (M,)) of the traced pixels for freeness())."""
+    none = (np.zeros((0, 3)), (np.zeros((0, 3)), np.zeros(0, dtype=np.int64)))
+    d = depth[::stride, ::stride]
+    v, u = np.mgrid[0:depth.shape[0]:stride, 0:depth.shape[1]:stride]
+    w = depth.shape[1]
+    lost = ~np.isfinite(d) & (u >= margin * w) & (u < (1 - margin) * w)
+    if not lost.any():
+        return none
+    u, v = u[lost], v[lost]
+    rays = np.stack([(u - cx) / fx, (v - cy) / fy, np.ones(len(u))], axis=1) @ np.asarray(rot).T
+    a, b, c = floor
+    t = np.asarray(trans, dtype=float)
+    down = rays[:, 2] - a * rays[:, 0] - b * rays[:, 1]
+    with np.errstate(divide='ignore', invalid='ignore'):
+        s = (a * t[0] + b * t[1] + c - t[2]) / down
+    ok = np.isfinite(s) & (s > 0)
+    pts = t + s[ok, None] * rays[ok]
+    u = u[ok]
+    dist = np.hypot(pts[:, 0], pts[:, 1])
+    near = (dist >= min_range) & (dist <= max_range)
+    pts, u = pts[near], u[near]
+    if not len(pts):
+        return none
+    key = (np.floor(pts[:, 0] / cell).astype(np.int64) + 100000) * 200000 + \
+        (np.floor(pts[:, 1] / cell).astype(np.int64) + 100000)
+    k, n = np.unique(key, return_counts=True)
+    k = k[n >= min_points]
+    if floor_cells is not None and len(floor_cells):
+        fk = (np.floor(floor_cells[:, 0] / cell).astype(np.int64) + 100000) * 200000 + \
+            (np.floor(floor_cells[:, 1] / cell).astype(np.int64) + 100000)
+        k = k[~np.isin(k, fk)]
+    if not len(k):
+        return none
+    keep = np.isin(key, k)
+    centres = np.stack([(k // 200000 - 100000 + 0.5) * cell, (k % 200000 - 100000 + 0.5) * cell,
+                        np.zeros(len(k))], axis=1)
+    return centres, (pts[keep], u[keep])

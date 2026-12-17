@@ -109,7 +109,8 @@ def test_state_stream_sends_only_what_changed(client):
 def test_padding_reaches_nav2_and_has_a_limit(client, robot):
     r = call(client, "padding", distance=0.2).json()["result"]
     assert r["distance"] == 0.2 and all(v == 0.2 for v in r["nav2"].values())
-    assert robot.adapter.params[("/global_costmap/global_costmap", "inflation_layer.inflation_radius")] == 0.6
+    assert robot.adapter.params[("/local_costmap/local_costmap", "inflation_layer.inflation_radius")] == 0.6
+    assert robot.adapter.params[("/global_costmap/global_costmap", "inflation_layer.inflation_radius")] == 0.8
     assert robot.adapter.padding == 0.2
     assert call(client, "padding", distance=9).json()["result"]["distance"] == 0.3
 
@@ -117,12 +118,12 @@ def test_padding_reaches_nav2_and_has_a_limit(client, robot):
 def test_keep_to_open_space_widens_the_plan_only(client, robot):
     assert call(client, "explore_style", wide=1).json()["result"]["wide"] is True
     p = robot.adapter.params
-    assert p[("/global_costmap/global_costmap", "inflation_layer.inflation_radius")] == 0.9
-    assert p[("/global_costmap/global_costmap", "inflation_layer.cost_scaling_factor")] == 1.5
+    assert p[("/global_costmap/global_costmap", "inflation_layer.inflation_radius")] == 1.2
+    assert p[("/global_costmap/global_costmap", "inflation_layer.cost_scaling_factor")] == 1.0
     assert p[("/local_costmap/local_costmap", "inflation_layer.inflation_radius")] == 0.45
-    assert p[("/planner_server", "GridBased.cost_penalty")] == 3.5
+    assert p[("/planner_server", "GridBased.cost_penalty")] == 4.0
     call(client, "explore_style", wide=0)
-    assert p[("/global_costmap/global_costmap", "inflation_layer.inflation_radius")] == 0.45
+    assert p[("/global_costmap/global_costmap", "inflation_layer.inflation_radius")] == 0.8   # still the middle
 
 
 def test_go_straight_makes_turns_cost_more(client, robot):

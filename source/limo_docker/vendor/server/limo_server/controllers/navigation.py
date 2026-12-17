@@ -13,10 +13,12 @@ CONTACT_GUARDS = (("/collision_monitor", "stop_zone.enabled"), ("/collision_moni
                   *((node, "obstacle_layer.enabled") for node in COSTMAPS))
 MAX_PADDING = 0.3       # m: more and the LIMO no longer fits through a 1 m door
 EXPLORE_STYLE = {"open": True, "big": True, "views": False, "wide": False, "straight": False, "tables": False}   # the page's tickboxes, see explore_style()
-# "wide" (keep to open space): the global costmap's cost falls off over 0.9 m instead of 0.45 m and slowly, and
-# the planner weighs it more, so paths keep to the middle of aisles instead of brushing past chair legs
-WIDE_RADIUS, WIDE_SCALING, NORMAL_SCALING = 0.9, 1.5, 3.0
-PLANNER, WIDE_PENALTY, NORMAL_PENALTY = "/planner_server", 3.5, 2.0
+# The plan keeps to the middle of free space: the global costmap's cost falls off slowly over CENTRE_RADIUS
+# (the controller's local costmap stays at the padding's 0.45 m, so it still fits through doors), and the
+# planner weighs that cost, so a path between chair rows runs down the middle instead of along one side.
+# "wide" (keep to open space): wider still, and weighed more
+CENTRE_RADIUS, CENTRE_SCALING, WIDE_RADIUS, WIDE_SCALING, NORMAL_SCALING = 0.8, 2.0, 1.2, 1.0, 3.0
+PLANNER, WIDE_PENALTY, NORMAL_PENALTY = "/planner_server", 4.0, 3.0
 # "straight" (go straight): the planner pays more for curves and for changing direction (limo_nav2: 1.2, 0.3)
 TURNS = {False: {"GridBased.non_straight_penalty": 1.2, "GridBased.change_penalty": 0.3},
          True: {"GridBased.non_straight_penalty": 2.0, "GridBased.change_penalty": 1.0}}
@@ -56,8 +58,9 @@ class Navigation:
         wide = self._style()["wide"]
         for node in COSTMAPS:
             radius, scaling = inflation_for(chosen), NORMAL_SCALING
-            if wide and node.startswith("/global"):     # only the plan; the controller still passes close
-                radius, scaling = max(radius, WIDE_RADIUS), WIDE_SCALING
+            if node.startswith("/global"):              # only the plan; the controller still passes close
+                radius, scaling = (max(radius, WIDE_RADIUS), WIDE_SCALING) if wide else \
+                    (max(radius, CENTRE_RADIUS), CENTRE_SCALING)
             try:            # the inflation first: it must reach past the padded robot
                 for name, value in (("inflation_layer.inflation_radius", radius),
                                     ("inflation_layer.cost_scaling_factor", scaling), ("footprint_padding", chosen)):

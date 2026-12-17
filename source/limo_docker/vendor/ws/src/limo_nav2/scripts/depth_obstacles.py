@@ -42,7 +42,7 @@ from tf2_ros import Buffer, TransformException, TransformListener
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from depth_obstacles_core import (back_project, classify, depth_array, fit_floor, freeness,  # noqa: E402
-                                  overhead, rotation)
+                                  holes, overhead, rotation)
 
 
 class DepthObstacles(Node):
@@ -74,6 +74,10 @@ class DepthObstacles(Node):
         self.free_pub = self.create_publisher(String, '/depth/freeness', 5)
         self.table_low, self.table_high = p('table_low', 0.35).value, p('table_high', 1.0).value
         self.tables = False         # the page's "Not under tables": the strip counts table tops too
+        # no depth where the floor should be: something black (chair feet, a bag), within hole_range m
+        self.holes = p('holes', True).value
+        self.hole_range = p('hole_range', 1.2).value
+        self.hole_points = p('hole_points', 6).value
         self.create_subscription(String, '/explore/style', self.on_style, QoSProfile(
             depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.create_subscription(CameraInfo, p('info_topic', '/camera/color/camera_info').value,
@@ -155,10 +159,18 @@ class DepthObstacles(Node):
         if len(pts) == 0:
             return
         q, tr = t.transform.rotation, t.transform.translation
-        pts = pts @ rotation(q.x, q.y, q.z, q.w).T + np.array([tr.x, tr.y, tr.z])
+        rot, trans = rotation(q.x, q.y, q.z, q.w), np.array([tr.x, tr.y, tr.z])
+        pts = pts @ rot.T + trans
         plane = fit_floor(pts)
         obstacles, low, floor = classify(pts, plane, **self.opts)
         o = self.opts
+        black = None
+        if self.holes:          # black things give no depth: where the floor should be, nothing came back
+            cells, black = holes(depth, fx, fy, cx, cy, self.stride, rot, trans, plane, cell=o['cell'],
+                                 min_range=o['min_range'], max_range=self.hole_range, min_points=self.hole_points,
+                                 floor_cells=floor)
+            if len(cells):
+                obstacles, low = np.concatenate([obstacles, cells]), np.concatenate([low, cells])
         tables = overhead(pts, plane, cell=o['cell'], low=self.table_low, high=self.table_high,
                           min_height=o['min_height'], max_height=o['max_height'], height_per_m=o['height_per_m'],
                           min_range=o['min_range'], max_range=o['max_range'], min_points=o['min_points'])
@@ -168,7 +180,7 @@ class DepthObstacles(Node):
             pub.publish(point_cloud2.create_cloud_xyz32(header, cloud.astype(np.float32)))
         bins = freeness(pts, cols, msg.width, plane, top=self.table_high if self.tables else o['max_height'],
                         min_height=o['min_height'], height_per_m=o['height_per_m'], min_range=o['min_range'],
-                        max_range=o['max_range'])
+                        max_range=o['max_range'], holes=black)
         self.free_pub.publish(String(data=json.dumps({'bins': bins})))
         self.frames += 1
         if len(low):

@@ -7,7 +7,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scripts'))
 from depth_obstacles_core import (back_project, classify, depth_array, fit_floor, freeness,  # noqa: E402
-                                  overhead, rotation)
+                                  holes, overhead, rotation)
 
 W, H, HFOV = 640, 480, 1.24
 FX = FY = W / 2 / math.tan(HFOV / 2)
@@ -46,6 +46,26 @@ def points(depth):
 
 def stick(x=1.0, high=0.04):
     return ((x, x + 0.04), (-0.3, 0.3), (0.0, high))
+
+
+def black_patch(depth, x0, x1, y0, y1):
+    """depth (nan where none) with no depth where the floor is between x0..x1, y0..y1: something black."""
+    d = depth.copy()
+    d[d <= 0] = np.nan
+    v, u = np.mgrid[0:H, 0:W]
+    robot = np.stack([(u - CX) * d / FX, (v - CY) * d / FY, d], axis=-1) @ OPTICAL.T + CAM
+    with np.errstate(invalid='ignore'):
+        d[(robot[..., 0] >= x0) & (robot[..., 0] <= x1) & (np.abs(robot[..., 1]) <= max(abs(y0), abs(y1)))] = np.nan
+    return d
+
+
+def test_no_depth_where_the_floor_should_be_is_a_black_thing():
+    clean = black_patch(render(), 0, 0, 0, 0)
+    found, _ = holes(clean, FX, FY, CX, CY, 3, OPTICAL, CAM)
+    assert len(found) == 0                          # the sky and the far floor are no holes
+    found, (pts, cols) = holes(black_patch(render(), 0.8, 0.9, -0.1, 0.1), FX, FY, CX, CY, 3, OPTICAL, CAM)
+    assert len(found) and np.all(np.abs(found[:, 0] - 0.85) < 0.1) and np.all(np.abs(found[:, 1]) < 0.15)
+    assert len(pts) == len(cols)
 
 
 def test_depth_array_decodes_both_encodings():

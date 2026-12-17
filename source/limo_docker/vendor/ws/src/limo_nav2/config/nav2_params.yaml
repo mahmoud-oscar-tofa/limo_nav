@@ -237,8 +237,10 @@ global_costmap:
           raytrace_max_range: 2.5
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        inflation_radius: 0.45          # as the local costmap
-        cost_scaling_factor: 3.0
+        # wider and slower than the local costmap: the plan runs down the middle of free space, between chair
+        # rows, not along one side (the server sets the same; "Keep to open space": 1.2 m, 1.0)
+        inflation_radius: 0.8
+        cost_scaling_factor: 2.0
       always_send_full_costmap: true
 
 planner_server:
@@ -272,7 +274,7 @@ planner_server:
       reverse_penalty: 5.0             # forward arcs first; reverse only when it must, and briefly
       change_penalty: 0.3
       non_straight_penalty: 1.2
-      cost_penalty: 2.0
+      cost_penalty: 3.0                # weighs the cost near obstacles: keeps to the middle of free space
       retrospective_penalty: 0.015
       # m: the table of turning paths it computes before it can start; the work grows with its square
       lookup_table_size: 5.0
@@ -383,6 +385,9 @@ depth_obstacles:
     max_height: 0.28        # m: the LIMO is 0.25 m tall; higher (a bed, a sofa) it drives under
     floor_tolerance: 0.012  # m (+ height_per_m per m)
     lidar_height: 0.116
+    holes: true             # no depth where the floor should be = something black (chair feet, a bag)
+    hole_range: 1.2         # m: only this close (further, the floor itself often gives no depth)
+    hole_points: 6          # pixels without depth in a 5 cm cell before it counts
 
 # bump_guard.py: pushing against something lower than the LiDAR -> virtual wall + short back-up
 bump_guard:

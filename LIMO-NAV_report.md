@@ -72,7 +72,9 @@ Mapping and navigation use slam_toolbox and Nav2. Being integrated or tested doe
 
 The robot maps the room using the LiDAR and depth camera. The web interface shows the map, the robot, a path, labelled objects and the camera view.
 
-![Web interface during mapping](mapping.png)
+<img width="1920" height="1020" alt="image" src="https://github.com/user-attachments/assets/d4d469b9-c833-4563-9d9c-84bf795db178" />
+<img width="1920" height="1020" alt="image" src="https://github.com/user-attachments/assets/7de8921e-ccf0-434c-9c2e-cd842c859f32" />
+
 
 Object search, returning to the user, guiding and voice control do not work as a complete mission.
 

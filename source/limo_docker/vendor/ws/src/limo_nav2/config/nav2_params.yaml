@@ -351,6 +351,9 @@ live_map:
     furniture_margin: 0.15  # m: chairs and other furniture the camera recognised are this much bigger on the map
     # tables (/explore/style, the page's "Not under tables"): where the depth camera sees a table top's edge
     # (/depth/overhead) is a wall, also where it drove before
+    trouble_radius: 0.35    # m: where it got stuck, held or wedged (/nav/trouble: bump_guard, explore) is a zone it
+                            # never plans into again, kept with the map; 0.1 m bigger each time it happens again
+                            # there (up to 0.7). The page's "Clear trouble" removes them
     unseen_cost: 10         # free cells the depth camera has not seen as bare floor (and not driven over) get
                             # this value (cost ~25 of 254): paths keep to floor the camera saw. 0: off
     min_gap: 0.5            # m: openings narrower than this (chair and table legs) are closed for the

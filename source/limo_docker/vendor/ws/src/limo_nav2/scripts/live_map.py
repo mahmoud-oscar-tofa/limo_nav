@@ -70,7 +70,7 @@ import time
 
 import numpy as np
 import rclpy
-from geometry_msgs.msg import PolygonStamped
+from geometry_msgs.msg import PointStamped, PolygonStamped
 from nav_msgs.msg import OccupancyGrid
 from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
@@ -125,6 +125,7 @@ class LiveMap(Node):
         # the value (0..64) of free map cells the depth camera has not seen as bare floor: a small cost, so
         # Nav2 plans over the floor the camera saw (10: a cost of about 25 of 254)
         self.unseen_cost = p('unseen_cost', 10).value
+        self.trouble_radius = p('trouble_radius', 0.35).value   # m: a new trouble zone (grows when it happens again)
         self.dirty = False
         self.scans = 0
         self.freed_count = 0
@@ -140,6 +141,7 @@ class LiveMap(Node):
         self.create_subscription(OccupancyGrid, '/map', self.on_map, LATCHED)
         self.create_subscription(LaserScan, '/scan', self.on_scan, qos_profile_sensor_data)
         self.create_subscription(PolygonStamped, '/nav/bump', self.on_bump, 10)
+        self.create_subscription(PointStamped, '/nav/trouble', self.on_trouble, 10)
         self.create_subscription(PointCloud2, '/depth/floor', self.on_floor, 5)
         self.create_subscription(PointCloud2, '/depth/low_obstacles', self.on_low, 5)
         self.create_subscription(PointCloud2, '/depth/overhead', self.on_overhead, 5)
@@ -330,12 +332,24 @@ class LiveMap(Node):
                                f'{len(self.live.virtual)} points in all')
         self.publish()
 
+    def on_trouble(self, msg):
+        """The robot got stuck, held or wedged there: a zone it never plans into again (kept with the map)."""
+        if msg.header.frame_id != self.map_frame:
+            self.get_logger().warn(f'trouble in {msg.header.frame_id}, not {self.map_frame}: ignored')
+            return
+        r = self.live.add_trouble(msg.point.x, msg.point.y, self.trouble_radius)
+        self.get_logger().warn(f'trouble at ({msg.point.x:.2f}, {msg.point.y:.2f}): kept out of {r:.2f} m '
+                               f'around it, {len(self.live.trouble)} zones')
+        self.publish()
+        self.save_edits()
+
     def on_clear(self, request, response):
         n = self.live.clear_virtual()
         low = self.live.clear_low()
         self.low_count = 0
         self.publish()
-        response.success, response.message = True, f'removed {n} virtual wall points and {low} low obstacle cells'
+        response.success, response.message = True, (f'removed {n} virtual wall points and trouble zones and '
+                                                     f'{low} low obstacle cells')
         return response
 
     # -------------------------------------------------- output

@@ -239,3 +239,8 @@ def test_a_path_that_is_not_there_yet_is_pending(client, robot):
 def test_not_under_tables_is_sent_to_the_stack(client, robot):
     assert call(client, "explore_style", tables=1).json()["result"]["tables"] is True
     assert '"tables": true' in robot.adapter.sent[-1][1]
+
+
+def test_clear_trouble_reaches_the_stack(client, robot):
+    assert call(client, "clear_marks").json()["result"]["text"]
+    assert robot.adapter.cleared

@@ -413,6 +413,10 @@ $("set-home").onclick = () => tell(async () => {
   await call("set_home");
   toast("The start is here now");
 });
+$("clear-marks").onclick = () => tell(async () => {
+  await call("clear_marks");
+  toast("Trouble zones and marked walls removed");
+});
 $("res-map-run").onclick = () => $("explore").click();
 $("res-find-form").onsubmit = (e) => {
   e.preventDefault();

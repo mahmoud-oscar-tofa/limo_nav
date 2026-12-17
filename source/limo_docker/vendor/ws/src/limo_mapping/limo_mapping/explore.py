@@ -50,7 +50,7 @@ import sys
 import time
 
 import rclpy
-from geometry_msgs.msg import PoseStamped, Twist, Vector3
+from geometry_msgs.msg import PointStamped, PoseStamped, Twist, Vector3
 from lifecycle_msgs.srv import GetState
 from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
 from nav_msgs.msg import OccupancyGrid
@@ -118,6 +118,7 @@ class Explorer:
         # the lowest-priority input of twist_mux, Nav2's own: anything else (gamepad, pause, e-stop) wins, and
         # the collision monitor still checks it
         self.cmd_pub = n.create_publisher(Twist, '/nav/nav2_cmd_vel', 10)
+        self.trouble_pub = n.create_publisher(PointStamped, '/nav/trouble', 10)   # live_map: never there again
         n.create_subscription(OccupancyGrid, '/map', self.on_map, LATCHED)
         n.create_subscription(Bool, '/safety/pause', lambda m: setattr(self, 'paused', m.data), LATCHED)
         n.create_subscription(String, '/localization/status', self.on_localization, LATCHED)
@@ -270,6 +271,19 @@ class Explorer:
                     self.cancel()
                     return 'stuck'
         return 'ok' if self.nav.getResult() == TaskResult.SUCCEEDED else 'failed'
+
+    def trouble(self, ahead=0.3):
+        """No progress for stuck_time: the floor just ahead is trouble (chair feet, a tight spot); live_map
+        keeps the robot out of it from now on."""
+        here = self.pose()
+        if here is None:
+            return
+        msg = PointStamped()
+        msg.header.frame_id = 'map'
+        msg.header.stamp = self.nav.get_clock().now().to_msg()
+        msg.point.x, msg.point.y = here[0] + ahead * math.cos(here[2]), here[1] + ahead * math.sin(here[2])
+        self.trouble_pub.publish(msg)
+        say(f'   marked ({msg.point.x:.2f}, {msg.point.y:.2f}) as trouble: it does not plan through there again')
 
     def unstick(self):
         """Back up 0.25 m along the track it came (no turn_in_place), so Nav2 has room for an arc
@@ -457,6 +471,8 @@ class Explorer:
                 outcome = self.run_task(self.goal_timeout, early, target=(f.x, f.y), stop_early=False)
                 if outcome in ('failed', 'timeout', 'stuck'):
                     self.scout.failed(f)
+                    if outcome == 'stuck':
+                        self.trouble()
                     say(f'   {outcome}: leaving that one out')
                     failures += 1
                     if failures % 3 == 0:     # goal after goal fails: the costmaps hold what is not there

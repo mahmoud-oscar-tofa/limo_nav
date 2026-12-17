@@ -155,6 +155,7 @@ class LiveGrid:
         self.walls = None             # cells of the room's walls, the only ones that cannot be pushed
         self.virtual = []             # (x, y) of virtual wall points, map frame
         self.things = []              # (x, y, radius) of furniture the camera recognised, map frame
+        self.trouble = []             # (x, y, radius) where the robot got stuck, held or wedged: never again
 
     # -------------------------------------------------- input
 
@@ -186,9 +187,19 @@ class LiveGrid:
         self.virtual.extend((float(x), float(y)) for x, y in points)
 
     def clear_virtual(self):
-        n = len(self.virtual)
-        self.virtual = []
+        n = len(self.virtual) + len(self.trouble)
+        self.virtual, self.trouble = [], []
         return n
+
+    def add_trouble(self, x, y, radius=0.35, grow=0.1, most=0.7):
+        """The robot got into trouble at (x, y): a disc of floor it never plans into again. Trouble again
+        near a zone makes that zone bigger (grow m, up to most): it was not big enough. Returns its radius."""
+        for i, (tx, ty, r) in enumerate(self.trouble):
+            if math.hypot(x - tx, y - ty) <= r + 0.1:
+                self.trouble[i] = ((tx + x) / 2, (ty + y) / 2, min(r + grow, most))
+                return self.trouble[i][2]
+        self.trouble.append((float(x), float(y), float(radius)))
+        return radius
 
     def add_scan(self, lx, ly, angles, ranges):
         """One scan: laser at (lx, ly) in the map, beam directions (map frame, rad) and ranges (m) of
@@ -404,7 +415,8 @@ class LiveGrid:
         def points(mask):
             rr, cc = np.nonzero(mask)
             return [[round(g.ox + (c + 0.5) * g.res, 3), round(g.oy + (r + 0.5) * g.res, 3)] for r, c in zip(rr, cc)]
-        return {'freed': points(self.freed()), 'added': points(self.added())}
+        return {'freed': points(self.freed()), 'added': points(self.added()),
+                'trouble': [[round(x, 3), round(y, 3), round(r, 3)] for x, y, r in self.trouble]}
 
     def import_edits(self, edits):
         """Start from edits saved earlier: those cells count as seen through / seen occupied the
@@ -419,6 +431,10 @@ class LiveGrid:
                 if cell is not None:
                     arr[cell] = max(arr[cell], value)
                     n += 1
+        for x, y, r in edits.get('trouble', []):
+            if all(math.hypot(x - tx, y - ty) > 0.05 for tx, ty, _ in self.trouble):
+                self.trouble.append((float(x), float(y), float(r)))
+                n += 1
         return n
 
     def fixed(self):
@@ -426,7 +442,14 @@ class LiveGrid:
         out = self.walls & ~self.freed()
         for r, c in self.virtual_cells():
             out[r, c] = True
+        out |= self.trouble_cells()
         return out
+
+    def harsh(self):
+        """What only the depth camera sees (low things, black chair feet) and the scattered returns of chair
+        legs, one cell (5 cm) wider all round (bool array): both are only seen in part, and the robot drove
+        onto what it passed too closely."""
+        return widen(self.low_cells() | self.clusters(), 1)
 
     def live(self, robot=None, robot_radius=0.2, push=False, unseen=0):
         """The map to plan on (int8 array). robot: its (x, y), never inside a gap that is closed (the
@@ -440,10 +463,11 @@ class LiveGrid:
         out[(out < 0) & self.around(robot, robot_radius + 0.1)] = 0
         out[self.freed()] = 0
         # what the sensors added never where the robot stands: it would be shut in, with no path out
-        out[(self.added() | self.low_cells() | self.clusters()) & ~self.around(robot, robot_radius + 0.05)] = 100
+        out[(self.added() | self.harsh()) & ~self.around(robot, robot_radius + 0.05)] = 100
         for r, c in self.virtual_cells():
             out[r, c] = 100
         out[self.thing_cells(robot)] = 100
+        out[self.trouble_cells(robot)] = 100
         out[self.table_cells() & ~self.around(robot, robot_radius + 0.05)] = 100
         fixed = self.fixed() if push else None
         if self.min_gap > 0:
@@ -461,6 +485,8 @@ class LiveGrid:
             safe[r, c] = False
         # it drove under a table before the option was on: that is no way through now
         safe &= ~(self.table_cells() & ~self.around(robot, 0.14))
+        # nor where it got into trouble: it drove there, and that is how it got stuck
+        safe &= ~self.trouble_cells(robot, keep_off=0.14)
         out[safe] = 0
         if unseen > 0:
             out[(out == 0) & ~self.floor_seen & ~safe] = unseen
@@ -475,7 +501,7 @@ class LiveGrid:
         whole areas of floor."""
         occ = out >= OCCUPIED
         keep = occ & (neighbours(occ) >= 2)
-        keep |= self.clusters() | self.low_cells() | self.thing_cells(robot) | self.table_cells()
+        keep |= self.harsh() | self.thing_cells(robot) | self.table_cells() | self.trouble_cells(robot)
         for r, c in self.virtual_cells():
             keep[r, c] = True
         return keep
@@ -483,9 +509,17 @@ class LiveGrid:
     def thing_cells(self, robot=None, keep_off=0.3):
         """The floor the furniture stands on (bool array), except within keep_off m of the robot: its
         place on the map is not exact, and the robot must be able to leave."""
+        return self.discs(self.things, robot, keep_off)
+
+    def trouble_cells(self, robot=None, keep_off=0.25):
+        """The trouble zones (bool array), except within keep_off m of the robot (it must get out)."""
+        return self.discs(self.trouble, robot, keep_off)
+
+    def discs(self, items, robot=None, keep_off=0.3):
+        """Cells within radius of (x, y) of each (x, y, radius) item, except within keep_off of the robot."""
         g = self.grid
         mask = np.zeros((g.height, g.width), dtype=bool)
-        for tx, ty, radius in self.things:
+        for tx, ty, radius in items:
             here = g.cell(tx, ty)
             if here is None:                # on another piece of the map
                 continue
@@ -509,8 +543,8 @@ class LiveGrid:
             out[self.fixed()] = 100
             return out
         # the obstacle layer clears legs between scans: the clusters stay here
-        out[(self.low_cells() | self.clusters() | self.table_cells()) & ~self.around(robot, robot_radius + 0.05)
-            & ~self.driven] = 100
+        out[(self.harsh() | self.table_cells()) & ~self.around(robot, robot_radius + 0.05) & ~self.driven] = 100
+        out[self.trouble_cells(robot)] = 100
         for r, c in self.virtual_cells():
             out[r, c] = 100
         return out

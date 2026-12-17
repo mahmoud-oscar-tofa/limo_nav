@@ -84,6 +84,10 @@ class MockAdapter(RobotAdapter):
     def moved_by_hand(self) -> str:
         return "looking up where the robot is now"
 
+    def clear_marks(self) -> str:
+        self.cleared = True
+        return "removed the marks"
+
     def open_map(self, path: str) -> None:
         self.opened = path
 

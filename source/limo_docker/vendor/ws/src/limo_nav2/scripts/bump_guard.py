@@ -51,7 +51,7 @@ from collections import deque
 
 import numpy as np
 import rclpy
-from geometry_msgs.msg import Point32, PolygonStamped, PoseWithCovarianceStamped, Twist
+from geometry_msgs.msg import Point32, PointStamped, PolygonStamped, PoseWithCovarianceStamped, Twist
 from nav2_msgs.msg import CollisionMonitorState
 from nav_msgs.msg import Odometry
 from rclpy.duration import Duration
@@ -119,6 +119,8 @@ class BumpGuard(Node):
         self.tf = Buffer()
         TransformListener(self.tf, self)
         self.bump_pub = self.create_publisher(PolygonStamped, '/nav/bump', 10)
+        # where it got into trouble (stuck, held, wedged): live_map keeps the robot out of there for good
+        self.trouble_pub = self.create_publisher(PointStamped, '/nav/trouble', 10)
         self.pose_pub = self.create_publisher(PoseWithCovarianceStamped, '/initialpose', 10)
         self.cmd_pub = self.create_publisher(Twist, '/nav/recovery_cmd_vel', 10)
         self.create_subscription(Twist, '/cmd_vel_mux', self.on_cmd, 10)
@@ -277,9 +279,11 @@ class BumpGuard(Node):
             if again:               # it keeps planning into it: a wall there, so it looks for another way
                 self.anchor = None
                 mark = True
+        marked = None
         if mark:
             self.bumps += 1
             marked = self.mark(self.held_half_width if again else self.half_width)
+        self.trouble(marked, ahead=0.0 if why == 'cannot turn' else self.front + 0.15)
         # how far it drove forward before it got stuck: that far back is its own, free track
         track = [(x, y) for tt, x, y in self.odom if tt <= t - window]
         travelled = sum(math.dist(a, b) for a, b in zip(track, track[1:]))
@@ -298,6 +302,19 @@ class BumpGuard(Node):
         self.get_logger().warn(f'{what}; backing up {distance:.2f} m')
         _, x, y = self.odom[-1]
         self.backing = (x, y, distance, t + distance / self.backup_speed + 2.0)
+
+    def trouble(self, at=None, ahead=0.3):
+        """Tell live_map where the robot got into trouble: at (x, y), or ahead m in front of it."""
+        if at is None:
+            pose = self.map_pose(timeout=0.2)
+            if pose is None:
+                return
+            at = (pose[0] + ahead * math.cos(pose[2]), pose[1] + ahead * math.sin(pose[2]))
+        msg = PointStamped()
+        msg.header.frame_id = self.map_frame
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.point.x, msg.point.y = float(at[0]), float(at[1])
+        self.trouble_pub.publish(msg)
 
     def map_pose(self, timeout=0.0):
         """(x, y, yaw) of the robot in the map frame now, or None."""

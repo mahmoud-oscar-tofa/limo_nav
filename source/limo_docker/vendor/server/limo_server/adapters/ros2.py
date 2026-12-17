@@ -135,6 +135,7 @@ class Ros2Adapter(RobotAdapter):
         self._padding_pub = self._node.create_publisher(Float32, "/nav/padding", LATCHED)
         self._min_gap_pub = self._node.create_publisher(Float32, "/nav/min_gap", LATCHED)
         self._moved = [self._node.create_client(Trigger, name) for name in MOVED_SERVICES]
+        self._clear_marks = self._node.create_client(Trigger, "/live_map/clear_virtual")
         self._param_clients = {}   # (service type, node) -> client
         self._tf = Buffer()
         self._tf_listener = TransformListener(self._tf, self._node)
@@ -388,6 +389,12 @@ class Ros2Adapter(RobotAdapter):
                 client.call_async(Trigger.Request())
                 return "looking up where the robot is now"
         raise Unavailable("neither mapping nor localization runs")
+
+    def clear_marks(self) -> str:
+        if not self._clear_marks.service_is_ready():
+            raise Unavailable("live_map does not run")
+        self._clear_marks.call_async(Trigger.Request())
+        return "removed the marked walls, trouble zones and low obstacles"
 
     def text(self, key: str, max_age: float = None) -> str:
         if key not in TEXT_IN:

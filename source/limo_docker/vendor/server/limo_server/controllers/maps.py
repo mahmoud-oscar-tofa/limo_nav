@@ -88,6 +88,12 @@ class Maps:
         notices by itself; this is for when it did not."""
         return {"text": self._adapter.moved_by_hand()}
 
+    @expose("map")
+    def clear_marks(self) -> dict:
+        """Forget the walls the robot marked where it bumped into something, the trouble zones (where it got
+        stuck: it never plans into them) and what only the depth camera saw. For when they are wrong."""
+        return {"text": self._adapter.clear_marks()}
+
     def status(self) -> dict:
         """For the state stream."""
         out = {"localization": None, "sessions": None, "map_version": None, "obstacles_version": None}

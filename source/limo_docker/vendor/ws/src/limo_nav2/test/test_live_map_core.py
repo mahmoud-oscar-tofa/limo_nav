@@ -389,3 +389,20 @@ def test_floor_the_camera_saw_is_cheaper_to_plan_over():
     out = live.live(unseen=10)
     assert out[seen] == 0 and out[other] == 10
     assert live.live()[other] == 0                  # unseen 0: as before
+
+
+def test_trouble_zones_are_lethal_grow_and_are_kept():
+    g, data = room(box=False)
+    live = LiveGrid()
+    live.set_map(g, data)
+    live.free_robot(3.0, 2.0, 0.2)                  # it drove there: floor for good...
+    assert live.add_trouble(3.0, 2.0) == 0.35
+    assert live.live()[g.cell(3.0, 2.0)] == 100     # ...but not where it got stuck
+    assert live.virtual_only()[g.cell(3.2, 2.0)] == 100
+    assert live.live(robot=(3.0, 2.0))[g.cell(3.0, 2.0)] == 0     # standing in it: it can leave
+    assert live.add_trouble(3.1, 2.0) == 0.45       # stuck there again: bigger
+    other = LiveGrid()
+    other.set_map(g, data)
+    other.import_edits(live.export_edits())
+    assert len(other.trouble) == 1 and other.live()[g.cell(3.0, 2.0)] == 100
+    assert live.clear_virtual() == 1 and live.live()[g.cell(3.0, 2.0)] == 0

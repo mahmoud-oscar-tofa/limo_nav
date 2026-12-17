@@ -122,6 +122,10 @@ class RobotAdapter(ABC):
         """Someone has just put the robot down elsewhere: look up where it is now."""
         raise Unavailable("no localization running")
 
+    def clear_marks(self) -> str:
+        """Forget the walls it marked itself (bumps), the trouble zones and what only the depth camera saw."""
+        raise Unavailable("no live map running")
+
     def open_map(self, path: str) -> None:
         """Change to the saved map at path (no extension; "": an empty one) with everything running."""
         raise Unavailable("no mapping running")

@@ -63,6 +63,7 @@ python -m limo_server --backend ros2 --host 0.0.0.0 --token <secret>
 | mission | `cancel()`, `mission()` | stop it; its state and how the last one ended |
 | map | `maps()`, `map(since=0)`, `walls()` | saved maps; the current map; always empty (the map is points, not lines) |
 | map | `localization()`, `moved()` | does the robot know where it is; "I have just carried it elsewhere" |
+| map | `clear_marks()` | forget the trouble zones (where it got stuck), the walls it marked after bumping and the depth camera's low obstacles |
 | safety | `estop(on=true)` | e-stop: blocks every velocity source, cancels Nav2 goals and the mission, zero to the base; `on=false` releases |
 | jobs | `jobs()` | the jobs this robot can run and their state (with `--jobs`) |
 | jobs | `run(name, params="")` | start a job; `params` e.g. `"runs=3 map=lab"` |

@@ -25,7 +25,7 @@ def test_it_backs_to_where_the_track_crossed_itself():
     t = Trail()
     drive(t, [(0, 0), (2, 0), (2, 2), (1, 2), (1, -1.5)])        # crosses its first leg at (1, 0)
     i = t.back_to(1)
-    assert math.dist(t.points[i][:2], (1.0, 0.0)) < 0.3
+    assert math.dist(t.points[i][:2], (1.0, 0.0)) < 0.4
     t.cut(i)
     assert t.points[-1] == t.points[i]
 

@@ -21,7 +21,10 @@
 2. Held by the safety layer. Nav2 plans close past a corner, the collision monitor's stop zone (0.20 m
    ahead, 0.21 m around when turning on the spot) stops it, and it keeps commanding into it: nothing
    moves any more, not even a turn. Noticed as: motion commanded for `held_window` s while the
-   collision monitor is stopping. Nothing is marked (the obstacle is in the costmaps already).
+   collision monitor is stopping. The first time nothing is marked (the obstacle is in the costmaps
+   already). Held again within `again_within` s and `again_radius` m of the same place, Nav2 plans that
+   way again and again: then a virtual wall `held_half_width` m either side goes across the front as in 1.,
+   so the planner has to find another way.
 
 3. limo_safety's stall_guard says so (/safety/stall_event, direction "forward"): it compares the
    commanded motion with scan matching over all motion, notices first, and holds Nav2 and VLA. The
@@ -94,6 +97,10 @@ class BumpGuard(Node):
         self.half_width = p('half_width', 0.13)     # m, half the width of the wall it marks
         self.margin = p('margin', 0.03)             # m between the robot's front and the wall it marks
         self.relocalize = p('relocalize', True)     # send the slip-free pose to localization (/initialpose)
+        self.again_within = p('again_within', 60.0)  # s: held again at the same place within this: mark it
+        self.again_radius = p('again_radius', 0.4)  # m: "the same place"
+        self.held_half_width = p('held_half_width', 0.2)    # m, half the width of the wall it marks then
+        self.held_at = deque(maxlen=20)             # (t, (x, y)): where the safety layer held it
 
         self.cmds = deque()     # (t, v, w) of /cmd_vel_mux: what Nav2 / VLA want, before the safety layer
         self.out = deque()      # (t, v) of /cmd_vel: what the base gets (the safety layer may slow it)
@@ -260,9 +267,19 @@ class BumpGuard(Node):
     def free(self, t, mark, why='held by the safety layer'):
         """Mark a low wall (when mark) and back up along the track."""
         window = self.window if mark else self.held_window
+        again = False
+        if not mark and why == 'held by the safety layer':
+            pose = self.map_pose()
+            if pose is not None:
+                again = any(t - tt < self.again_within and math.dist(pose[:2], xy) < self.again_radius
+                            for tt, xy in self.held_at)
+                self.held_at.append((t, pose[:2]))
+            if again:               # it keeps planning into it: a wall there, so it looks for another way
+                self.anchor = None
+                mark = True
         if mark:
             self.bumps += 1
-            marked = self.mark()
+            marked = self.mark(self.held_half_width if again else self.half_width)
         # how far it drove forward before it got stuck: that far back is its own, free track
         track = [(x, y) for tt, x, y in self.odom if tt <= t - window]
         travelled = sum(math.dist(a, b) for a, b in zip(track, track[1:]))
@@ -270,7 +287,8 @@ class BumpGuard(Node):
         if mark:
             where = f'at ({marked[0]:.2f}, {marked[1]:.2f}) in {self.map_frame}' if marked else \
                 f'(no {self.map_frame} frame: not marked)'
-            what = f'bump {self.bumps} {where}: something below the LiDAR; marked it'
+            what = (f'held again at the same place, marked it {where}: Nav2 plans another way' if again else
+                    f'bump {self.bumps} {where}: something below the LiDAR; marked it')
         else:
             what = why
         if distance < 0.03 or not self.odom:
@@ -289,8 +307,9 @@ class BumpGuard(Node):
             return None
         return tf.transform.translation.x, tf.transform.translation.y, yaw_of(tf.transform.rotation)
 
-    def mark(self):
-        """Publish the virtual wall in the map frame; returns its middle or None."""
+    def mark(self, half_width=None):
+        """Publish the virtual wall (half_width m either side, default self.half_width) in the map frame;
+        returns its middle or None."""
         if self.anchor:
             # where it was before pushing + what the scan says it came since: the wheels slip on what
             # it pushes against, so the pose now (wheel distance) has run ahead of the robot
@@ -310,7 +329,7 @@ class BumpGuard(Node):
         msg = PolygonStamped()
         msg.header.frame_id = self.map_frame
         msg.header.stamp = self.get_clock().now().to_msg()
-        for fx, fy in front_points(self.front + self.margin, self.half_width):
+        for fx, fy in front_points(self.front + self.margin, half_width or self.half_width):
             msg.polygon.points.append(Point32(x=bx + c * fx - s * fy, y=by + s * fx + c * fy))
         self.bump_pub.publish(msg)
         d = self.front + self.margin

@@ -273,6 +273,7 @@ function onState(now, changed) {
   if (has("min_gap") && document.activeElement !== $("min-gap")) showMinGap(Math.round(state.min_gap * 100));
   if (has("explore_style")) {
     for (const box of $("explore-style").querySelectorAll("input")) box.checked = Boolean(state.explore_style[box.dataset.key]);
+    map.set({ showPaths: Boolean(state.explore_style.wide) });
   }
   if (has("vla")) {
     const { url, status } = state.vla;

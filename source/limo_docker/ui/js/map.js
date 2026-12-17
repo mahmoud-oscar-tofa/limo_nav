@@ -3,6 +3,8 @@
 
 import { getMap } from "./api.js";
 
+const PATH_CLEAR = 0.4;     // m from the middle of the robot to anything: an open pathway (green)
+
 export const COLORS = {
   red: "#d33", orange: "#f08020", yellow: "#e8c020", green: "#2e9b4f", blue: "#2f6fd0", purple: "#7d4bc0",
   pink: "#ec7fb0", brown: "#8a5a35", black: "#222", grey: "#999", white: "#fff",
@@ -17,6 +19,8 @@ export class MapView {
     this.map = null;                            // {version, width, ..., picture}
     this.obstacles = null;                      // the same, of what it drives around
     this.showObstacles = false;
+    this.showPaths = false;                     // "Keep to open space": the open pathways in green
+    this.paths = null;                          // their picture {picture, origin_x, ...}
     this.padding = 0.05;                        // m Nav2 keeps from everything ("Distance to walls")
     this.objects = [];
     this.sureness = 1;                          // unsure objects (sure: false) are drawn from this score up
@@ -43,8 +47,11 @@ export class MapView {
 
   set(values) {
     const repad = "padding" in values && values.padding !== this.padding;
+    const repath = "showPaths" in values && values.showPaths !== this.showPaths;
     Object.assign(this, values);
     if (repad) this.paintHalo();
+    if (repad || repath) this.paintPaths();
+    if (repath) this.loadObstacles();
     if (!this.sure && values.robot) this.robot = this.lastSure || this.robot;
     if (this.sure) this.lastSure = this.robot;
     if (this.follow && this.robot) Object.assign(this.view, { x: this.robot.x, y: this.robot.y });
@@ -70,7 +77,7 @@ export class MapView {
   }
 
   async loadObstacles() {
-    if (!this.showObstacles) return;
+    if (!this.showObstacles && !this.showPaths) return;
     if (this.loadingObstacles) { this.obstaclesAgain = true; return; }
     this.loadingObstacles = true;
     try {
@@ -97,6 +104,60 @@ export class MapView {
       this.paintLayer(this.obstacles, null, "--danger");
       this.paintHalo();
     }
+    this.paintPaths();
+  }
+
+  // The open pathways: known floor at least PATH_CLEAR m (plus the padding) from anything, where Nav2 with
+  // "Keep to open space" likes to drive. From the map Nav2 plans on (chair legs and closed gaps in it).
+  paintPaths() {
+    this.dirty = true;
+    const m = this.obstacles || this.map;
+    if (!this.showPaths || !m) { this.paths = null; return; }
+    const { width: w, height: h, cells, resolution: res } = m;
+    // distance to the nearest obstacle cell, in cells: two passes, each looks at the neighbours already done
+    const d = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) d[i] = cells[i] >= 65 && cells[i] !== 255 ? 0 : 1e9;
+    const D = Math.SQRT2;
+    for (let r = 0; r < h; r++) {
+      for (let c = 0; c < w; c++) {
+        const i = r * w + c;
+        if (c > 0) d[i] = Math.min(d[i], d[i - 1] + 1);
+        if (r > 0) {
+          d[i] = Math.min(d[i], d[i - w] + 1);
+          if (c > 0) d[i] = Math.min(d[i], d[i - w - 1] + D);
+          if (c < w - 1) d[i] = Math.min(d[i], d[i - w + 1] + D);
+        }
+      }
+    }
+    for (let r = h - 1; r >= 0; r--) {
+      for (let c = w - 1; c >= 0; c--) {
+        const i = r * w + c;
+        if (c < w - 1) d[i] = Math.min(d[i], d[i + 1] + 1);
+        if (r < h - 1) {
+          d[i] = Math.min(d[i], d[i + w] + 1);
+          if (c < w - 1) d[i] = Math.min(d[i], d[i + w + 1] + D);
+          if (c > 0) d[i] = Math.min(d[i], d[i + w - 1] + D);
+        }
+      }
+    }
+    const k = (PATH_CLEAR + this.padding) / res;
+    const hex = getComputedStyle(this.canvas).getPropertyValue("--main").trim();
+    const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const image = new ImageData(w, h);
+    for (let r = 0; r < h; r++) {
+      for (let c = 0; c < w; c++) {
+        const i = r * w + c;
+        if (cells[i] >= 65 || d[i] < k) continue;           // obstacle, unknown (255) or too close
+        const p = ((h - 1 - r) * w + c) * 4;
+        image.data.set(rgb, p);
+        image.data[p + 3] = 255;
+      }
+    }
+    const picture = document.createElement("canvas");
+    picture.width = w;
+    picture.height = h;
+    picture.getContext("2d").putImageData(image, 0, 0);
+    this.paths = { picture, width: w, height: h, resolution: res, origin_x: m.origin_x, origin_y: m.origin_y };
   }
 
   // The padding around everything it drives around: the obstacle cells grown by this.padding. Gaps the
@@ -264,7 +325,7 @@ export class MapView {
     g.setTransform(ratio, 0, 0, ratio, 0, 0);
     g.clearRect(0, 0, w, h);
 
-    for (const m of [this.map, this.showObstacles && this.obstacles]) {
+    for (const m of [this.map, this.showPaths && this.paths, this.showObstacles && this.obstacles]) {
       if (!m?.picture) continue;
       g.imageSmoothingEnabled = false;
       const size = [m.width * m.resolution, m.height * m.resolution];
@@ -272,7 +333,7 @@ export class MapView {
         g.globalAlpha = 0.25;
         g.drawImage(m.halo, X(m.origin_x), Y(m.origin_y + size[1]), size[0] * s, size[1] * s);
       }
-      g.globalAlpha = m === this.map ? 1 : 0.45;
+      g.globalAlpha = m === this.map ? 1 : m === this.paths ? 0.3 : 0.45;
       g.drawImage(m.picture, X(m.origin_x), Y(m.origin_y + size[1]), size[0] * s, size[1] * s);
       g.globalAlpha = 1;
     }

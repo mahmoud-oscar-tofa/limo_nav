@@ -19,9 +19,11 @@ and everything else:
   The scan is looked up around that place meanwhile; found, the new part moves onto the map where it
   fits. Not found within give_up s: it maps on from there ("localized"), and align() takes out what is
   left as soon as the two fit clearly better a little apart.
-- Carried by hand and not found (another room, an unmapped corner): the robot maps a piece of its own, "separate". The
-  k-th piece lies k * FAR metres off in the map frame, so nothing mixes them up. Carried away again:
-  the piece is kept, and the robot is looked up on every piece there is.
+- Carried by hand and not found exactly within give_up s: it maps on, on the map it was on, from the most
+  likely place: the best one the search found if it fits at all (verdict.lost), else where it was picked up.
+  The page keeps showing the map; align() and the joining correct it. Only without either it maps a piece
+  of its own, "separate": the k-th piece lies k * FAR metres off in the map frame, so nothing mixes them
+  up. Carried away again: the piece is kept, and the robot is looked up on every piece there is.
 - Every few seconds the surroundings of the robot are compared with all other pieces. Two that overlap
   clearly, twice in a row at the same place, are joined, whichever of them the robot is on.
 - base_map: start from a saved map (save_map or join_maps) instead of an empty one; the robot first
@@ -105,6 +107,8 @@ class Sessions(Node):
         self.part = 0                       # the piece the robot is on
         self.overlaps = {}                  # piece -> where it seems to lie, seen once so far
         self.hint = None                    # lost, but probably here (map frame)
+        self.best_seen = None               # (Match, part): the best place found while lost, even if not sure
+        self.last_guess = None              # (pose, part): where it was last sure of, when it got lost
         self.live = None                    # slam_toolbox's map of this session, in slam_map
         self.history = deque(maxlen=4)      # (receive time, Layer): the map before a jump
         self.at = IDENTITY                  # slam_map in map
@@ -314,6 +318,8 @@ class Sessions(Node):
             elif layer is not None:
                 self.pieces[self.part] = Piece(merge(here.layer, layer, self.at) if here else moved(layer, self.at))
             self.hint = hint
+            self.best_seen = None
+            self.last_guess = (guess, self.part) if guess is not None else None
             self.overlaps.clear()
             self.score = 0.0
             self.set_state('lost', text)
@@ -328,11 +334,12 @@ class Sessions(Node):
         the page and goes on mapping there. slam_toolbox starts its new map where odom is now."""
         odom = self.lookup(self.odom_frame, self.base_frame, Time())
         if odom is None:
-            return
+            return False
         with self.lock:
             self.at, self.hint, self.placed = compose(guess, invert(odom)), guess, True
             self.text = 'lost while driving: mapping on where it was, looking up the exact place'
         self.jumped()
+        return True
 
     def look_up(self, pts, stamp):
         """Where does this scan fit on the pieces there are? After give_up s: nowhere, map a new one."""
@@ -363,6 +370,8 @@ class Sessions(Node):
                     return
             elif best is not None:
                 self.text = f'best place so far fits {best.score:.2f}'
+                if self.best_seen is None or best.score > self.best_seen[0].score:
+                    self.best_seen = (best, part)
         if self.placed and waited > self.give_up:
             with self.lock:                 # its own mistake: map on from the guess, align() corrects it
                 self.hint = None
@@ -370,6 +379,8 @@ class Sessions(Node):
                                'not found again exactly: mapping on from where it was')
                 self.placed = False
                 self.jumped()
+            return
+        if self.pieces and waited > self.give_up and self.on_main_map():
             return
         if not self.pieces or waited > self.give_up:
             with self.lock:
@@ -383,6 +394,22 @@ class Sessions(Node):
                     self.set_state('separate', 'not on the map: mapping this part until the two overlap')
                     self.event({'event': 'separate', 'part': self.part})
                 self.jumped()
+
+    def on_main_map(self):
+        """Carried and not found exactly: map on, on the map it was on, from the most likely place (the best
+        one the search found, if it fits at all, else where it was last sure of) rather than as a piece far
+        off: the page keeps showing the map, and align() and the joining take out what is wrong."""
+        seen = self.best_seen if self.best_seen and self.best_seen[0].score >= self.verdict.lost else None
+        where, part = ((seen[0].x, seen[0].y, seen[0].yaw), seen[1]) if seen else (self.last_guess or (None, 0))
+        if where is None or part not in self.pieces or not self.place_at(where):
+            return False
+        with self.lock:
+            self.part, self.hint, self.placed = part, None, False
+            self.set_state('separate' if part else 'localized',
+                           'not found exactly: mapping on the map from where it most likely is'
+                           + (f' (fits {seen[0].score:.2f})' if seen else ' (where it was picked up)'))
+            self.jumped()
+        return True
 
     def try_join(self, stamp):
         """Do the robot's surroundings overlap another piece, twice in a row at the same place? Join them."""

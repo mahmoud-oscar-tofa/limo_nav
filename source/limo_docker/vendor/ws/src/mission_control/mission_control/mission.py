@@ -133,6 +133,7 @@ class MissionControl:
             'vla_search_stuck': 12.0,         # s VLA_SEARCH may go without getting 0.15 m closer to the spot it
                                               # explores (then the next one); twice that without moving 0.3 m
                                               # at all: Nav2's explorer takes over
+            'vla_retell': 4.0,                # s at least between new directions to the same spot
             'vla_look_time': 8.0,             # s LightNav-0 looks around at each explored spot (no detector class)
             'vla_spot_reached': 0.3,          # m from a picked spot (no object there) that counts as there
             'park_gap': 0.05,     # m left between the front and the object when parking (revisit)
@@ -141,7 +142,7 @@ class MissionControl:
             'tag_range': 0.7,     # m: an object on the map this close to what was found is the same one
             'idle_after': 5.0,
             'guide_user': False,  # find: back to the user and guide them (T9/T10), not drive to the object
-            'search_conf': 0.25,  # detection score that counts for the target while finding it
+            'search_conf': 0.2,  # detection score that counts for the target while finding it
             'search_spin': 0.0,   # rad turned on the spot at each search spot (0: none, stand and look)
             'look_time': 4.0,     # s standing at a search spot when search_spin is 0
             'check_time': 8.0, 'check_needed': 2,   # CHECK: frames with the target within that time
@@ -808,11 +809,15 @@ class MissionControl:
         best, best_at, look_end, picked = math.inf, start, 0.0, 0.0
         moved_at, moved_from = start, None
 
-        def tell(text):
-            nonlocal told
-            if text != told:
+        told_at = 0.0
+
+        def tell(text, now=False):
+            """New words for LightNav-0; while it drives to one spot at most every vla_retell s, or it
+            starts over before it has acted on the last ones and jerks about."""
+            nonlocal told, told_at
+            if text != told and (now or self.now() - told_at > self.p('vla_retell')):
                 self.instr_pub.publish(String(data=text))
-                self.vln_stop, told = False, text   # a stop counts only for what it was told last
+                self.vln_stop, told, told_at = False, text, self.now()   # a stop counts for the last words only
 
         try:
             while True:
@@ -854,8 +859,9 @@ class MissionControl:
                             self.nav.spin(spin_dist=bearing(here, (goal.x, goal.y)), time_allowance=10)
                             self.run_task()                                              # cannot see it
                         phase, best, best_at = 'drive', math.inf, self.now()
+                        tell(drive_instruction(here, (goal.x, goal.y)), now=True)
                 if phase == 'wander':
-                    tell(search_text)
+                    tell(search_text, now=True)
                     if self.vln_stop and not detect:
                         stopped, why = self.now(), 'stopped'
                         break
@@ -867,7 +873,7 @@ class MissionControl:
                             phase = 'pick'
                         else:
                             phase, look_end = 'look', self.now() + self.p('vla_look_time')
-                            tell(search_text)
+                            tell(search_text, now=True)
                     elif self.now() - best_at > self.p('vla_search_stuck') or self.vln_stop:
                         s.scout.failed(goal)        # stopped short (in front of something) or no closer
                         self.log(f'LightNav-0 got no closer to ({goal.cx:.2f}, {goal.cy:.2f}): leaving it out')

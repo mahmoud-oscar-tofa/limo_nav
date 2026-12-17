@@ -11,8 +11,8 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('model', default_value='auto',
                               description='file in $LIMO_MODELS, or a path (.onnx, .pt or .engine)'),
-        DeclareLaunchArgument('conf', default_value='0.4'),
-        DeclareLaunchArgument('target_conf', default_value='0.25',
+        DeclareLaunchArgument('conf', default_value='0.3'),
+        DeclareLaunchArgument('target_conf', default_value='0.15',
                               description='threshold for the class a mission looks for'),
         DeclareLaunchArgument('threads', default_value='4', description='CPU threads for onnxruntime'),
         DeclareLaunchArgument('imgsz', default_value='416'),

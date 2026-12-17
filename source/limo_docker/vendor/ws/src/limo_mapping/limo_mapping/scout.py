@@ -101,6 +101,12 @@ class Scout:
         turn = abs(math.remainder(math.atan2(y - pose[1], x - pose[0]) - pose[2], 2 * math.pi))
         return path + 0.5 * turn + 3.0 * self.visits(x, y)
 
+    def openness(self, grid, x, y, yaw, rays=15):
+        """m of room ahead of (x, y) facing yaw: the mean distance to the first wall over the camera's view,
+        up to see_range. Unknown floor counts as room: that is where an opening leads."""
+        _, _, visible = self._rays(grid, x, y, yaw + np.linspace(-self.fov / 2, self.fov / 2, rays))
+        return 0.3 + float(visible.sum(axis=1).mean()) * grid.res
+
     def next(self, grid, pose, mode='full'):
         """The next Goal from pose (x, y, yaw), or None: everything reachable is mapped and seen.
         mode full: what is close first, so nothing is left behind; fast: the most new map per metre."""
@@ -114,10 +120,14 @@ class Scout:
             if self.visits(f.x, f.y) < self.max_visits:
                 goals.append(Goal(f.x, f.y, f.yaw, 'frontier', f.size, f.path, f.cx, f.cy))
         if goals:
+            # the most open way first: an opening with 3 m of room behind it beats one in front of a wall
+            room = {id(g): self.openness(grid, g.x, g.y, g.yaw) for g in goals}
             if mode == 'fast':
-                return max(goals, key=lambda g: g.gain / (self.cost(pose, g.x, g.y, g.path) + 1.0))
-            # close ones first, but a big opening is worth a detour: it maps the most unknown floor per metre
-            return min(goals, key=lambda g: self.cost(pose, g.x, g.y, g.path) - 1.0 * min(g.gain, 4.0))
+                return max(goals, key=lambda g: (min(g.gain, 3.0) * (0.5 + room[id(g)]))
+                           / (self.cost(pose, g.x, g.y, g.path) + 1.0))
+            # close ones first, but a big, open opening is worth a detour: it maps the most unknown floor
+            return min(goals, key=lambda g: self.cost(pose, g.x, g.y, g.path) - 1.0 * min(g.gain, 4.0)
+                       - 2.0 * room[id(g)])
         return self._view(grid, pose) if self.views else None
 
     def _view(self, grid, pose, spacing=0.5, spots=150, rays=48):

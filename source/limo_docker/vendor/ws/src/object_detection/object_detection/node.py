@@ -80,12 +80,12 @@ class ObjectDetection(Node):
         super().__init__('object_detection')
         p = self.declare_parameter
         self.model_path = model_file(p('model_path', 'auto').value)
-        self.conf = p('conf', 0.45).value                # fewer wrong names on the map; the target still from 0.25
-        self.target_conf = p('target_conf', 0.25).value   # the class a mission looks for
+        self.conf = p('conf', 0.3).value                 # fewer wrong names on the map; the target still from 0.15
+        self.target_conf = p('target_conf', 0.15).value   # the class a mission looks for
         # what the tests are about: looked for more sensitively all the time. COCO has no curling iron:
         # "hair drier" is what YOLO calls one (a find for "curling iron" asks the VLA)
         self.focus = {c for c in p('focus', ['bottle', 'mouse', 'hair drier']).value if c}
-        self.focus_conf = p('focus_conf', 0.25).value
+        self.focus_conf = p('focus_conf', 0.15).value
         imgsz = p('imgsz', 416).value
         # camera JPEGs decoded at half size (640 x 480 -> 320 x 240): the model sees 416 x 416 anyway. The boxes
         # are published in the camera's own pixels, for object_localization and the depth image

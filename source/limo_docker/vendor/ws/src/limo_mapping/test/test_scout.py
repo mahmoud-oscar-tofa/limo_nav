@@ -67,3 +67,11 @@ def test_what_was_seen_moves_along_when_the_map_grows():
     s._fit(grid)
     r, c = grid.cell(x + 1.0, y)
     assert int(s.seen.sum()) == seen and s.seen[r, c]
+
+
+def test_more_room_through_an_opening_than_towards_a_wall():
+    cells, m, rw, rh = room()
+    cells[m + rh // 2 - 8:m + rh // 2 + 8, m + rw - 1] = 0      # a door in the right wall
+    grid, (x, y) = grid_of(cells), centre(m, rw, rh)
+    s = Scout()
+    assert s.openness(grid, x, y, 0.0) > s.openness(grid, x, y, math.pi)

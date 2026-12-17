@@ -39,10 +39,11 @@ controller_server:
     general_goal_checker:
       plugin: "nav2_controller::SimpleGoalChecker"
       stateful: true
-      # Tighter than T5 (0.15 m, 0.25 rad): the robot stops as soon as it is inside the tolerance,
-      # so with 0.15 it always stopped ~0.145 m away and the true error (plus the localization
-      # error) was up to 0.21 m in the sim. The margin is for the robot's own position error.
-      xy_goal_tolerance: 0.08
+      # 0.15 m, not 0.08: the LIMO only drives arcs (0.4 m radius) and short reverses, so a few cm beside the
+      # goal it cannot get in sideways: Hybrid-A* planned back-forward-back again and again and the robot
+      # rocked to and fro at the goal (seen on find). 0.15 lets it stop; where it must be closer (parking
+      # at an object) mission_control creeps the last cm itself.
+      xy_goal_tolerance: 0.15
       # 0.6 rad: it does not turn on the spot at the goal; the path ends in the goal's heading, the controller
       # gets within ~0.3 rad of it
       yaw_goal_tolerance: 0.6

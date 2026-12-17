@@ -4,9 +4,10 @@
      planner (Smac Hybrid-A*) plans arcs and planned reverses instead.
      (bump_guard backs up a little after running into something lower than the LiDAR, but only along
      the track it just drove; that is outside this tree.)
-     The path is kept while it is valid, for at most 5 s, unless the goal changes (Nav2's
+     The path is kept while it is valid, for at most 15 s, unless the goal changes (Nav2's
      replanning_only_if_path_becomes_invalid): replanning every second let the path flip between two
-     ways around an obstacle, and the robot turned back and forth between them.
+     ways around an obstacle, and the robot turned back and forth between them; a new plan every 5 s
+     started a 3-point turn again before the last one was done (rocking to and fro on find).
      Recoveries are short (Wait 1 s, 4 retries; was 3 s and 6): the waits are for people walking
      past, and explore gives up on a goal and picks another one sooner than long retries help. -->
 <root BTCPP_format="4" main_tree_to_execute="MainTree">
@@ -20,7 +21,7 @@
             <Fallback name="KeepValidPath">
               <ReactiveSequence>
                 <Inverter>
-                  <PathExpiringTimer seconds="5" path="{path}"/>
+                  <PathExpiringTimer seconds="15" path="{path}"/>
                 </Inverter>
                 <Inverter>
                   <GlobalUpdatedGoal/>

@@ -114,6 +114,17 @@ def test_padding_reaches_nav2_and_has_a_limit(client, robot):
     assert call(client, "padding", distance=9).json()["result"]["distance"] == 0.3
 
 
+def test_keep_to_open_space_widens_the_plan_only(client, robot):
+    assert call(client, "explore_style", wide=1).json()["result"]["wide"] is True
+    p = robot.adapter.params
+    assert p[("/global_costmap/global_costmap", "inflation_layer.inflation_radius")] == 0.9
+    assert p[("/global_costmap/global_costmap", "inflation_layer.cost_scaling_factor")] == 1.5
+    assert p[("/local_costmap/local_costmap", "inflation_layer.inflation_radius")] == 0.45
+    assert p[("/planner_server", "GridBased.cost_penalty")] == 3.5
+    call(client, "explore_style", wide=0)
+    assert p[("/global_costmap/global_costmap", "inflation_layer.inflation_radius")] == 0.45
+
+
 def test_no_padding_lets_the_robot_push_things(client, robot):
     guards = [("/collision_monitor", "stop_zone.enabled"), ("/collision_monitor", "low_stop_zone.enabled"),
               ("/local_costmap/local_costmap", "obstacle_layer.enabled"),

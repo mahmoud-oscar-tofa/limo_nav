@@ -51,6 +51,7 @@ class Controllers:
         """Everything that changes slowly, for the state stream; None for what does not run."""
         out = {**self.motion.state(), "pose": self.sensors.pose_or_none(), "speed": self.sensors.speed(),
                "objects": self.sensors.objects_or_none(), "detections": self.sensors.boxes(),
+               "freeness": self.sensors.freeness_or_none(),
                "mission": self.missions.mission(), "route": self.missions.route(), **self.maps.status(), **self.navigation.status()}
         if self.jobs:
             out["jobs"] = self.jobs.states()

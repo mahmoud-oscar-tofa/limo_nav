@@ -12,7 +12,7 @@ COSTMAPS = ("/local_costmap/local_costmap", "/global_costmap/global_costmap")
 CONTACT_GUARDS = (("/collision_monitor", "stop_zone.enabled"), ("/collision_monitor", "low_stop_zone.enabled"),
                   *((node, "obstacle_layer.enabled") for node in COSTMAPS))
 MAX_PADDING = 0.3       # m: more and the LIMO no longer fits through a 1 m door
-EXPLORE_STYLE = {"open": True, "big": True, "views": False, "wide": False, "straight": False}   # the page's tickboxes, see explore_style()
+EXPLORE_STYLE = {"open": True, "big": True, "views": False, "wide": False, "straight": False, "tables": False}   # the page's tickboxes, see explore_style()
 # "wide" (keep to open space): the global costmap's cost falls off over 0.9 m instead of 0.45 m and slowly, and
 # the planner weighs it more, so paths keep to the middle of aisles instead of brushing past chair legs
 WIDE_RADIUS, WIDE_SCALING, NORMAL_SCALING = 0.9, 1.5, 3.0
@@ -122,15 +122,17 @@ class Navigation:
 
     @expose("navigation")
     def explore_style(self, open: int = -1, big: int = -1, views: int = -1, wide: int = -1,
-                      straight: int = -1) -> dict:
+                      straight: int = -1, tables: int = -1) -> dict:
         """How mapping and searches pick where to go next, remembered across restarts. 1 on, 0 off, -1 (or
         left out) unchanged. open: the way with the most room behind it first. big: the biggest openings
         first, else the nearest. views: Map the room also drives to look at floor the camera has not seen
         (a search always does). wide: Nav2 plans through the middle of open space, well away from chairs
         and tables, even when that is longer. straight: as few turns as possible, goals ahead first and
-        straighter paths (every turn adds a little error to the map)."""
+        straighter paths (every turn adds a little error to the map). tables: never under a table: the depth
+        camera sees its top's edge with nothing below it, live_map makes that a wall."""
         style = self._style()
-        for key, value in (("open", open), ("big", big), ("views", views), ("wide", wide), ("straight", straight)):
+        for key, value in (("open", open), ("big", big), ("views", views), ("wide", wide), ("straight", straight),
+                           ("tables", tables)):
             if value >= 0:
                 style[key] = bool(value)
         self._settings.set("explore_style", style)

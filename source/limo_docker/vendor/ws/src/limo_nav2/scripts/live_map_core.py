@@ -148,6 +148,9 @@ class LiveGrid:
         self.low = None               # low, from the depth camera
         self.driven = None            # where the robot has been (bool): floor, whatever is seen there later
         self.floor_seen = None        # where the depth camera saw bare floor (bool): live(unseen=...) prefers it
+        self.table = None             # depth frames that saw a table top's edge over the cell
+        self.table_votes = 3          # frames before it counts (a single noisy frame does not)
+        self.tables = False           # keep out from under tables (the page's "Not under tables")
         self.near_wall = None         # cells of the map's walls and next to them: never "new"
         self.walls = None             # cells of the room's walls, the only ones that cannot be pushed
         self.virtual = []             # (x, y) of virtual wall points, map frame
@@ -167,11 +170,13 @@ class LiveGrid:
                                                            for _ in range(4))
             self.driven = np.zeros((grid.height, grid.width), dtype=bool)
             self.floor_seen = np.zeros((grid.height, grid.width), dtype=bool)
+            self.table = np.zeros((grid.height, grid.width), dtype=np.uint8)
         elif not grid.same(self.grid):
             self.votes, self.hits, self.low, self.stray = (move_into(a, self.grid, grid)
                                                            for a in (self.votes, self.hits, self.low, self.stray))
             self.driven = move_into(self.driven, self.grid, grid, fill=False)
             self.floor_seen = move_into(self.floor_seen, self.grid, grid, fill=False)
+            self.table = move_into(self.table, self.grid, grid)
         self.grid, self.base = grid, data
         self._clusters = None
         self.walls = data >= OCCUPIED if walls is None else walls & (data >= OCCUPIED)
@@ -276,6 +281,27 @@ class LiveGrid:
                 self.floor_seen.reshape(-1)[flat] = step < 0
         return not np.array_equal(before, self.low_cells())
 
+    def add_tables(self, points):
+        """One depth frame: (x, y) map points under a table top's edge. Returns True if table_cells()
+        changed. Never taken back by what is seen later: a table does not move by itself (clear_low() and a
+        new map clear them)."""
+        if self.grid is None:
+            return False
+        flat = self._flat(points)
+        if not len(flat):
+            return False
+        v = self.table.reshape(-1)
+        before = int((v >= self.table_votes).sum())
+        v[flat] = np.minimum(v[flat].astype(np.int16) + 1, 255).astype(np.uint8)
+        return int((v >= self.table_votes).sum()) != before
+
+    def table_cells(self):
+        """Under a table's edge, grown by a cell so the edge is a closed line (bool array); none while
+        tables is off."""
+        if self.grid is None or not self.tables:
+            return np.zeros((self.grid.height, self.grid.width), dtype=bool) if self.grid is not None else None
+        return widen(self.table >= self.table_votes, 1)
+
     def free_robot(self, x, y, radius, body=0.12):
         """Where the robot stands nothing else can: no low obstacle, no new obstacle and no scattered
         return within radius of (x, y). (A wrong mark under the robot would hold it for ever: every move
@@ -315,6 +341,7 @@ class LiveGrid:
         n = int(self.low_cells().sum()) if self.grid is not None else 0
         if self.grid is not None:
             self.low[:] = 0
+            self.table[:] = 0
         return n
 
     def _flat(self, points):
@@ -417,6 +444,7 @@ class LiveGrid:
         for r, c in self.virtual_cells():
             out[r, c] = 100
         out[self.thing_cells(robot)] = 100
+        out[self.table_cells() & ~self.around(robot, robot_radius + 0.05)] = 100
         fixed = self.fixed() if push else None
         if self.min_gap > 0:
             here = self.grid.cell(*robot) if robot else None
@@ -431,6 +459,8 @@ class LiveGrid:
         safe = self.driven | self.around(robot, 0.14)
         for r, c in self.virtual_cells():
             safe[r, c] = False
+        # it drove under a table before the option was on: that is no way through now
+        safe &= ~(self.table_cells() & ~self.around(robot, 0.14))
         out[safe] = 0
         if unseen > 0:
             out[(out == 0) & ~self.floor_seen & ~safe] = unseen
@@ -445,7 +475,7 @@ class LiveGrid:
         whole areas of floor."""
         occ = out >= OCCUPIED
         keep = occ & (neighbours(occ) >= 2)
-        keep |= self.clusters() | self.low_cells() | self.thing_cells(robot)
+        keep |= self.clusters() | self.low_cells() | self.thing_cells(robot) | self.table_cells()
         for r, c in self.virtual_cells():
             keep[r, c] = True
         return keep
@@ -479,7 +509,8 @@ class LiveGrid:
             out[self.fixed()] = 100
             return out
         # the obstacle layer clears legs between scans: the clusters stay here
-        out[(self.low_cells() | self.clusters()) & ~self.around(robot, robot_radius + 0.05) & ~self.driven] = 100
+        out[(self.low_cells() | self.clusters() | self.table_cells()) & ~self.around(robot, robot_radius + 0.05)
+            & ~self.driven] = 100
         for r, c in self.virtual_cells():
             out[r, c] = 100
         return out

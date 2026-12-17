@@ -20,13 +20,15 @@ def depth_array(data, encoding, width, height, step):
     return a
 
 
-def back_project(depth, fx, fy, cx, cy, stride, near, far):
-    """Points (N, 3) in the camera's optical frame (z forward, x right, y down) of every stride-th pixel."""
+def back_project(depth, fx, fy, cx, cy, stride, near, far, columns=False):
+    """Points (N, 3) in the camera's optical frame (z forward, x right, y down) of every stride-th pixel.
+    columns: also the image column of each point (N,)."""
     d = depth[::stride, ::stride]
     v, u = np.mgrid[0:depth.shape[0]:stride, 0:depth.shape[1]:stride]
     ok = np.isfinite(d) & (d >= near) & (d <= far)
     z = d[ok]
-    return np.stack([(u[ok] - cx) * z / fx, (v[ok] - cy) * z / fy, z], axis=1)
+    pts = np.stack([(u[ok] - cx) * z / fx, (v[ok] - cy) * z / fy, z], axis=1)
+    return (pts, u[ok]) if columns else pts
 
 
 def rotation(x, y, z, w):
@@ -113,3 +115,57 @@ def classify(points, floor=(0.0, 0.0, 0.0), cell=0.05, min_height=0.015, height_
             seen_near |= np.isin(ok + dx * 200000 + dy, seen)
     obstacles = centres(ok, otop)
     return obstacles, obstacles[~seen_near], centres(fk, np.zeros(len(fk)))
+
+
+def heights(points, floor):
+    """Height of each point over the fitted floor."""
+    a, b, c = floor
+    return points[:, 2] - (a * points[:, 0] + b * points[:, 1] + c)
+
+
+def overhead(points, floor=(0.0, 0.0, 0.0), cell=0.05, low=0.35, high=1.0, min_height=0.015, max_height=0.28,
+             height_per_m=0.006, min_range=0.2, max_range=2.0, min_points=4):
+    """Cells (centre x, y and the lowest point) with something between low and high m over the floor and
+    nothing the robot would hit below it (min_height..max_height) in the cell or the 8 around it: the edge
+    of a table top, a shelf, a bench the robot would drive under. A wall has points all the way down to the
+    floor, so it is not one. (N, 3) array."""
+    h = heights(points, floor)
+    x, y = points[:, 0], points[:, 1]
+    dist = np.hypot(x, y)
+    inside = (dist >= min_range) & (dist <= max_range)
+    up = inside & (h >= low) & (h <= high)
+    down = inside & (h >= min_height + height_per_m * dist) & (h <= max_height)
+    ix, iy = np.floor(x / cell).astype(np.int64), np.floor(y / cell).astype(np.int64)
+    key = (ix + 100000) * 200000 + (iy + 100000)
+    k, inv, n = np.unique(key[up], return_inverse=True, return_counts=True)
+    lowest = np.full(len(k), np.inf)
+    np.minimum.at(lowest, inv, h[up])
+    keep = n >= min_points
+    k, lowest = k[keep], lowest[keep]
+    below = np.unique(key[down])
+    blocked = np.zeros(len(k), dtype=bool)
+    for dx in (-1, 0, 1):
+        for dy in (-1, 0, 1):
+            blocked |= np.isin(k + dx * 200000 + dy, below)
+    k, lowest = k[~blocked], lowest[~blocked]
+    if not len(k):
+        return np.zeros((0, 3))
+    cx = (k // 200000 - 100000 + 0.5) * cell
+    cy = (k % 200000 - 100000 + 0.5) * cell
+    return np.stack([cx, cy, lowest], axis=1)
+
+
+def freeness(points, columns, width, floor=(0.0, 0.0, 0.0), bins=24, top=0.28, min_height=0.015,
+             height_per_m=0.006, min_range=0.2, max_range=1.5):
+    """How free the way is in each of bins slices of the image, left to right: the distance to the nearest
+    thing the robot would hit (min_height..top m over the floor) in that slice, over max_range (1: nothing
+    within max_range, 0: right in front of it). None for a slice without depth."""
+    h = heights(points, floor)
+    dist = np.hypot(points[:, 0], points[:, 1])
+    which = np.clip((np.asarray(columns) * bins) // max(int(width), 1), 0, bins - 1).astype(np.int64)
+    some = np.zeros(bins, dtype=bool)
+    some[which] = True
+    hit = (dist >= min_range) & (h >= min_height + height_per_m * dist) & (h <= top)
+    nearest = np.full(bins, max_range)
+    np.minimum.at(nearest, which[hit], np.minimum(dist[hit], max_range))
+    return [round(float(v) / max_range, 2) if s else None for v, s in zip(nearest, some)]

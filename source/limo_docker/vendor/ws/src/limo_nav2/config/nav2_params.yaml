@@ -347,6 +347,8 @@ live_map:
     stray_decay: 25         # traced scans (5 s) for each of those returns to fade by one (max 8: 40 s)
     robot_radius: 0.22      # m: never a low obstacle this close to the robot (it stands there)
     furniture_margin: 0.15  # m: chairs and other furniture the camera recognised are this much bigger on the map
+    # tables (/explore/style, the page's "Not under tables"): where the depth camera sees a table top's edge
+    # (/depth/overhead) is a wall, also where it drove before
     unseen_cost: 10         # free cells the depth camera has not seen as bare floor (and not driven over) get
                             # this value (cost ~25 of 254): paths keep to floor the camera saw. 0: off
     min_gap: 0.5            # m: openings narrower than this (chair and table legs) are closed for the

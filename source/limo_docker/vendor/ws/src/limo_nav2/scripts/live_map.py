@@ -142,6 +142,8 @@ class LiveMap(Node):
         self.create_subscription(PolygonStamped, '/nav/bump', self.on_bump, 10)
         self.create_subscription(PointCloud2, '/depth/floor', self.on_floor, 5)
         self.create_subscription(PointCloud2, '/depth/low_obstacles', self.on_low, 5)
+        self.create_subscription(PointCloud2, '/depth/overhead', self.on_overhead, 5)
+        self.create_subscription(String, '/explore/style', self.on_style, LATCHED)
         self.create_service(Trigger, '~/clear_virtual', self.on_clear)
         self.create_subscription(String, '/map/event', self.on_map_event, 10)
         self.create_subscription(Float32, '/nav/min_gap', self.on_min_gap, LATCHED)
@@ -282,6 +284,24 @@ class LiveMap(Node):
         c, s = np.cos(yaw), np.sin(yaw)
         return np.stack([t.transform.translation.x + c * pts[:, 0] - s * pts[:, 1],
                          t.transform.translation.y + s * pts[:, 0] + c * pts[:, 1]], axis=1)
+
+    def on_overhead(self, msg):
+        if self.live.grid is None:
+            return
+        tables = self.to_map(msg)
+        if tables is not None and self.live.add_tables(tables) and self.live.tables:
+            self.dirty = True
+
+    def on_style(self, msg):
+        """The page's tickboxes (JSON): "tables" keeps the robot out from under tables."""
+        try:
+            tables = bool(json.loads(msg.data).get('tables', False))
+        except (ValueError, AttributeError):
+            return
+        if tables != self.live.tables:
+            self.live.tables = tables
+            self.dirty = True
+            self.get_logger().info('tables: kept out from under them' if tables else 'tables: may drive under them')
 
     def on_low(self, msg):
         if self.live.grid is None:

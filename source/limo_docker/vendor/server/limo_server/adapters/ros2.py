@@ -69,6 +69,7 @@ TEXT_IN = {
     "home": ("/mission/home_pose", True),              # JSON {"x", "y", "yaw"} or null
     "objective": ("/mission/objective", True),         # JSON {"kind", "target", "color"}
     "path": ("/mission/path", True),                   # the answer to preview: {"key", "points", "length"} or {"key", "error"}
+    "freeness": ("/depth/freeness", False),            # depth_obstacles, JSON {"bins"}: how free the way is, per image slice
 }
 # text topics send_text() publishes on
 TEXT_OUT = {"goto": ("/mission/goto", False), "home": ("/mission/home", False),

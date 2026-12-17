@@ -1,5 +1,6 @@
 """What the robot sees and where it is."""
 import base64
+import json
 import math
 
 from ..adapters.base import RobotAdapter
@@ -74,6 +75,14 @@ class Sensors:
         except Unavailable:
             return None
         return {**p, "x": round(p["x"], 3), "y": round(p["y"], 3), "yaw": round(p["yaw"], 3)}
+
+    def freeness_or_none(self):
+        """How free the way ahead is in slices of the camera image, left to right (0: blocked right in front,
+        1: free for 1.5 m, None: no depth there); None while the depth camera sends nothing."""
+        try:
+            return json.loads(self._adapter.text("freeness", max_age=2.0))["bins"]
+        except (Unavailable, ValueError, KeyError, TypeError):
+            return None
 
     def objects_or_none(self):
         try:

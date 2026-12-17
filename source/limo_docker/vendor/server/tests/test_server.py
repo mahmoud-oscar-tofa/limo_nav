@@ -233,3 +233,8 @@ def test_a_path_that_is_not_there_yet_is_pending(client, robot):
     key = call(client, "plan_point", x=2.0, y=1.0).json()["result"]["key"]
     robot.adapter._answers["path"]["key"] = "an older one"
     assert call(client, "route").json()["result"] == {"live": False, "key": key, "pending": True}
+
+
+def test_not_under_tables_is_sent_to_the_stack(client, robot):
+    assert call(client, "explore_style", tables=1).json()["result"]["tables"] is True
+    assert '"tables": true' in robot.adapter.sent[-1][1]

@@ -6,7 +6,8 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scripts'))
-from depth_obstacles_core import back_project, classify, depth_array, fit_floor, rotation  # noqa: E402
+from depth_obstacles_core import (back_project, classify, depth_array, fit_floor, freeness,  # noqa: E402
+                                  overhead, rotation)
 
 W, H, HFOV = 640, 480, 1.24
 FX = FY = W / 2 / math.tan(HFOV / 2)
@@ -125,3 +126,25 @@ def test_stick_next_to_nothing_is_still_low_with_noise():
         pts = points(render([stick(1.2)], noise=0.005, seed=seed))
         _, low, _ = classify(pts, fit_floor(pts))
         assert len(low) >= 4 and np.all(np.abs(low[:, 0] - 1.22) < 0.1)
+
+
+def patch(x0, x1, y0, y1, z, step=0.01):
+    """Points of a flat patch at height z."""
+    xs, ys = np.meshgrid(np.arange(x0, x1, step), np.arange(y0, y1, step))
+    return np.stack([xs.ravel(), ys.ravel(), np.full(xs.size, z)], axis=1)
+
+
+def test_a_table_top_with_nothing_below_is_overhead_a_wall_is_not():
+    table = patch(1.0, 1.1, -0.3, 0.3, 0.72)
+    wall = np.concatenate([patch(1.5, 1.52, 0.5, 0.8, z) for z in np.arange(0.0, 0.9, 0.05)])
+    cells = overhead(np.concatenate([table, wall]))
+    assert len(cells) and np.all(cells[:, 0] < 1.2)        # only the table's edge
+
+
+def test_freeness_is_red_where_something_stands_close():
+    pts = np.concatenate([patch(0.5, 0.55, -0.1, 0.1, 0.1), patch(1.4, 1.45, -0.1, 0.1, 0.0)])
+    cols = np.where(np.arange(len(pts)) < len(patch(0.5, 0.55, -0.1, 0.1, 0.1)), 100, 500)
+    bins = freeness(pts, cols, 640, bins=4)
+    assert bins[0] is not None and bins[0] < 0.4           # a box 0.5 m ahead
+    assert bins[3] == 1.0                                  # only floor
+    assert bins[1] is None                                 # no depth there

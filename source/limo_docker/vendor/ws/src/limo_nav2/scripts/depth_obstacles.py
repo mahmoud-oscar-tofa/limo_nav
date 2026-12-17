@@ -6,6 +6,13 @@
                                         -> /depth/low_obstacles   the part the LiDAR does not see
                                                                    (live_map keeps it in the map)
                                         -> /depth/floor           cells that show only floor (clearing)
+                                        -> /depth/overhead        something 0.35..1 m up with nothing
+                                                                   below it: a table top's edge (live_map
+                                                                   keeps the robot out when asked to)
+                                        -> /depth/freeness        JSON {"bins": [...]}: per slice of the
+                                                                   image, left to right, how far it is
+                                                                   free (0..1 of max_range; the page's
+                                                                   green-red strip)
 
 All three are PointCloud2 in base_frame, one point per 5 cm cell (its centre, at the height of its
 highest point), stamped like the depth image. The floor is fitted in every frame (camera mounting and
@@ -17,6 +24,7 @@ Camera info: the depth camera's own (/camera/depth/camera_info, the real Dabai: 
 The depth image is subscribed with the publisher's reliability: reliable where the driver offers it,
 so a frame that loses a UDP fragment between containers is sent again instead of dropped.
 """
+import json
 import os
 import sys
 
@@ -25,15 +33,16 @@ import rclpy
 from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image, PointCloud2
 from sensor_msgs_py import point_cloud2
-from std_msgs.msg import Header
+from std_msgs.msg import Header, String
 from tf2_ros import Buffer, TransformException, TransformListener
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from depth_obstacles_core import back_project, classify, depth_array, fit_floor, rotation  # noqa: E402
+from depth_obstacles_core import (back_project, classify, depth_array, fit_floor, freeness,  # noqa: E402
+                                  overhead, rotation)
 
 
 class DepthObstacles(Node):
@@ -61,6 +70,12 @@ class DepthObstacles(Node):
         self.obst_pub = self.create_publisher(PointCloud2, '/depth/obstacles', 5)
         self.low_pub = self.create_publisher(PointCloud2, '/depth/low_obstacles', 5)
         self.floor_pub = self.create_publisher(PointCloud2, '/depth/floor', 5)
+        self.overhead_pub = self.create_publisher(PointCloud2, '/depth/overhead', 5)
+        self.free_pub = self.create_publisher(String, '/depth/freeness', 5)
+        self.table_low, self.table_high = p('table_low', 0.35).value, p('table_high', 1.0).value
+        self.tables = False         # the page's "Not under tables": the strip counts table tops too
+        self.create_subscription(String, '/explore/style', self.on_style, QoSProfile(
+            depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.create_subscription(CameraInfo, p('info_topic', '/camera/color/camera_info').value,
                                  self.on_info, qos_profile_sensor_data)
         self.create_subscription(CameraInfo, p('depth_info_topic', '/camera/depth/camera_info').value,
@@ -79,6 +94,12 @@ class DepthObstacles(Node):
         self.depth_sub = self.create_subscription(Image, self.depth_topic, self.on_depth, qos)
         self.connect_timer.cancel()
         self.get_logger().info(f'{self.depth_topic}: subscribed ({"reliable" if reliable else "best effort"})')
+
+    def on_style(self, msg):
+        try:
+            self.tables = bool(json.loads(msg.data).get('tables', False))
+        except (ValueError, AttributeError):
+            pass
 
     @staticmethod
     def intrinsics(msg):
@@ -130,15 +151,25 @@ class DepthObstacles(Node):
         except ValueError as e:
             self.get_logger().error(str(e), throttle_duration_sec=30.0)
             return
-        pts = back_project(depth, fx, fy, cx, cy, self.stride, self.near, self.far)
+        pts, cols = back_project(depth, fx, fy, cx, cy, self.stride, self.near, self.far, columns=True)
         if len(pts) == 0:
             return
         q, tr = t.transform.rotation, t.transform.translation
         pts = pts @ rotation(q.x, q.y, q.z, q.w).T + np.array([tr.x, tr.y, tr.z])
-        obstacles, low, floor = classify(pts, fit_floor(pts), **self.opts)
+        plane = fit_floor(pts)
+        obstacles, low, floor = classify(pts, plane, **self.opts)
+        o = self.opts
+        tables = overhead(pts, plane, cell=o['cell'], low=self.table_low, high=self.table_high,
+                          min_height=o['min_height'], max_height=o['max_height'], height_per_m=o['height_per_m'],
+                          min_range=o['min_range'], max_range=o['max_range'], min_points=o['min_points'])
         header = Header(stamp=msg.header.stamp, frame_id=self.base_frame)
-        for pub, cloud in ((self.obst_pub, obstacles), (self.low_pub, low), (self.floor_pub, floor)):
+        for pub, cloud in ((self.obst_pub, obstacles), (self.overhead_pub, tables), (self.low_pub, low),
+                           (self.floor_pub, floor)):
             pub.publish(point_cloud2.create_cloud_xyz32(header, cloud.astype(np.float32)))
+        bins = freeness(pts, cols, msg.width, plane, top=self.table_high if self.tables else o['max_height'],
+                        min_height=o['min_height'], height_per_m=o['height_per_m'], min_range=o['min_range'],
+                        max_range=o['max_range'])
+        self.free_pub.publish(String(data=json.dumps({'bins': bins})))
         self.frames += 1
         if len(low):
             self.get_logger().info(f'{len(low)} cells lower than the LiDAR in view', throttle_duration_sec=5.0)

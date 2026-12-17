@@ -320,8 +320,9 @@ function showVlaMetrics(m) {
   $("vla-answers").replaceChildren(t);
 }
 
-// What the detector sees now, on the camera image
+// What the detector sees now, on the camera image, and how free the way is along the bottom (depth camera)
 function drawBoxes(g) {
+  drawFreeness(g);
   g.lineWidth = 2;
   g.font = `${Math.max(10, g.canvas.width / 40)}px system-ui, sans-serif`;
   g.textAlign = "left";
@@ -331,6 +332,18 @@ function drawBoxes(g) {
     g.strokeRect(x, y, b.w, b.h);
     g.fillText(`${b.class_id} ${Math.round(100 * (b.score || 0))}%`, x + 3, Math.max(y - 4, 12));
   }
+}
+
+// A strip along the bottom of the image: per slice green (free for 1.5 m) to red (blocked right in front)
+function drawFreeness(g) {
+  const bins = state.freeness;
+  if (!bins?.length) return;
+  const w = g.canvas.width / bins.length, h = Math.max(6, g.canvas.height / 30), y = g.canvas.height - h;
+  bins.forEach((v, i) => {
+    if (v === null) return;
+    g.fillStyle = `hsla(${Math.round(120 * v)}, 85%, 45%, 0.8)`;     // 0 red .. 120 green
+    g.fillRect(i * w, y, Math.ceil(w), h);
+  });
 }
 
 // -------------------------------------------------- controls

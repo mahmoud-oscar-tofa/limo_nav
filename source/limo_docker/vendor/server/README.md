@@ -57,7 +57,7 @@ python -m limo_server --backend ros2 --host 0.0.0.0 --token <secret>
 | mission | `find(target, vla=false, home=true, lead=false, revisit=false)` | find the first that fits, tag it, come back; revisit: then drive to it again and park 5 cm from it; starts what it needs, no map needed |
 | mission | `go_to(target)`, `goto(object_id, vla)`, `goto_point(x, y, vla)` | drive to something on the map; vla=true: LightNav-0 drives, Nav2 takes over when it fails |
 | mission | `go_home()` | back to where the robot was when this map began |
-| navigation | `explore_style(open, big, views, wide, straight)` | how mapping and finding pick where to go next, wide: paths through open space (1 on, 0 off) |
+| navigation | `explore_style(open, big, views, wide, straight, tables)` | how mapping and finding pick where to go next, wide: paths through open space, tables: never under a table (1 on, 0 off) |
 | mission | `set_home()` | the start is where the robot is now (the map stays) |
 | mission | `plan(object_id)`, `plan_point(x, y)`, `route()` | the path `goto` would take, without driving; while it drives, the one it is on |
 | mission | `cancel()`, `mission()` | stop it; its state and how the last one ended |

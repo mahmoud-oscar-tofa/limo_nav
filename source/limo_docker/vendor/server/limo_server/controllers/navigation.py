@@ -1,4 +1,5 @@
 """How Nav2 drives (the padding around the robot, the narrowest gap) and where the VLA (LightNav-0) runs."""
+import json
 import re
 import threading
 
@@ -121,4 +122,9 @@ class Navigation:
             status = self._adapter.text("vla_status", max_age=5.0)
         except Unavailable:
             status = None
-        return {"padding": self._settings.get("padding"), "min_gap": self._settings.get("min_gap"), "vla": {"url": url, "status": status if url else "OFF"}}
+        try:
+            metrics = json.loads(self._adapter.text("vla_metrics", max_age=10.0)) if url else None
+        except (Unavailable, ValueError):
+            metrics = None
+        return {"padding": self._settings.get("padding"), "min_gap": self._settings.get("min_gap"),
+                "vla": {"url": url, "status": status if url else "OFF", "metrics": metrics}}

@@ -63,6 +63,7 @@ TEXT_IN = {
     "sessions": ("/map/sessions", True),               # limo_mapping sessions, JSON
     "vla_status": ("/vln/status", True),               # vln_client: IDLE, RUNNING or ERROR
     "vla_url": ("/vln/server_url_status", True),
+    "vla_metrics": ("/vln/metrics", True),             # vln_client, JSON every 2 s: answers, latencies, the last ones
     "mission_state": ("/mission/state", True),
     "mission_result": ("/mission/result", True),       # JSON {"target", "result"[, "object"]}
     "home": ("/mission/home_pose", True),              # JSON {"x", "y", "yaw"} or null

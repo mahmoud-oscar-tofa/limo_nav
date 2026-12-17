@@ -275,8 +275,44 @@ function onState(now, changed) {
     if (document.activeElement !== $("vla-url")) $("vla-url").value = url;
     const words = { OFF: ["not set"], IDLE: ["ready"], RUNNING: ["driving", "good"], ERROR: ["not reachable", "bad"] };
     chip($("vla-status"), ...(words[status] || ["starts with the robot"]));
+    showVlaMetrics(state.vla.metrics);
     if (chosen) showChosen();             // "VLA drives" shows only while the VLA answers
   }
+}
+
+// LightNav-0 on the laptop: what it was told, how fast it answers, its last answers (vln_client's vln/metrics)
+function showVlaMetrics(m) {
+  $("vla-stats").hidden = !m;
+  if (!m) return;
+  const ms = (v) => (v == null ? "–" : `${v} ms`);
+  $("vla-doing").textContent = m.instruction
+    ? `${m.state === "RUNNING" ? "Doing" : "Last told"}: “${m.instruction}”${m.episode_s != null ? ` for ${m.episode_s} s` : ""}`
+    : "Not told anything yet.";
+  const numbers = [
+    [m.answers, "answers"], [m.answers_per_s, "answers / s now"], [ms(m.latency_ms), "time per answer now"],
+    [ms(m.latency_p50_ms), "median time"], [ms(m.latency_p90_ms), "90 % within"], [m.stops, "said stop"],
+    [m.answers ? `${Math.round((100 * m.visible) / m.answers)} %` : "–", "saw the target"], [m.episodes, "tasks"],
+  ];
+  $("vla-numbers").replaceChildren(...numbers.map(([value, label]) => {
+    const div = document.createElement("div");
+    div.innerHTML = "<b></b><span></span>";
+    div.children[0].textContent = value;
+    div.children[1].textContent = label;
+    return div;
+  }));
+  const rows = (m.recent || []).map((a) => {
+    const where = a.stop ? "stop" : `${a.forward} m ahead, ${Math.abs(a.left)} m ${a.left >= 0 ? "left" : "right"}, `
+      + `turn ${Math.abs(a.turn_deg)}° ${a.turn_deg >= 0 ? "left" : "right"}`;
+    return [new Date(a.t * 1000).toLocaleTimeString(), where, a.visible ? "yes" : "no", `${a.latency_ms} ms`];
+  });
+  const t = document.createElement("table");
+  t.innerHTML = "<thead><tr><th>when</th><th>its path ends</th><th>sees it</th><th>took</th></tr></thead>";
+  const body = t.createTBody();
+  for (const r of rows) {
+    const tr = body.insertRow();
+    for (const v of r) tr.insertCell().textContent = v;
+  }
+  $("vla-answers").replaceChildren(t);
 }
 
 // What the detector sees now, on the camera image

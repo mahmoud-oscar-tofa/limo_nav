@@ -101,7 +101,7 @@ class RobotAdapter(ABC):
 
     def text(self, key: str, max_age: float = None) -> str:
         """Latest message of the text topic key (localization, sessions, mission_state,
-        mission_result, objective, home, path, vla_status, vla_url). Unavailable while nothing publishes
+        mission_result, objective, home, path, vla_status, vla_url, vla_metrics). Unavailable while nothing publishes
         it, or when the last one is older than max_age s: the node that sent it is gone."""
         raise Unavailable(f"no {key}: the stack that publishes it does not run")
 

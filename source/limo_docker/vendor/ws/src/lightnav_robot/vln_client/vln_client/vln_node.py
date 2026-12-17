@@ -6,6 +6,7 @@ import json
 import math
 import os
 import time
+from collections import deque
 
 import rclpy
 from geometry_msgs.msg import PoseStamped
@@ -26,6 +27,7 @@ PATH_TOPIC = "vln/path_body"
 STATUS_TOPIC = "vln/status"
 SERVER_URL_TOPIC = "vln/server_url"
 SERVER_URL_STATUS_TOPIC = "vln/server_url_status"
+METRICS_TOPIC = "vln/metrics"     # JSON, every METRICS_PERIOD_S: what it did and how fast (limo's page)
 BASE_FRAME = "base_link"
 RESULT_POLL_PERIOD_S = 0.02
 STATUS_PERIOD_S = 1.0
@@ -126,6 +128,7 @@ class VlnClientNode(Node):
             SERVER_URL_STATUS_TOPIC,
             status_qos,
         )
+        self.metrics_pub = self.create_publisher(String, METRICS_TOPIC, status_qos)
 
         self._client = VlnClient(
             logger=self.get_logger(),
@@ -137,6 +140,12 @@ class VlnClientNode(Node):
         self._metrics_result_count = 0
         self._metrics_latency_sum_ms = 0.0
         self._metrics_latency_max_ms = 0.0
+        # since the node started, for the page: answers, stops, latencies, the last answers
+        self._total = {"answers": 0, "stops": 0, "visible": 0, "episodes": 0, "latency_sum_ms": 0.0}
+        self._latencies = deque(maxlen=200)
+        self._recent = deque(maxlen=10)
+        self._instruction = ""
+        self._episode_at = None
         self._closed = False
 
         self.create_timer(RESULT_POLL_PERIOD_S, self._poll_client)
@@ -163,6 +172,8 @@ class VlnClientNode(Node):
                 self.get_logger().info(
                     f"VLN episode {episode} started: {instruction!r}"
                 )
+                self._instruction, self._episode_at = instruction, time.time()
+                self._total["episodes"] += 1
         else:
             self._client.stop()
             self.get_logger().info("VLN stopped by empty instruction")
@@ -246,12 +257,44 @@ class VlnClientNode(Node):
         )
         self.path_pub.publish(self._make_path(result.frame, waypoints))
 
+        self._remember(result, waypoints)
         self._metrics_result_count += 1
         self._metrics_latency_sum_ms += result.latency_ms
         self._metrics_latency_max_ms = max(
             self._metrics_latency_max_ms,
             result.latency_ms,
         )
+
+    def _remember(self, result: InferenceResult, waypoints) -> None:
+        """One answer for the page: where its path ends (forward, left, turn) and how long it took."""
+        t = self._total
+        t["answers"] += 1
+        t["stops"] += bool(result.stop)
+        t["visible"] += bool(result.visible)
+        t["latency_sum_ms"] += result.latency_ms
+        self._latencies.append(result.latency_ms)
+        end = waypoints[-1] if waypoints else (0.0, 0.0, 0.0)
+        self._recent.append({
+            "t": round(time.time(), 1), "seq": result.sequence, "latency_ms": round(result.latency_ms),
+            "stop": result.stop, "visible": result.visible, "points": len(waypoints),
+            "forward": round(end[0], 2), "left": round(end[1], 2), "turn_deg": round(math.degrees(end[2])),
+        })
+
+    def _publish_metrics(self, result_hz: float, average_ms: float, snapshot) -> None:
+        t, lat = self._total, sorted(self._latencies)
+        self.metrics_pub.publish(String(data=json.dumps({
+            "state": snapshot.state, "connected": snapshot.connected, "in_flight": snapshot.in_flight,
+            "server": snapshot.server_url, "instruction": self._instruction,
+            "error": snapshot.error,
+            "episode_s": (round(time.time() - self._episode_at)
+                          if self._episode_at and snapshot.state == "RUNNING" else None),
+            "answers_per_s": round(result_hz, 2), "latency_ms": round(average_ms),
+            "latency_p50_ms": round(lat[len(lat) // 2]) if lat else None,
+            "latency_p90_ms": round(lat[int(len(lat) * 0.9)]) if lat else None,
+            "answers": t["answers"], "stops": t["stops"], "visible": t["visible"], "episodes": t["episodes"],
+            "latency_mean_ms": round(t["latency_sum_ms"] / t["answers"]) if t["answers"] else None,
+            "recent": list(self._recent)[::-1],
+        }, allow_nan=False)))
 
     def _publish_status(self) -> None:
         if not rclpy.ok():
@@ -289,6 +332,7 @@ class VlnClientNode(Node):
         elapsed = max(now - self._metrics_started_at, 1e-9)
         count = self._metrics_result_count
         snapshot = self._client.snapshot()
+        self._publish_metrics(count / elapsed, self._metrics_latency_sum_ms / count if count else 0.0, snapshot)
         if snapshot.state != "IDLE" or count:
             average = self._metrics_latency_sum_ms / count if count else 0.0
             self.get_logger().info(

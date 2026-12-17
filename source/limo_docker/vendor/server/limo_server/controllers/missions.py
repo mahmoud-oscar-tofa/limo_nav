@@ -160,7 +160,7 @@ class Missions:
         """Drive to the nearest object on the map that fits target ("the red backpack"), LightNav-0 for
         the last metres (Nav2 without it)."""
         try:
-            objects = self._adapter.objects()["objects"]
+            objects = [o for o in self._adapter.objects()["objects"] if o.get("sure", True)]
         except Unavailable:
             objects = []
         d = describe(target, {o["class_id"] for o in objects})
@@ -193,7 +193,8 @@ class Missions:
         return self._send("home", "{}", "go back to the start")
 
     def _object_goal(self, object_id: str) -> dict:
-        found = [o for o in self._adapter.objects()["objects"] if str(o["id"]) == str(object_id)]
+        found = [o for o in self._adapter.objects()["objects"]
+                 if str(o["id"]) == str(object_id) and o.get("sure", True)]
         if not found:
             raise ValueError(f"no object {object_id!r} on the map")
         o = found[0]

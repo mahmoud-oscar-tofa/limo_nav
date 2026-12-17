@@ -122,6 +122,7 @@ class Ros2Adapter(RobotAdapter):
             from vision_msgs.msg import Detection2DArray, Detection3DArray
             self._node.create_subscription(Detection2DArray, "/detections", self._keeper("detections"), 10)
             self._node.create_subscription(Detection3DArray, "/objects", self._keeper("objects"), LATCHED)
+            self._node.create_subscription(Detection3DArray, "/objects/unsure", self._keeper("unsure"), LATCHED)
         except ImportError:        # vision_msgs not installed: no detector can publish either
             pass
         for key, (topic, latched) in TEXT_IN.items():
@@ -273,20 +274,24 @@ class Ros2Adapter(RobotAdapter):
         if got is None:
             raise Unavailable("no object map (object_localization is not running)")
         m = got[1]
-        out = []
-        for d in m.detections:
-            best = max(d.results, key=lambda r: r.hypothesis.score, default=None)
-            c = d.bbox.center.position
-            photo = next((r.hypothesis.class_id[len(PHOTO):] for r in d.results
-                          if r.hypothesis.class_id.startswith(PHOTO)), "")
-            out.append({"id": d.id, "photo": photo if photo in self._photos else "",
-                        "class_id": best.hypothesis.class_id if best else d.id,
-                        "color": next((r.hypothesis.class_id[len(COLOR):] for r in d.results
-                                       if r.hypothesis.class_id.startswith(COLOR)), ""),
-                        "score": round(best.hypothesis.score, 3) if best else None,
-                        "x": round(c.x, 3), "y": round(c.y, 3), "z": round(c.z, 3),
-                        "size": round(d.bbox.size.x, 3)})
+        out = [{**self._object(d), "sure": True} for d in m.detections]
+        unsure = self._last.get("unsure")       # seen, not confirmed yet; score = how sure (the page's slider)
+        if unsure is not None:
+            out += [{**self._object(d), "sure": False} for d in unsure[1].detections]
         return {"stamp": _stamp(m.header), "frame_id": m.header.frame_id, "objects": out}
+
+    def _object(self, d) -> dict:
+        best = max(d.results, key=lambda r: r.hypothesis.score, default=None)
+        c = d.bbox.center.position
+        photo = next((r.hypothesis.class_id[len(PHOTO):] for r in d.results
+                      if r.hypothesis.class_id.startswith(PHOTO)), "")
+        return {"id": d.id, "photo": photo if photo in self._photos else "",
+                "class_id": best.hypothesis.class_id if best else d.id,
+                "color": next((r.hypothesis.class_id[len(COLOR):] for r in d.results
+                               if r.hypothesis.class_id.startswith(COLOR)), ""),
+                "score": round(best.hypothesis.score, 3) if best else None,
+                "x": round(c.x, 3), "y": round(c.y, 3), "z": round(c.z, 3),
+                "size": round(d.bbox.size.x, 3)}
 
     def hold_zero(self) -> None:
         self._base.publish(Twist())

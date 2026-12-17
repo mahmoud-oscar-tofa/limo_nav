@@ -60,14 +60,17 @@ def model_file(path):
     return os.path.join(os.environ.get('LIMO_MODELS', '/opt/limo/models'), path)
 
 
-def keep(boxes, classes, conf, target='', target_conf=None):
-    """The boxes worth publishing: the classes (empty: all) from conf up, the target class from target_conf."""
+def keep(boxes, classes, conf, target='', target_conf=None, focus=(), focus_conf=None):
+    """The boxes worth publishing: the classes (empty: all) from conf up, the target class from target_conf,
+    the focus classes (what the tests are about) from focus_conf."""
     out = []
     for b in boxes:
+        limits = [conf] if not classes or b.cls in classes else []
         if target and b.cls == target:
-            if b.score >= (conf if target_conf is None else target_conf):
-                out.append(b)
-        elif (not classes or b.cls in classes) and b.score >= conf:
+            limits.append(conf if target_conf is None else target_conf)
+        if b.cls in focus:
+            limits.append(conf if focus_conf is None else focus_conf)
+        if limits and b.score >= min(limits):
             out.append(b)
     return out
 
@@ -79,6 +82,10 @@ class ObjectDetection(Node):
         self.model_path = model_file(p('model_path', 'auto').value)
         self.conf = p('conf', 0.45).value                # fewer wrong names on the map; the target still from 0.25
         self.target_conf = p('target_conf', 0.25).value   # the class a mission looks for
+        # what the tests are about: looked for more sensitively all the time. COCO has no curling iron:
+        # "hair drier" is what YOLO calls one (a find for "curling iron" asks the VLA)
+        self.focus = {c for c in p('focus', ['bottle', 'mouse', 'hair drier']).value if c}
+        self.focus_conf = p('focus_conf', 0.25).value
         imgsz = p('imgsz', 416).value
         # camera JPEGs decoded at half size (640 x 480 -> 320 x 240): the model sees 416 x 416 anyway. The boxes
         # are published in the camera's own pixels, for object_localization and the depth image
@@ -157,15 +164,15 @@ class ObjectDetection(Node):
         if bgr is None:
             return
         s = self.reduce if isinstance(msg, CompressedImage) and self.reduce in (2, 4, 8) else 1
-        boxes = keep(self.model(bgr, min(self.conf, self.target_conf)), self.classes, self.conf,
-                     self.target, self.target_conf)
+        boxes = keep(self.model(bgr, min(self.conf, self.target_conf, self.focus_conf)), self.classes,
+                     self.conf, self.target, self.target_conf, self.focus, self.focus_conf)
         h_img, w_img = bgr.shape[:2]
         labels = self.model.labels(boxes, max(1, round(w_img * s / 4)), max(1, round(h_img * s / 4)))
         if labels is not None:      # before the detections, so object_localization has it when they come
             self.mask_pub.publish(Image(header=msg.header, height=labels.shape[0], width=labels.shape[1],
                                         encoding='mono8', step=labels.shape[1], data=labels.tobytes()))
         out = Detection2DArray(header=msg.header)
-        for b in boxes:
+        for i, b in enumerate(boxes):
             d = Detection2D(header=msg.header, id=b.cls)
             d.bbox.center.position.x = s * (b.x1 + b.x2) / 2         # in the camera's pixels again
             d.bbox.center.position.y = s * (b.y1 + b.y2) / 2
@@ -173,7 +180,8 @@ class ObjectDetection(Node):
             h = ObjectHypothesisWithPose()
             h.hypothesis.class_id, h.hypothesis.score = b.cls, b.score
             d.results.append(h)
-            hue = color.name_of(bgr, (b.x1, b.y1, b.x2, b.y2))
+            hue = (color.name_of_mask(bgr, labels, i + 1) if labels is not None and i < 254 else '') or \
+                color.name_of(bgr, (b.x1, b.y1, b.x2, b.y2))
             if hue:
                 c = ObjectHypothesisWithPose()
                 c.hypothesis.class_id = color.PREFIX + hue

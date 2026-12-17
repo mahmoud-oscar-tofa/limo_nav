@@ -19,6 +19,7 @@ export class MapView {
     this.showObstacles = false;
     this.padding = 0.05;                        // m Nav2 keeps from everything ("Distance to walls")
     this.objects = [];
+    this.sureness = 1;                          // unsure objects (sure: false) are drawn from this score up
     this.scan = null;
     this.robot = null;
     this.start = null;
@@ -34,6 +35,10 @@ export class MapView {
     this.controls();
     const frame = () => { if (this.dirty) this.draw(); requestAnimationFrame(frame); };
     requestAnimationFrame(frame);
+  }
+
+  shown() {        // the sure objects, and the unsure ones from the slider's sureness up
+    return this.objects.filter((o) => o.sure !== false || (this.sureness < 1 && o.score >= this.sureness));
   }
 
   set(values) {
@@ -206,7 +211,7 @@ export class MapView {
       const p = this.toMap(e.offsetX, e.offsetY);
       const reach = 18 / this.view.scale;
       let best = null, nearest = Infinity;
-      for (const o of this.objects) {
+      for (const o of this.shown()) {
         const d = Math.hypot(o.x - p.x, o.y - p.y);
         if (d <= Math.max(reach, o.size / 2) && d < nearest) { best = o; nearest = d; }
       }
@@ -297,19 +302,23 @@ export class MapView {
 
     g.font = "12px system-ui, sans-serif";
     g.textAlign = "center";
-    for (const o of this.objects) {
+    for (const o of this.shown()) {
       const r = Math.max(7, (o.size / 2) * s);
+      const unsure = o.sure === false;
       g.beginPath();
       g.arc(X(o.x), Y(o.y), r, 0, 2 * Math.PI);
-      g.globalAlpha = 0.85;
+      g.setLineDash(unsure ? [4, 3] : []);
+      g.globalAlpha = unsure ? 0.35 : 0.85;
       g.fillStyle = COLORS[o.color] || color("--soft");
       g.fill();
       g.globalAlpha = 1;
       g.lineWidth = this.picked === o.id ? 4 : 1.5;
       g.strokeStyle = color(this.picked === o.id ? "--main" : "--text");
       g.stroke();
+      g.setLineDash([]);
       g.fillStyle = color("--text");
-      g.fillText(`${o.color || ""} ${o.class_id}`.trim(), X(o.x), Y(o.y) - r - 5);
+      const label = `${o.color || ""} ${o.class_id}`.trim();
+      g.fillText(unsure ? `${label}? ${Math.round(100 * o.score)} %` : label, X(o.x), Y(o.y) - r - 5);
     }
 
     if (this.start) {

@@ -12,8 +12,9 @@ def test_mask_depth_reads_only_the_object():
     labels = np.zeros((10, 10), np.uint8)     # a quarter of the size, as the detector sends it
     labels[3:7, 3:5] = 1                      # its outline: x 12-20, y 12-28
     k = (40.0, 40.0, 20.0, 20.0)
-    z, u, v = mask_depth(depth, labels, 1, k, k, 40, min_depth=0.3, max_depth=4.0, min_pixels=4)
+    z, u, v, width = mask_depth(depth, labels, 1, k, k, 40, min_depth=0.3, max_depth=4.0, min_pixels=4)
     assert abs(z - 1.2) < 0.05
+    assert 0.1 < width < 0.4                  # 8 px at 40 px per m-at-1-m, 1.2 m away: 0.24 m
     assert 12 <= u <= 20 and 12 <= v <= 28   # the middle of the object, not of the box (x 20)
     assert mask_depth(depth, labels, 2, k, k, 40, min_pixels=4) is None   # no such detection
 

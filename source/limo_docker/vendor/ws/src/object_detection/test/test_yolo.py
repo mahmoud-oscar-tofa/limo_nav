@@ -69,3 +69,10 @@ def test_the_target_class_is_kept_from_a_lower_score():
     got = keep(boxes, classes, 0.5, target='suitcase', target_conf=0.25)
     assert [(b.cls, b.score) for b in got] == [('chair', 0.6), ('suitcase', 0.3)]
     assert [b.cls for b in keep(boxes, classes, 0.5, target='dog', target_conf=0.25)] == ['chair', 'dog']
+
+
+def test_focus_classes_are_kept_from_their_lower_score():
+    from object_detection.node import keep
+    boxes = [Box('bottle', 0.3, 0, 0, 10, 10), Box('cup', 0.3, 0, 0, 10, 10), Box('mouse', 0.1, 0, 0, 10, 10)]
+    got = keep(boxes, set(), 0.45, focus={'bottle', 'mouse'}, focus_conf=0.25)
+    assert [b.cls for b in got] == ['bottle']

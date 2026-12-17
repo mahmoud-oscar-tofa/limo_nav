@@ -181,7 +181,7 @@ function showMission(m) {
 }
 
 function showObjects(objects) {
-  const items = (objects || []).map((o) => {
+  const items = (objects || []).filter((o) => o.sure !== false).map((o) => {
     const li = document.createElement("li");
     li.className = chosen?.object?.id === o.id ? "picked" : "";
     li.innerHTML = '<span class="dot"></span><button class="name" title="Show the path to it"></button><button>Go</button>';
@@ -411,6 +411,7 @@ $("vla").onsubmit = (e) => {
 $("fit").onclick = () => map.fit();
 $("follow").onchange = (e) => map.set({ follow: e.target.checked });
 $("show-lidar").onchange = (e) => map.set({ showLidar: e.target.checked });
+$("sureness").oninput = (e) => { map.set({ sureness: Number(e.target.value) }); map.dirty = true; };
 $("show-obstacles").onchange = (e) => { map.set({ showObstacles: e.target.checked }); map.loadObstacles(); };
 $("go-home").onclick = () => tell(() => call("go_home"));
 

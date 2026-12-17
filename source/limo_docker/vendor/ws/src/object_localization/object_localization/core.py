@@ -76,7 +76,7 @@ def box_depth(depth, box, min_depth=0.3, max_depth=4.0, min_valid=0.2, share=0.1
 
 def mask_depth(depth, labels, index, color_k, depth_k, color_width, min_depth=0.3, max_depth=4.0,
                min_pixels=10, min_valid=0.2, share=0.15, bin_size=0.1):
-    """(depth in m, u, v in depth pixels) of the object's own pixels, from the detector's label image
+    """(depth in m, u, v in depth pixels, width in m) of the object's own pixels, from the detector's label image
     (labels == index where the object is); None when its outline is too small or has too little depth.
 
     Better than the box: only the object's pixels count, not the floor, the wall or the table seen
@@ -97,7 +97,12 @@ def mask_depth(depth, labels, index, color_k, depth_k, color_width, min_depth=0.
     good = np.isfinite(z) & (z >= min_depth) & (z <= max_depth)
     if good.sum() < max(min_pixels, min_valid * len(z)):
         return None
-    return nearest_band(z[good], min_depth, share, bin_size), float(u[good].mean()), float(v[good].mean())
+    d = nearest_band(z[good], min_depth, share, bin_size)
+    us = u[good][np.abs(z[good] - d) < 0.3]                 # the object itself, not its edge's background
+    if len(us) < 2:
+        us = u[good]
+    width = (np.percentile(us, 95) - np.percentile(us, 5) + k) / dfx * d   # its outline, not its box
+    return d, float(u[good].mean()), float(v[good].mean()), float(width)
 
 
 def nearest_band(valid, min_depth=0.3, share=0.15, bin_size=0.1):
@@ -180,6 +185,11 @@ class ObjectMap:
                 out.append(o)
         return out
 
+    def unsure(self):
+        """Objects seen, but fewer than min_hits times yet: (object, sureness 0-1), the sureness being its
+        mean detection score times the share of the sightings it still needs."""
+        return [(o, o.score * o.hits / self.min_hits) for o in self.objects if o.hits < self.min_hits]
+
     def add(self, cls, x, y, z, size, score, now=None, color=''):
         now = time.monotonic() if now is None else now
         near = [o for o in self.objects if o.cls == cls and math.hypot(o.x - x, o.y - y) <= max(self.merge_dist, o.size)]
@@ -187,8 +197,9 @@ class ObjectMap:
             o = min(near, key=lambda o: math.hypot(o.x - x, o.y - y))
             w = min(o.hits, 20)               # later sightings still move it a little
             o.x, o.y, o.z = [(w * a + b) / (w + 1) for a, b in ((o.x, x), (o.y, y), (o.z, z))]
-            o.size = (w * o.size + size) / (w + 1)
-            o.score = (w * o.score + score) / (w + 1)
+            k = min(o.hits, 8)                # size and sureness keep following the latest views
+            o.size = (k * o.size + size) / (k + 1)
+            o.score = (k * o.score + score) / (k + 1)
             o.hits += 1
             o.misses = 0
             if color:

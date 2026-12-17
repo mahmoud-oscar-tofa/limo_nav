@@ -130,6 +130,8 @@ class ObjectLocalization(Node):
         self.create_subscription(String, '/localization/status', self.on_localization, LATCHED)
         self.create_subscription(String, '/map/event', self.on_map_event, 10)
         self.objects_pub = self.create_publisher(Detection3DArray, '/objects', LATCHED)
+        # not confirmed yet (seen fewer than min_hits times), score = sureness: for the page's slider only
+        self.unsure_pub = self.create_publisher(Detection3DArray, '/objects/unsure', LATCHED)
         self.markers_pub = self.create_publisher(MarkerArray, '/objects/markers', LATCHED)
         self.pose_pub = self.create_publisher(PoseStamped, '/mission/target_pose', 10)
         self.dist_pub = self.create_publisher(Float32, '/target/distance', 10)
@@ -319,14 +321,14 @@ class ObjectLocalization(Node):
             dbox = box_to_depth(box, self.color_k, depth_k)
             got = None if labels is None or i > 253 else mask_depth(
                 depth, labels, i + 1, self.color_k, depth_k, self.color_size[0], self.min_depth, self.max_depth)
-            if got is not None:                # the object's own pixels
-                z, u, v = got
+            if got is not None:                # the object's own pixels, and how wide it really is
+                z, u, v, size = got
             else:                              # no outline: the inner half of the box
                 z = box_depth(depth, dbox, self.min_depth, self.max_depth)
                 if z is None:
                     continue
                 u, v = (dbox[0] + dbox[2]) / 2, (dbox[1] + dbox[3]) / 2
-            size = det.bbox.size_x / self.color_k[0] * z
+                size = det.bbox.size_x / self.color_k[0] * z
             p_cam = to_centre(back_project(u, v, z, depth_k), min(size, self.max_object_depth))
             if wanted and to_base is not None:
                 bx, by, _ = transform_point(to_base, p_cam)
@@ -409,6 +411,25 @@ class ObjectLocalization(Node):
         if self.objects.version != self.published_version:
             self.published_version = self.objects.version
             self.publish_objects()
+        self.publish_unsure()
+
+    def publish_unsure(self):
+        arr = Detection3DArray()
+        arr.header.stamp, arr.header.frame_id = self.get_clock().now().to_msg(), self.map_frame
+        for o, sure in self.objects.unsure():
+            d = Detection3D(header=arr.header, id=o.id)
+            h = ObjectHypothesisWithPose()
+            h.hypothesis.class_id, h.hypothesis.score = o.cls, float(sure)
+            h.pose.pose.position.x, h.pose.pose.position.y, h.pose.pose.position.z = o.x, o.y, o.z
+            d.results.append(h)
+            if o.color:
+                c = ObjectHypothesisWithPose()
+                c.hypothesis.class_id = colors.PREFIX + o.color
+                d.results.append(c)
+            d.bbox.center.position = h.pose.pose.position
+            d.bbox.size.x = d.bbox.size.y = d.bbox.size.z = float(o.size)
+            arr.detections.append(d)
+        self.unsure_pub.publish(arr)
 
     def publish_objects(self):
         stamp = self.get_clock().now().to_msg()

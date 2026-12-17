@@ -31,6 +31,8 @@
       <label><input type="checkbox" id="follow"> Follow</label>
       <label><input type="checkbox" id="show-lidar" checked> LiDAR</label>
       <label title="Everything it drives around: furniture and gaps that are too narrow"><input type="checkbox" id="show-obstacles"> Obstacles</label>
+      <label title="Also show objects seen too few times to be sure, from this sureness up (right: only sure ones)">Unsure
+        <input type="range" id="sureness" min="0.05" max="1" step="0.05" value="1"></label>
       <button id="go-home" title="Drive back to where this map began" disabled>Back to start</button>
     </div>
     <div id="picked" hidden>

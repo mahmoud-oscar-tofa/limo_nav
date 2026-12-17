@@ -56,6 +56,19 @@ def name_of(image, box, samples=40):
     return COLORS[int(np.bincount(classify(patch), minlength=len(COLORS)).argmax())]
 
 
+def name_of_mask(image, labels, index, samples=400):
+    """The colour of the object's own pixels (labels == index, a label image of any size over image), so
+    a chair's colour is the chair's, not the wall seen through its back; '' when it has none."""
+    ys, xs = np.nonzero(labels == index)
+    if len(xs) < 4:
+        return ''
+    step = max(1, len(xs) // samples)
+    h, w = image.shape[:2]
+    rows = np.minimum((ys[::step] + 0.5) * h / labels.shape[0], h - 1).astype(int)
+    cols = np.minimum((xs[::step] + 0.5) * w / labels.shape[1], w - 1).astype(int)
+    return COLORS[int(np.bincount(classify(image[rows, cols]), minlength=len(COLORS)).argmax())]
+
+
 def of_detection(det):
     """The colour in a vision_msgs Detection2D / Detection3D, or ''."""
     for r in det.results:

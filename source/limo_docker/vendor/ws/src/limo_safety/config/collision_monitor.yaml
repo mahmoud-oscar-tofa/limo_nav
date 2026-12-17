@@ -33,7 +33,16 @@ collision_monitor:
       polygon_pub_topic: /safety/stop_zone
       enabled: true
       holonomic: false
-      velocity_polygons: [forward, turning, other]
+      velocity_polygons: [park, forward, turning, other]
+      park:
+        # mission_control's last creep to an object (park_speed 0.025 m/s, below anything Nav2 or the
+        # gamepad send): only 4 cm ahead of the front edge, so it can stop 5 cm from the object.
+        # At 2.5 cm/s that is more than a second to stop.
+        points: "[[0.201, 0.13], [0.201, -0.13], [0.161, -0.13], [0.161, 0.13]]"
+        linear_min: 0.01
+        linear_max: 0.03
+        theta_min: -0.2
+        theta_max: 0.2
       forward:
         # 0.20 m ahead of the front edge, footprint width + 2 cm each side
         points: "[[0.361, 0.13], [0.361, -0.13], [0.161, -0.13], [0.161, 0.13]]"
@@ -64,7 +73,14 @@ collision_monitor:
       polygon_pub_topic: /safety/slowdown_zone
       enabled: true
       holonomic: false
-      velocity_polygons: [forward, other]
+      velocity_polygons: [park, forward, other]
+      park:
+        # the parking creep (see stop_zone): already slow, no slowdown
+        points: "[[0.01, 0.01], [0.01, -0.01], [-0.01, -0.01], [-0.01, 0.01]]"
+        linear_min: 0.01
+        linear_max: 0.03
+        theta_min: -0.2
+        theta_max: 0.2
       forward:
         # 0.50 m ahead of the front edge, a bit wider; 40 % speed inside
         points: "[[0.661, 0.16], [0.661, -0.16], [0.161, -0.16], [0.161, 0.16]]"

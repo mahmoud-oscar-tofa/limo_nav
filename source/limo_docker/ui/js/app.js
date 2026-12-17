@@ -359,6 +359,14 @@ $("res-find-form").onsubmit = (e) => {
     toast("Finding it: it comes back here when it has");
   });
 };
+$("res-revisit").onclick = () => {
+  const target = $("res-find-words").value.trim();
+  if (!target) return $("res-find-words").reportValidity();
+  tell(async () => {
+    await call("find", { target, vla, revisit: true });
+    toast("Finding it: it comes back here, then drives to it again and parks next to it");
+  });
+};
 $("res-lead-form").onsubmit = (e) => {
   e.preventDefault();
   tell(async () => {

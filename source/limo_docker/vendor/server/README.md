@@ -54,7 +54,7 @@ python -m limo_server --backend ros2 --host 0.0.0.0 --token <secret>
 | navigation | `padding(distance=-1)` | extra distance Nav2 keeps to walls and everything else, 0 to 0.3 m (both costmaps' `footprint_padding`); kept and given to Nav2 again after every restart; without `distance` only reports it. 0: the robot may push things (both stop zones and the costmaps' obstacle layers off, only walls block). `clearance` is its old name |
 | navigation | `vla(url="")` | where LightNav-0 runs (`ws://<gpu host>:8051`, `off` forgets it) and its status |
 | mission | `command(text, vla=false)` | in words: "find the red backpack", "go to the red backpack", "stop" |
-| mission | `find(target, vla=false, home=true)` | find the first that fits, tag it, come back; starts what it needs, no map needed |
+| mission | `find(target, vla=false, home=true, lead=false, revisit=false)` | find the first that fits, tag it, come back; revisit: then drive to it again and park 5 cm from it; starts what it needs, no map needed |
 | mission | `go_to(target)`, `goto(object_id, vla)`, `goto_point(x, y, vla)` | drive to something on the map; vla=true: LightNav-0 drives, Nav2 takes over when it fails |
 | mission | `go_home()` | back to where the robot was when this map began |
 | mission | `plan(object_id)`, `plan_point(x, y)`, `route()` | the path `goto` would take, without driving; while it drives, the one it is on |

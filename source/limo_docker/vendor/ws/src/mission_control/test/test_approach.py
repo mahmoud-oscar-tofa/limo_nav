@@ -1,6 +1,6 @@
 import math
 
-from mission_control.approach import approach_poses, front_gap, gap_needed, spread
+from mission_control.approach import approach_poses, front_clearance, front_gap, gap_needed, spread
 from test_logic import grid
 
 
@@ -34,3 +34,13 @@ def test_padding_keeps_the_goal_away_from_walls():
     tight, roomy = approach_poses(cm, obj), approach_poses(cm, obj, padding=0.2)
     assert 0 < len(roomy) < len(tight)
     assert max(y for _, _, y, _ in roomy if y < 1.0) < max(y for _, _, y, _ in tight if y < 1.0)
+
+
+def test_front_clearance_only_counts_the_lane_ahead():
+    inc = math.radians(1)
+    ranges = [math.inf] * 181                          # -90 .. +90 degrees
+    ranges[90] = 0.30                                  # straight ahead: 0.105 + 0.30 - 0.161
+    ranges[0] = 0.10                                   # right beside the robot: not in its way
+    gap = front_clearance(ranges, -math.pi / 2, inc)
+    assert abs(gap - 0.244) < 1e-3
+    assert front_clearance([math.inf] * 181, -math.pi / 2, inc) == math.inf

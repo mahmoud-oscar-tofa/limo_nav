@@ -79,6 +79,20 @@ def spread(poses, robot, tried=(), apart=0.3, count=4):
     return out
 
 
+def front_clearance(ranges, angle_min, angle_increment, laser_x=0.105, half_width=HALF_WIDTH + 0.02):
+    """Free space (m) between the robot's front edge and the nearest LiDAR point in the robot's lane
+    (its width + 2 cm a side) straight ahead; inf when the lane is empty. laser_x: base_link -> LiDAR."""
+    best = math.inf
+    for i, r in enumerate(ranges):
+        if not math.isfinite(r) or r <= 0.0:
+            continue
+        a = angle_min + i * angle_increment
+        x, y = laser_x + r * math.cos(a), r * math.sin(a)
+        if x > FRONT - 0.01 and abs(y) <= half_width:
+            best = min(best, x - FRONT)
+    return best
+
+
 def front_gap(pose, obj):
     """Gap from the robot's front edge to the object's surface (m), the robot at pose (x, y, yaw)."""
     fx, fy = pose[0] + FRONT * math.cos(pose[2]), pose[1] + FRONT * math.sin(pose[2])

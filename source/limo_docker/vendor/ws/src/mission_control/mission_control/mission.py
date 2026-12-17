@@ -9,6 +9,9 @@
   "Go to the red backpack" (/mission/goto with {"class"[, "color"]}) then drives to what was tagged.
   A goto with "vla": true: LightNav-0 drives there (VLA_DRIVE), told the way from where the robot is; Nav2
   (DRIVE) takes over when it does not answer, stops short or comes no closer.
+  With "revisit": true the find goes on after HOME: back to what it found (DRIVE -> APPROACH) and parks
+  there, its front about park_gap (5 cm) from the object: a slow creep after Nav2's stop, watched by
+  the LiDAR, the object's place on the map and the collision monitor's small "park" zone.
 
 "Find the <class>" (/mission/target_class, plain):
   IDLE -> COMMAND -> DRIVE -> CHECK -> APPROACH -> ARRIVED for one seen before (on the object map,
@@ -65,17 +68,18 @@ from collections import deque
 
 import rclpy
 from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
-from geometry_msgs.msg import PoseStamped
+from geometry_msgs.msg import PoseStamped, Twist
 from lifecycle_msgs.srv import GetState
 from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
 from rcl_interfaces.msg import Parameter, ParameterType
 from rcl_interfaces.srv import SetParameters
-from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
+from sensor_msgs.msg import LaserScan
 from rclpy.time import Time
 from std_msgs.msg import Bool, Empty, Float32, String
 from tf2_ros import Buffer, TransformException, TransformListener
 
-from mission_control.approach import approach_poses, front_gap, gap_needed, spread
+from mission_control.approach import approach_poses, front_clearance, front_gap, gap_needed, spread
 from limo_mapping.ready import nav_active
 from limo_mapping.runlog import RunLog
 from limo_mapping.runlog import save as save_run
@@ -126,6 +130,9 @@ class MissionControl:
             'vla_search_time': 120.0,         # s LightNav-0 gets to find the object by itself
             'vla_drive_stuck': 20.0,          # s VLA_DRIVE may go without getting 0.15 m closer
             'vla_spot_reached': 0.3,          # m from a picked spot (no object there) that counts as there
+            'park_gap': 0.05,     # m left between the front and the object when parking (revisit)
+            'park_speed': 0.025,  # m/s of the creep: inside the collision monitor's small "park" zone
+            'park_time': 15.0,    # s the creep may take at most
             'tag_range': 0.7,     # m: an object on the map this close to what was found is the same one
             'idle_after': 5.0,
             'guide_user': False,  # find: back to the user and guide them (T9/T10), not drive to the object
@@ -193,6 +200,9 @@ class MissionControl:
         self.target_pub = n.create_publisher(String, '/mission/target_class', 10)
         self.color_pub = n.create_publisher(String, '/mission/target_color', 10)
         self.tag_pub = n.create_publisher(String, '/objects/tag', 10)
+        self.park_pub = n.create_publisher(Twist, '/nav/recovery_cmd_vel', 10)
+        self.lane_free = (math.inf, 0.0)        # (free m in front of the front edge, when) from /scan
+        n.create_subscription(LaserScan, '/scan', self._on_scan, qos_profile_sensor_data)
         n.create_subscription(String, '/mission/target_class', self._on_target_class, 10)
         n.create_subscription(String, '/mission/find', self._on_find, 10)
         n.create_subscription(String, '/mission/goto', self._on_goto, 10)
@@ -301,6 +311,9 @@ class MissionControl:
             return
         if cls:
             self.take({'home': True, **find, 'class': cls, 'kind': 'find'})
+
+    def _on_scan(self, msg):
+        self.lane_free = (front_clearance(msg.ranges, msg.angle_min, msg.angle_increment), self.now())
 
     def _on_goto(self, msg):
         try:
@@ -631,6 +644,10 @@ class MissionControl:
         self.color = str(request.get('color') or '')
         self.home = bool(request.get('home'))
         self.vla = bool(request.get('vla'))
+        # revisit: find it, back to the start, then to it again and park as close as is safe
+        self.revisit = request['kind'] == 'find' and bool(request.get('revisit'))
+        self.park = self.revisit
+        self.home = self.home or self.revisit
         # lead: find it, come back to the person and guide them there ("take me to the chair")
         self.guide = request['kind'] == 'find' and bool(request.get('guide', self.p('guide_user')))
         kind = 'lead' if self.guide else request['kind']
@@ -894,8 +911,19 @@ class MissionControl:
                 raise TooLong()
             return self.fail(f'{but}this place could not be joined to the map it started on', go_home=False)
         if self.go_to(*self.start_pose, tries=3) or (self.homing and self.drive_close()):
+            if self.revisit and self.found is not None:
+                return self.back_to_found()
             return 'ARRIVED'                # homing: something stands on the spot, next to it will do
         return self.fail(f'{but}the way back is blocked', go_home=False)
+
+    def back_to_found(self):
+        """Revisit: at the start again; now drive to what was found, as a goto of that object."""
+        self.revisit = False                    # once: ARRIVED next time ends the mission
+        self.goto = {'kind': 'goto', 'class': self.target_class, **self.found}
+        self.target_xy = (self.found['x'], self.found['y'])
+        self.deadline = self.now() + self.p('mission_timeout')
+        self.log(f'back at the start; now to the {self.target_name()} again, to park next to it')
+        return 'DRIVE'                          # Nav2: parking needs its exact pose, not the VLA's
 
     def state_localize(self):
         """Average the target poses heard shortly before and after the target was confirmed."""
@@ -1110,6 +1138,11 @@ class MissionControl:
         self.log(f'user close again ({self.user_distance():.2f} m), resuming')
 
     def state_approach(self):
+        if self.park:                           # revisit: as close as is safe, then the last cm slowly
+            if self.close_enough() or self.drive_close():
+                self.park_close()
+                return 'ARRIVED'
+            return self.fail(f'could not get close to the {self.target_class}', go_home=False)
         # LightNav-0 is told "Go to the <class> in front": a spot picked on the map has no class
         named = self.target_class not in (None, '', 'object')
         if not named:
@@ -1160,6 +1193,38 @@ class MissionControl:
             self.nav.get_logger().warn('LightNav-0 ended farther from the object than it started')
             return False
         return True
+
+    def park_close(self):
+        """The last centimetres Nav2 keeps free: straight ahead at park_speed until park_gap is left (the
+        LiDAR in the robot's lane, or the object's place on the map for one too low for the LiDAR), it
+        stops getting closer (the collision monitor holds it) or park_time is up."""
+        obj = self.target_obj()
+        gap = self.p('park_gap')
+        creep = Twist()
+        creep.linear.x = float(self.p('park_speed'))
+        start = best_at = self.now()
+        best, reason = math.inf, 'time is up'
+        try:
+            while self.now() < start + self.p('park_time'):
+                ahead, at = self.lane_free
+                if self.now() - at > 0.5:
+                    reason = 'no LiDAR scan'
+                    break
+                robot = self.robot_pose()
+                left = min(ahead, front_gap(robot, obj)) if robot else ahead
+                if left <= gap:
+                    reason = f'{max(left, 0.0):.2f} m left'
+                    break
+                if left < best - 0.01:
+                    best, best_at = left, self.now()
+                elif self.now() - best_at > 3.0:
+                    reason = f'no closer than {best:.2f} m'
+                    break
+                self.park_pub.publish(creep)
+                self.spin(0.1)
+        finally:
+            self.park_pub.publish(Twist())
+        self.log(f'parked: {reason}')
 
     def close_enough(self):
         """The robot's front is within the object's safe gap (+ 0.15 m) of it."""

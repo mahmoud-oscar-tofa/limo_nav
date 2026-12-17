@@ -134,7 +134,8 @@ class Missions:
         return self.go_to(text) if what == "goto" else self.find(text, vla)
 
     @expose("mission")
-    def find(self, target: str, vla: bool = False, home: bool = True, lead: bool = False) -> dict:
+    def find(self, target: str, vla: bool = False, home: bool = True, lead: bool = False,
+             revisit: bool = False) -> dict:
         """Find the first object that fits target ("chair", "the red backpack"), tag it on the map and
         return to where the robot is now. Everything that is needed starts by itself; a map is not needed.
 
@@ -142,14 +143,17 @@ class Missions:
         vla=true lets LightNav-0 look in any case. home=false: end next to the object instead.
         lead=true: once found, back to the person (who stays where the command was given) and lead them
         there at walking pace, waiting whenever they fall behind.
+        revisit=true: after coming back, drive to it again and park with the front about 5 cm from it.
         """
         d = describe(target)
         if not d["known"] and not self._navigation.vla_url():
             target_class(target)             # raises with suggestions
-        payload = {"class": d["class"], "color": d["color"], "home": home and not lead, "vla": vla, "guide": lead}
+        payload = {"class": d["class"], "color": d["color"], "home": home and not lead, "vla": vla, "guide": lead,
+                   "revisit": revisit and not lead}
         said = f'take me to {d["name"]}' if lead else f'find {d["name"]}'
         return {**self._send("find", json.dumps(payload), said),
-                "class": d["class"], "color": d["color"], "vla": vla or not d["known"], "lead": lead}
+                "class": d["class"], "color": d["color"], "vla": vla or not d["known"], "lead": lead,
+                "revisit": revisit and not lead}
 
     @expose("mission")
     def go_to(self, target: str) -> dict:

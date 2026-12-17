@@ -272,13 +272,13 @@ class Explorer:
         to a wall to turn (Nav2 refuses: a corner would hit it): back up 0.15 m first."""
         if not self.turn_in_place:
             if not self.free_behind(0.25):
-                # no backing up blind; standing still ends nothing either: a look all around (it maps the
-                # spot and shows the planner where it is), else a bit forward where the LiDAR sees floor
-                say('   stuck, the floor behind not on the map: turning on the spot, else creeping ahead')
+                # no backing up blind, and no turn on the spot (turn_in_place false: the wheels scrub, the
+                # odometry counts the turn short and Nav2's spin goes on and on): clear the costmaps and a
+                # bit forward where the LiDAR sees floor
+                say('   stuck, the floor behind not on the map: clearing the costmaps, creeping ahead if free')
                 self.nav.clearAllCostmaps()
-                self.nav.spin(spin_dist=2 * math.pi, time_allowance=60)
-                if self.run_task(80) == 'failed':
-                    self.creep(lambda: False, 3.0)
+                self.wait(lambda: False, 1.0)
+                self.creep(lambda: False, 2.0)
                 return
             say('   stuck: backing up 0.25 m the way it came')
             self.nav.backup(backup_dist=0.25, backup_speed=0.08, time_allowance=12)
@@ -405,7 +405,8 @@ class Explorer:
 
         goals = reached = failures = 0
         empty_since, complete = None, False
-        rechecked = None        # known m² when it last turned around and retried what failed, before believing it
+        rechecked = None        # known m² when it last retried what failed, before believing it is done
+        rechecks = 0
         try:
             while self.now() - t0 < self.time_limit and time.monotonic() - wall0 < self.time_limit * 3:
                 self.wait_unpaused()
@@ -415,16 +416,19 @@ class Explorer:
                 if f is None:      # the map can lag behind the last scans (1 s): be sure twice
                     if empty_since is None:
                         empty_since = time.monotonic()
-                    elif time.monotonic() - empty_since > 1.5 and (
+                    elif time.monotonic() - empty_since > 1.5 and rechecks < 2 and (
                             rechecked is None or self.grid().known_area() > rechecked + 1.0):
                         # a scan that hit nothing, a costmap full of old marks, goals left out after a slip:
-                        # one look all around and a second chance for those before calling it done
-                        say('   no open edge left: a look all around and a second try before stopping')
-                        rechecked, empty_since = self.grid().known_area(), None
+                        # a second chance for those before calling it done (a full turn only if turn_in_place)
+                        say('   no open edge left: clearing the costmaps and retrying what failed before stopping')
+                        rechecked, empty_since, rechecks = self.grid().known_area(), None, rechecks + 1
                         self.scout.blocked.clear()
                         self.nav.clearAllCostmaps()
-                        self.turn_around()
-                        self.looked_around = time.monotonic()
+                        if self.turn_in_place:
+                            self.turn_around()
+                            self.looked_around = time.monotonic()
+                        else:
+                            self.wait(lambda: False, 2.0)
                         continue
                     elif time.monotonic() - empty_since > 1.5:
                         say('the room is closed: no open edge left that it can reach' if not self.scout.views else

@@ -83,7 +83,6 @@ from mission_control.approach import approach_poses, front_clearance, front_gap,
 from limo_mapping.ready import nav_active
 from limo_mapping.runlog import RunLog
 from limo_mapping.runlog import save as save_run
-from limo_mapping.scout import Scout
 from limo_mapping.sessions_core import compose, is_far, part_of
 from mission_control.logic import (ahead, bearing, cost_at, drive_instruction, handover_pose, keep_up_wait,
                                    known_of_class, mean_position, nearest_of_class, nearest_tagged, vln_silence)
@@ -797,8 +796,7 @@ class MissionControl:
         s = self.search
         s.target, s.color = self.target_class, self.color
         s.confirmer.reset()
-        s.scout = Scout()                           # a new search: nothing explored yet
-        s.scout.robot_radius = s.robot_radius
+        s.scout = s.new_scout()                     # a new search: nothing explored yet
         detect = self.can_detect()
         search_text = SEARCH_INSTRUCTION.format(self.target_name())
         self.vln_stop, self.vln_heard = False, None

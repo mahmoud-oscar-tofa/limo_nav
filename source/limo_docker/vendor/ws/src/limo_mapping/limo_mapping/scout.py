@@ -52,6 +52,8 @@ class Scout:
         self.robot_radius, self.approach, self.min_frontier = robot_radius, approach, min_frontier
         self.fov, self.see_range, self.min_view = fov, see_range, min_view      # rad, m, m2
         self.max_visits, self.views = max_visits, views
+        self.open_first = True      # the page's tickboxes (/explore/style), see apply()
+        self.big_first = None       # True: biggest openings first, False: nearest first, None: as next() is asked
         self.visited = []           # (x, y) where it has stood for a goal
         self.stared = []            # middles of frontiers it has stood in front of
         self.blocked = []           # middles of goals it could not get to
@@ -101,6 +103,16 @@ class Scout:
         turn = abs(math.remainder(math.atan2(y - pose[1], x - pose[0]) - pose[2], 2 * math.pi))
         return path + 0.5 * turn + 3.0 * self.visits(x, y)
 
+    def apply(self, style, views=False):
+        """The page's way of exploring: {"open": most open way first, "big": biggest openings (else nearest)
+        first, "views": also drive to look at floor the camera has not seen}. views only where the caller
+        lets the page decide it (mapping; a search always looks)."""
+        self.open_first = bool(style.get('open', self.open_first))
+        if 'big' in style:
+            self.big_first = bool(style['big'])
+        if views and 'views' in style:
+            self.views = bool(style['views'])
+
     def openness(self, grid, x, y, yaw, rays=15):
         """m of room ahead of (x, y) facing yaw: the mean distance to the first wall over the camera's view,
         up to see_range. Unknown floor counts as room: that is where an opening leads."""
@@ -121,7 +133,9 @@ class Scout:
                 goals.append(Goal(f.x, f.y, f.yaw, 'frontier', f.size, f.path, f.cx, f.cy))
         if goals:
             # the most open way first: an opening with 3 m of room behind it beats one in front of a wall
-            room = {id(g): self.openness(grid, g.x, g.y, g.yaw) for g in goals}
+            room = {id(g): self.openness(grid, g.x, g.y, g.yaw) if self.open_first else 0.0 for g in goals}
+            if self.big_first is not None:
+                mode = 'fast' if self.big_first else 'full'
             if mode == 'fast':
                 return max(goals, key=lambda g: (min(g.gain, 3.0) * (0.5 + room[id(g)]))
                            / (self.cost(pose, g.x, g.y, g.path) + 1.0))

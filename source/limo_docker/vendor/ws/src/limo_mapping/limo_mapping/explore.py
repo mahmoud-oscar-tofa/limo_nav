@@ -123,6 +123,7 @@ class Explorer:
         n.create_subscription(String, '/localization/status', self.on_localization, LATCHED)
         n.create_subscription(Float32, '/nav/padding', self.on_padding, LATCHED)
         n.create_subscription(Float32, '/nav/min_gap', self.on_min_gap, LATCHED)
+        n.create_subscription(String, '/explore/style', self.on_style, LATCHED)
         self.tf = Buffer()
         self.tf_listener = TransformListener(self.tf, n)
         self.param_client = n.create_client(SetParameters, '/controller_server/set_parameters')
@@ -143,6 +144,10 @@ class Explorer:
         """The distance Nav2 keeps (the app's padding): goals closer to a wall cannot be reached."""
         self.padding = msg.data
         self.set_radius()
+
+    def on_style(self, msg):
+        """The page's tickboxes: most open way first, biggest openings first, look at unseen floor."""
+        self.scout.apply(json.loads(msg.data), views=True)
 
     def on_min_gap(self, msg):
         """Nav2 plans through no gap narrower than this (limo_nav2 live_map): no goals behind one."""

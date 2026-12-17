@@ -20,6 +20,7 @@ integration track's search).
     result, index = search.run('bottle', start=index)    # continue from the same point
     result, index = search.run('bottle', deadline=t)     # give up at node time t (s)
 """
+import json
 import math
 import time
 
@@ -28,6 +29,7 @@ import yaml
 from geometry_msgs.msg import PoseStamped
 from nav2_simple_commander.robot_navigator import TaskResult
 from nav_msgs.msg import OccupancyGrid
+from std_msgs.msg import String
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from vision_msgs.msg import Detection2DArray
 
@@ -76,7 +78,10 @@ class TargetSearch:
         self.color = ''
         self.robot_radius = 0.22    # m; grows with the padding (mission_control sets it)
         self.map = self.grid = None
+        self.style = {}             # the page's way of exploring (/explore/style)
         self.scout, self.looked_at = Scout(), 0.0
+        navigator.create_subscription(String, '/explore/style', self._on_style, QoSProfile(
+            depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE))
         navigator.create_subscription(OccupancyGrid, '/map', self._on_map, QoSProfile(
             depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE))
         navigator.create_subscription(Detection2DArray, detections_topic, self._on_detections, 10)
@@ -84,6 +89,17 @@ class TargetSearch:
     def _on_detections(self, msg):
         if self.target is not None:
             self.confirmer.add(frame_has(msg, self.target, self.min_confidence, self.color))
+
+    def _on_style(self, msg):
+        self.style = json.loads(msg.data)
+        self.scout.apply(self.style)
+
+    def new_scout(self):
+        """A Scout for a new search: nothing explored yet, the page's way of exploring."""
+        scout = Scout()
+        scout.robot_radius = self.robot_radius
+        scout.apply(self.style)
+        return scout
 
     def _on_map(self, msg):
         self.map, self.grid = msg, None
@@ -157,7 +173,7 @@ class TargetSearch:
         self.cancel_requested = False
         if start == 0:
             self.visited = []       # a new search; a resumed one keeps what it has seen
-            self.scout = Scout()
+            self.scout = self.new_scout()
         self.scout.robot_radius = self.robot_radius
         log = self.nav.get_logger()
         for i in range(start, len(self.points)):

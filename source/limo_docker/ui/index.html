@@ -90,6 +90,11 @@
         <button id="reset-map" title="Throw the map away and start an empty one; the start is where the robot is now">Reset map</button>
         <button id="set-home" title="Keep the map, make where the robot stands now the start">Start here</button>
       </div>
+      <div class="row" id="explore-style" title="How mapping and finding pick where to go next">
+        <label><input type="checkbox" data-key="open"> Most open way first</label>
+        <label title="Off: the nearest first"><input type="checkbox" data-key="big"> Biggest openings first</label>
+        <label title="Map the room also drives to see floor the camera has not seen (finding always does)"><input type="checkbox" data-key="views"> Look at unseen floor</label>
+      </div>
       <form class="row" id="save">
         <input id="save-name" placeholder="name" pattern="[A-Za-z0-9_\-]+" title="letters, digits, _ and -" required aria-label="Map name">
         <button>Save map</button>

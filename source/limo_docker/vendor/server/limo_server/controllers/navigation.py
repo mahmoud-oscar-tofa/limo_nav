@@ -12,6 +12,7 @@ COSTMAPS = ("/local_costmap/local_costmap", "/global_costmap/global_costmap")
 CONTACT_GUARDS = (("/collision_monitor", "stop_zone.enabled"), ("/collision_monitor", "low_stop_zone.enabled"),
                   *((node, "obstacle_layer.enabled") for node in COSTMAPS))
 MAX_PADDING = 0.3       # m: more and the LIMO no longer fits through a 1 m door
+EXPLORE_STYLE = {"open": True, "big": True, "views": False}   # the page's tickboxes, see explore_style()
 MAX_MIN_GAP = 0.65      # m: more and doorways (0.7 m) close as well
 CHECK_PERIOD = 3.0      # s between checks that Nav2 (restarted since) still has the padding
 URL = re.compile(r"^(wss?://)?[A-Za-z0-9.-]+(:\d{1,5})?(/[\w./-]*)?$")
@@ -32,6 +33,10 @@ class Navigation:
             adapter.send_text("vla_url", settings.get("lightnav_url"))
         adapter.set_padding(settings.get("padding"))
         adapter.set_min_gap(settings.get("min_gap"))
+        try:
+            adapter.send_text("explore_style", json.dumps(self._style()))
+        except Unavailable:
+            pass                                    # no ROS 2 (mock): nothing explores
         threading.Thread(target=self._keep_padding, daemon=True).start()
 
     def close(self) -> None:
@@ -95,6 +100,23 @@ class Navigation:
             self._adapter.set_min_gap(self._settings.get("min_gap"))
         return {"width": self._settings.get("min_gap")}
 
+    def _style(self) -> dict:
+        return {**EXPLORE_STYLE, **(self._settings.get("explore_style") or {})}
+
+    @expose("navigation")
+    def explore_style(self, open: int = -1, big: int = -1, views: int = -1) -> dict:
+        """How mapping and searches pick where to go next, remembered across restarts. 1 on, 0 off, -1 (or
+        left out) unchanged. open: the way with the most room behind it first. big: the biggest openings
+        first, else the nearest. views: Map the room also drives to look at floor the camera has not seen
+        (a search always does)."""
+        style = self._style()
+        for key, value in (("open", open), ("big", big), ("views", views)):
+            if value >= 0:
+                style[key] = bool(value)
+        self._settings.set("explore_style", style)
+        self._adapter.send_text("explore_style", json.dumps(style))
+        return style
+
     @expose("navigation")
     def clearance(self, distance: float = -1.0) -> dict:
         """The old name of padding (the Flutter app uses it)."""
@@ -127,4 +149,5 @@ class Navigation:
         except (Unavailable, ValueError):
             metrics = None
         return {"padding": self._settings.get("padding"), "min_gap": self._settings.get("min_gap"),
+                "explore_style": self._style(),
                 "vla": {"url": url, "status": status if url else "OFF", "metrics": metrics}}

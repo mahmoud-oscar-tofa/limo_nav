@@ -221,6 +221,7 @@ class MissionControl:
         n.create_subscription(Float32, '/user/distance', self._on_user, 10)
         n.create_subscription(String, 'vln/response', self._on_vln_response, 10)
         n.create_subscription(Empty, '/mission/cancel', self._on_cancel, 10)
+        n.create_subscription(String, '/mission/set_home', self._on_set_home, 10)
         n.create_subscription(Bool, '/safety/pause', self._on_pause, QoSProfile(
             depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE))
         n.create_subscription(String, '/localization/status', self._on_localization, QoSProfile(
@@ -438,6 +439,13 @@ class MissionControl:
         if self.state != 'IDLE':
             self.cancel = True
             self.search.cancel()
+
+    def _on_set_home(self, _msg):
+        """The start is where the robot is now: forgotten here, the next state tick takes the robot's
+        pose (only between missions: a running one may be driving back to the old start)."""
+        if self.state not in ACTIVE:
+            self.home_pose = None
+            self.log('the start is here now')
 
     def _on_pause(self, msg):
         if msg.data and not self.paused and self.state in ACTIVE:

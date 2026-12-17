@@ -69,6 +69,11 @@ def test_back_to_the_start(client, robot):
     assert call(client, "mission").json()["result"]["home"] == {"x": 0.0, "y": 0.0, "yaw": 0.0}
     assert call(client, "go_home").status_code == 200 and robot.adapter.sent[-1][0] == "home"
     assert call(client, "go_home").status_code == 422           # on its way already
+    assert call(client, "set_home").status_code == 422          # not while it drives back
+
+
+def test_start_here(client, robot):
+    assert call(client, "set_home").status_code == 200 and robot.adapter.sent[-1][0] == "set_home"
 
 
 def test_lidar_stream(client):

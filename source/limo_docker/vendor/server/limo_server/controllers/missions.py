@@ -192,6 +192,15 @@ class Missions:
         found itself)."""
         return self._send("home", "{}", "go back to the start")
 
+    @expose("mission")
+    def set_home(self) -> dict:
+        """The start (where Back to start and find go back to) is where the robot is now. The map stays."""
+        state = self._state()
+        if state not in OPEN:
+            raise ValueError(f"busy ({state}): cancel that first" if state else "mission control does not run")
+        self._adapter.send_text("set_home", "{}")
+        return {"home": "here"}
+
     def _object_goal(self, object_id: str) -> dict:
         found = [o for o in self._adapter.objects()["objects"]
                  if str(o["id"]) == str(object_id) and o.get("sure", True)]

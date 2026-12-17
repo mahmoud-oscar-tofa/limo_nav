@@ -240,6 +240,7 @@ function onState(now, changed) {
     const busy = isBusy();
     map.set({ start: state.mission?.home ?? null });
     $("go-home").disabled = busy || !state.mission?.home;
+    $("set-home").disabled = busy;
     if (!busy && onState.busy) again = true;
     onState.busy = busy;
     showMission(state.mission);
@@ -386,6 +387,14 @@ $("start-map").onclick = () => tell(async () => {
     await call("run", { name: "robot", params: `map=${name}` });   // not up, or a stack that cannot change maps
   }
   toast(name === "new" ? "Empty map: ready to map" : `Opened ${name}, looking where the robot is on it`);
+});
+$("reset-map").onclick = () => {
+  $("maps").value = "new";
+  $("start-map").click();                                     // the same as New map + Open
+};
+$("set-home").onclick = () => tell(async () => {
+  await call("set_home");
+  toast("The start is here now");
 });
 $("res-map-run").onclick = () => $("explore").click();
 $("res-find-form").onsubmit = (e) => {

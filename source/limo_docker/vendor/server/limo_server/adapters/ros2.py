@@ -74,7 +74,8 @@ TEXT_IN = {
 TEXT_OUT = {"goto": ("/mission/goto", False), "home": ("/mission/home", False),
             "preview": ("/mission/preview", False), "find": ("/mission/find", False),
             "target_class": ("/mission/target_class", False),
-            "vla_url": ("/vln/server_url", True), "open_map": ("/map/open", False)}
+            "vla_url": ("/vln/server_url", True), "open_map": ("/map/open", False),
+            "set_home": ("/mission/set_home", False)}
 # Nav2 actions that move the robot: the e-stop cancels their goals
 MOTION_ACTIONS = ("navigate_to_pose", "navigate_through_poses", "follow_path", "spin", "drive_on_heading",
                   "backup", "assisted_teleop", "wait")

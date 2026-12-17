@@ -78,6 +78,8 @@ class DepthObstacles(Node):
         self.holes = p('holes', True).value
         self.hole_range = p('hole_range', 1.2).value
         self.hole_points = p('hole_points', 6).value
+        self.hole_min_range = p('hole_min_range', 0.4).value     # m from the robot's middle
+        self.hole_min_depth = p('hole_min_depth', 0.5).value     # m: closer the camera measures no floor at all
         self.create_subscription(String, '/explore/style', self.on_style, QoSProfile(
             depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.create_subscription(CameraInfo, p('info_topic', '/camera/color/camera_info').value,
@@ -167,8 +169,8 @@ class DepthObstacles(Node):
         black = None
         if self.holes:          # black things give no depth: where the floor should be, nothing came back
             cells, black = holes(depth, fx, fy, cx, cy, self.stride, rot, trans, plane, cell=o['cell'],
-                                 min_range=o['min_range'], max_range=self.hole_range, min_points=self.hole_points,
-                                 floor_cells=floor)
+                                 min_range=self.hole_min_range, max_range=self.hole_range,
+                                 min_points=self.hole_points, floor_cells=floor, min_depth=self.hole_min_depth)
             if len(cells):
                 obstacles, low = np.concatenate([obstacles, cells]), np.concatenate([low, cells])
         tables = overhead(pts, plane, cell=o['cell'], low=self.table_low, high=self.table_high,

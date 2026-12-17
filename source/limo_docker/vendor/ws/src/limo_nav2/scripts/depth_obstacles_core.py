@@ -176,8 +176,8 @@ def freeness(points, columns, width, floor=(0.0, 0.0, 0.0), bins=24, top=0.28, m
     return [round(float(v) / max_range, 2) if s else None for v, s in zip(nearest, some)]
 
 
-def holes(depth, fx, fy, cx, cy, stride, rot, trans, floor=(0.0, 0.0, 0.0), cell=0.05, min_range=0.2,
-          max_range=1.2, min_points=6, margin=0.08, floor_cells=None):
+def holes(depth, fx, fy, cx, cy, stride, rot, trans, floor=(0.0, 0.0, 0.0), cell=0.05, min_range=0.4,
+          max_range=1.2, min_points=6, margin=0.08, floor_cells=None, min_depth=0.5):
     """Where the floor should be but the camera got no depth at all: black things (the steel feet of chairs,
     a bag) reflect too little of its infrared light. Each pixel without depth, below the horizon, is traced
     to where its ray meets the floor; a 5 cm cell with min_points of those within min_range..max_range m is
@@ -185,6 +185,9 @@ def holes(depth, fx, fy, cx, cy, stride, rot, trans, floor=(0.0, 0.0, 0.0), cell
     is up to a few cm too far: still in the way. margin: the image's left and right edges are skipped (the
     depth camera's stereo baseline leaves a band without depth there on every frame). floor_cells: (N, 3)
     centres where floor was seen this frame: not a hole there (a few lost pixels on a lit floor).
+    min_depth: only where the floor would be at least this far from the camera (along its axis): closer, the
+    depth camera measures nothing on any floor (its minimum range), and that is no black thing. min_range:
+    m from the robot's middle, beyond its padded front (0.21 m), so nothing is ever under the robot.
     Returns (cells (N, 3) at z = 0, (points (M, 3), columns (M,)) of the traced pixels for freeness())."""
     none = (np.zeros((0, 3)), (np.zeros((0, 3)), np.zeros(0, dtype=np.int64)))
     d = depth[::stride, ::stride]
@@ -200,7 +203,7 @@ def holes(depth, fx, fy, cx, cy, stride, rot, trans, floor=(0.0, 0.0, 0.0), cell
     down = rays[:, 2] - a * rays[:, 0] - b * rays[:, 1]
     with np.errstate(divide='ignore', invalid='ignore'):
         s = (a * t[0] + b * t[1] + c - t[2]) / down
-    ok = np.isfinite(s) & (s > 0)
+    ok = np.isfinite(s) & (s >= min_depth)      # s: the depth the camera would have measured on the floor
     pts = t + s[ok, None] * rays[ok]
     u = u[ok]
     dist = np.hypot(pts[:, 0], pts[:, 1])

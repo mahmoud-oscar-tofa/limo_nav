@@ -463,7 +463,8 @@ class LiveGrid:
         out[(out < 0) & self.around(robot, robot_radius + 0.1)] = 0
         out[self.freed()] = 0
         # what the sensors added never where the robot stands: it would be shut in, with no path out
-        out[(self.added() | self.harsh()) & ~self.around(robot, robot_radius + 0.05)] = 100
+        # 0.1 m past robot_radius: harsh() is wider, and a cell under the padded footprint = "Start occupied"
+        out[(self.added() | self.harsh()) & ~self.around(robot, robot_radius + 0.1)] = 100
         for r, c in self.virtual_cells():
             out[r, c] = 100
         out[self.thing_cells(robot)] = 100
@@ -486,7 +487,7 @@ class LiveGrid:
         # it drove under a table before the option was on: that is no way through now
         safe &= ~(self.table_cells() & ~self.around(robot, 0.14))
         # nor where it got into trouble: it drove there, and that is how it got stuck
-        safe &= ~self.trouble_cells(robot, keep_off=0.14)
+        safe &= ~self.trouble_cells(robot)
         out[safe] = 0
         if unseen > 0:
             out[(out == 0) & ~self.floor_seen & ~safe] = unseen
@@ -511,8 +512,9 @@ class LiveGrid:
         place on the map is not exact, and the robot must be able to leave."""
         return self.discs(self.things, robot, keep_off)
 
-    def trouble_cells(self, robot=None, keep_off=0.25):
-        """The trouble zones (bool array), except within keep_off m of the robot (it must get out)."""
+    def trouble_cells(self, robot=None, keep_off=0.35):
+        """The trouble zones (bool array), except within keep_off m of the robot: its padded footprint reaches
+        0.27 m to the corners, and anything under it makes Nav2 say "Start occupied" and plan nothing."""
         return self.discs(self.trouble, robot, keep_off)
 
     def discs(self, items, robot=None, keep_off=0.3):
@@ -543,7 +545,7 @@ class LiveGrid:
             out[self.fixed()] = 100
             return out
         # the obstacle layer clears legs between scans: the clusters stay here
-        out[(self.harsh() | self.table_cells()) & ~self.around(robot, robot_radius + 0.05) & ~self.driven] = 100
+        out[(self.harsh() | self.table_cells()) & ~self.around(robot, robot_radius + 0.1) & ~self.driven] = 100
         out[self.trouble_cells(robot)] = 100
         for r, c in self.virtual_cells():
             out[r, c] = 100

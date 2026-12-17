@@ -8,12 +8,13 @@ from ..settings import Settings
 from .maps import Maps
 from .missions import Missions
 from .motion import Motion
-from .navigation import Navigation
+from .navigation import EXPLORE_STYLE, Navigation
 from .results import Results
 from .sensors import Sensors
 from .system import System
 
-DEFAULTS = {"padding": 0.05, "min_gap": 0.5, "lightnav_url": ""}       # of the settings
+DEFAULTS = {"padding": 0.05, "min_gap": 0.5, "lightnav_url": "",      # of the settings
+            "explore_style": dict(EXPLORE_STYLE)}
 
 
 class Controllers:
